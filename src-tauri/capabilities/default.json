@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Library, editor and capture overlays",
+  "windows": ["library", "editor", "overlay-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy",
+    "opener:allow-reveal-item-in-dir",
+    "dialog:allow-open"
+  ]
+}

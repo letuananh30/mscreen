@@ -1,0 +1,682 @@
+//! Captures on disk. The folder tree is the source of truth:
+//! `<root>/<ticket>/<stem>.png` is the annotated image, and `<root>/<ticket>/.mscreen/` holds
+//! `<stem>.orig.png` (never overwritten) and `<stem>.json` (annotations + metadata).
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use chrono::{DateTime, Local};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+pub const INBOX_DIR: &str = "_inbox";
+pub const META_DIR: &str = ".mscreen";
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+const MAX_TICKET_LEN: usize = 80;
+const RENAME_ATTEMPTS: u64 = 8;
+
+pub type Result<T> = std::result::Result<T, String>;
+
+fn io_err(context: impl std::fmt::Display) -> impl FnOnce(std::io::Error) -> String {
+    move |e| format!("{context}: {e}")
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureSource {
+    pub kind: String,
+    #[serde(default)]
+    pub window_title: Option<String>,
+}
+
+/// Annotation shapes are owned by the UI; Rust stores them as opaque JSON and keeps unknown fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureDoc {
+    pub version: u32,
+    pub captured_at: String,
+    pub source: CaptureSource,
+    #[serde(default)]
+    pub crop: Option<Value>,
+    #[serde(default)]
+    pub shapes: Vec<Value>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl CaptureDoc {
+    pub fn new(source: CaptureSource, captured_at: DateTime<Local>) -> Self {
+        Self {
+            version: 1,
+            captured_at: captured_at.to_rfc3339(),
+            source,
+            crop: None,
+            shapes: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryItem {
+    pub path: String,
+    pub name: String,
+    pub ticket: Option<String>,
+    pub modified_ms: u64,
+    pub captured_at: Option<String>,
+    pub window_title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketInfo {
+    pub name: String,
+    pub count: usize,
+    pub modified_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Listing {
+    pub tickets: Vec<TicketInfo>,
+    pub items: Vec<LibraryItem>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureFiles {
+    pub image: PathBuf,
+    pub original: PathBuf,
+    pub doc: PathBuf,
+}
+
+pub struct LoadedCapture {
+    pub files: CaptureFiles,
+    pub doc: CaptureDoc,
+    pub width: u32,
+    pub height: u32,
+    pub modified_ms: u64,
+}
+
+fn is_reserved_name(base: &str) -> bool {
+    let upper = base.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0')
+}
+
+/// Turns user input into a safe folder name. Mirrors `sanitizeTicket` in src/lib/ticket.ts.
+pub fn sanitize_ticket(raw: &str) -> String {
+    let replaced: String = raw
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '-' } else { c })
+        .take(MAX_TICKET_LEN)
+        .collect();
+    let name = replaced
+        .trim_end_matches(['.', ' '])
+        .trim_start_matches(['.', '_', ' '])
+        .to_string();
+    let base = name.split('.').next().unwrap_or_default();
+    if is_reserved_name(base) { format!("T-{name}") } else { name }
+}
+
+pub fn ticket_dir(root: &Path, ticket: Option<&str>) -> PathBuf {
+    match ticket {
+        Some(t) if !t.is_empty() => root.join(t),
+        _ => root.join(INBOX_DIR),
+    }
+}
+
+pub fn ticket_of(image: &Path) -> Option<String> {
+    let dir = image.parent()?.file_name()?.to_string_lossy().to_string();
+    (dir != INBOX_DIR).then_some(dir)
+}
+
+pub fn files_for(image: &Path) -> CaptureFiles {
+    let dir = image.parent().unwrap_or_else(|| Path::new("."));
+    let stem = image.file_stem().unwrap_or_default().to_string_lossy();
+    let meta = dir.join(META_DIR);
+    CaptureFiles {
+        image: image.to_path_buf(),
+        original: meta.join(format!("{stem}.orig.png")),
+        doc: meta.join(format!("{stem}.json")),
+    }
+}
+
+/// `base`, or `base-2`, `base-3`… so a new capture never overwrites an existing one.
+fn unique_stem(dir: &Path, base: &str) -> String {
+    let taken = |stem: &str| {
+        let f = files_for(&dir.join(format!("{stem}.png")));
+        f.image.exists() || f.original.exists() || f.doc.exists()
+    };
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|n| format!("{base}-{n}")).find(|s| !taken(s)).expect("unbounded range")
+}
+
+fn to_ms(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn modified_ms(path: &Path) -> u64 {
+    fs::metadata(path).and_then(|m| m.modified()).map(to_ms).unwrap_or(0)
+}
+
+/// Writes through a temporary file so a crash never leaves a half-written image or JSON behind.
+/// The final rename is retried for a moment: antivirus scanners, Explorer previews and uploads
+/// briefly lock files on Windows.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, bytes).map_err(io_err(format!("Could not write {}", tmp.display())))?;
+    let mut last_error = None;
+    for attempt in 1..=RENAME_ATTEMPTS {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_error = Some(e);
+                thread::sleep(Duration::from_millis(50 * attempt));
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(format!(
+        "Could not save {}; it may be open in another program ({})",
+        path.display(),
+        last_error.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+/// Rename, or copy then delete when the destination is on another drive.
+fn move_file(from: &Path, to: &Path) -> Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to).map_err(io_err(format!("Could not move {}", from.display())))?;
+    fs::remove_file(from).map_err(io_err(format!("Copied, but could not remove {}", from.display())))
+}
+
+pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    PngEncoder::new_with_quality(Cursor::new(&mut buf), CompressionType::Fast, FilterType::Adaptive)
+        .write_image(img.as_raw(), img.width(), img.height(), ExtendedColorType::Rgba8)
+        .map_err(|e| format!("PNG encoding failed: {e}"))?;
+    Ok(buf)
+}
+
+fn write_doc(path: &Path, doc: &CaptureDoc) -> Result<()> {
+    let json = serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?;
+    write_atomic(path, &json)
+}
+
+fn read_doc(path: &Path) -> Option<CaptureDoc> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+pub fn create_capture(
+    root: &Path,
+    ticket: Option<&str>,
+    img: &RgbaImage,
+    source: CaptureSource,
+    now: DateTime<Local>,
+) -> Result<PathBuf> {
+    let dir = ticket_dir(root, ticket);
+    fs::create_dir_all(dir.join(META_DIR)).map_err(io_err(format!("Could not create {}", dir.display())))?;
+    let stem = unique_stem(&dir, &now.format("%Y-%m-%d_%H%M%S").to_string());
+    let files = files_for(&dir.join(format!("{stem}.png")));
+    let png = encode_png(img)?;
+    write_atomic(&files.original, &png)?;
+    write_atomic(&files.image, &png)?;
+    write_doc(&files.doc, &CaptureDoc::new(source, now))?;
+    Ok(files.image)
+}
+
+/// Loads a capture. A PNG dropped into the library by hand gets its original and JSON created here.
+pub fn load(image: &Path) -> Result<LoadedCapture> {
+    if !image.is_file() {
+        return Err(format!("{} does not exist", image.display()));
+    }
+    let files = files_for(image);
+    if !files.original.exists() {
+        if let Some(meta) = files.original.parent() {
+            fs::create_dir_all(meta).map_err(io_err("Could not create the metadata folder"))?;
+        }
+        fs::copy(image, &files.original).map_err(io_err("Could not keep a copy of the original"))?;
+    }
+    let doc = match read_doc(&files.doc) {
+        Some(doc) => doc,
+        None => {
+            let when = fs::metadata(image)
+                .and_then(|m| m.modified())
+                .map(DateTime::<Local>::from)
+                .unwrap_or_else(|_| Local::now());
+            let doc = CaptureDoc::new(CaptureSource { kind: "import".into(), window_title: None }, when);
+            write_doc(&files.doc, &doc)?;
+            doc
+        }
+    };
+    let (width, height) = image::image_dimensions(&files.original).map_err(|e| format!("Unreadable image: {e}"))?;
+    Ok(LoadedCapture { modified_ms: modified_ms(image), files, doc, width, height })
+}
+
+pub fn save_doc(image: &Path, doc: &CaptureDoc) -> Result<()> {
+    write_doc(&files_for(image).doc, doc)
+}
+
+pub fn save_png(image: &Path, bytes: &[u8]) -> Result<()> {
+    if !bytes.starts_with(PNG_SIGNATURE) {
+        return Err("The editor sent data that is not a PNG image".into());
+    }
+    write_atomic(image, bytes)
+}
+
+fn is_capture_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+}
+
+pub fn list(root: &Path) -> Result<Listing> {
+    let mut listing = Listing::default();
+    let Ok(entries) = fs::read_dir(root) else {
+        return Ok(listing);
+    };
+    let mut tickets: HashMap<String, TicketInfo> = HashMap::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !dir.is_dir() || name.starts_with('.') {
+            continue;
+        }
+        let ticket = (name != INBOX_DIR).then(|| name.clone());
+        if let Some(t) = &ticket {
+            tickets.insert(t.clone(), TicketInfo { name: t.clone(), count: 0, modified_ms: modified_ms(&dir) });
+        }
+        let Ok(files) = fs::read_dir(&dir) else { continue };
+        for file in files.flatten() {
+            let path = file.path();
+            if !is_capture_file(&path) {
+                continue;
+            }
+            let modified = file.metadata().and_then(|m| m.modified()).map(to_ms).unwrap_or(0);
+            let doc = read_doc(&files_for(&path).doc);
+            if let Some(info) = ticket.as_ref().and_then(|t| tickets.get_mut(t)) {
+                info.count += 1;
+                info.modified_ms = info.modified_ms.max(modified);
+            }
+            listing.items.push(LibraryItem {
+                path: path.to_string_lossy().to_string(),
+                name: path.file_stem().unwrap_or_default().to_string_lossy().to_string(),
+                ticket: ticket.clone(),
+                modified_ms: modified,
+                captured_at: doc.as_ref().map(|d| d.captured_at.clone()),
+                window_title: doc.and_then(|d| d.source.window_title),
+            });
+        }
+    }
+    listing.items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| b.name.cmp(&a.name)));
+    listing.tickets = tickets.into_values().collect();
+    listing.tickets.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| a.name.cmp(&b.name)));
+    Ok(listing)
+}
+
+pub fn create_ticket(root: &Path, raw: &str) -> Result<String> {
+    let name = sanitize_ticket(raw);
+    if name.is_empty() {
+        return Err("The ticket name is empty".into());
+    }
+    if name.eq_ignore_ascii_case(INBOX_DIR) {
+        return Err(format!("“{name}” is reserved"));
+    }
+    fs::create_dir_all(root.join(&name)).map_err(io_err("Could not create the ticket folder"))?;
+    Ok(name)
+}
+
+/// Moves a capture with its original and JSON. Returns the new image path.
+pub fn move_item(root: &Path, image: &Path, ticket: Option<&str>) -> Result<PathBuf> {
+    move_capture_to(image, &ticket_dir(root, ticket))
+}
+
+fn move_capture_to(image: &Path, dest_dir: &Path) -> Result<PathBuf> {
+    if image.parent() == Some(dest_dir) {
+        return Ok(image.to_path_buf());
+    }
+    fs::create_dir_all(dest_dir.join(META_DIR)).map_err(io_err("Could not create the ticket folder"))?;
+    let src = files_for(image);
+    let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let dst = files_for(&dest_dir.join(format!("{}.png", unique_stem(dest_dir, &stem))));
+    move_file(&src.image, &dst.image)?;
+    for (from, to) in [(&src.original, &dst.original), (&src.doc, &dst.doc)] {
+        if from.exists() {
+            move_file(from, to)?;
+        }
+    }
+    Ok(dst.image)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Moves every capture and ticket folder from `old` to `new`, merging into what `new` already holds.
+/// Emptied ticket folders are removed; the old root folder itself is left in place.
+pub fn move_library(old: &Path, new: &Path) -> Result<usize> {
+    if !old.is_dir() || same_dir(old, new) {
+        return Ok(0);
+    }
+    fs::create_dir_all(new).map_err(io_err(format!("Could not create {}", new.display())))?;
+    let (old_c, new_c) = (
+        old.canonicalize().map_err(io_err("The old library folder is missing"))?,
+        new.canonicalize().map_err(io_err("The new library folder is missing"))?,
+    );
+    if new_c.starts_with(&old_c) || old_c.starts_with(&new_c) {
+        return Err("The new library folder cannot be inside the old one, or the other way round".into());
+    }
+    let listing = list(old)?;
+    for t in &listing.tickets {
+        fs::create_dir_all(new.join(&t.name)).map_err(io_err("Could not create the ticket folder"))?;
+    }
+    let total = listing.items.len();
+    for (done, item) in listing.items.iter().enumerate() {
+        move_capture_to(Path::new(&item.path), &ticket_dir(new, item.ticket.as_deref())).map_err(|e| {
+            format!("Moved {done} of {total} captures, then stopped: {e}. The rest are still in {}", old.display())
+        })?;
+    }
+    if let Ok(entries) = fs::read_dir(old) {
+        for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            let _ = fs::remove_dir(dir.join(META_DIR));
+            let _ = fs::remove_dir(&dir);
+        }
+    }
+    Ok(total)
+}
+
+/// Sends the image and its sidecar files to the Recycle Bin.
+pub fn delete_item(image: &Path) -> Result<()> {
+    let f = files_for(image);
+    let existing: Vec<PathBuf> = [f.image, f.original, f.doc].into_iter().filter(|p| p.exists()).collect();
+    trash::delete_all(&existing).map_err(|e| format!("Could not move to the Recycle Bin: {e}"))
+}
+
+/// Rejects paths outside the library, so the UI can only touch files it listed.
+pub fn ensure_within(root: &Path, path: &Path) -> Result<()> {
+    let root = root.canonicalize().map_err(io_err("The library folder is missing"))?;
+    let target = path.canonicalize().map_err(io_err(format!("{} does not exist", path.display())))?;
+    if target.starts_with(&root) {
+        Ok(())
+    } else {
+        Err(format!("{} is outside the library", path.display()))
+    }
+}
+
+/// Returns a cached JPEG thumbnail, creating it when the image changed since the last one.
+pub fn thumbnail(cache_dir: &Path, image: &Path) -> Result<PathBuf> {
+    let meta = fs::metadata(image).map_err(io_err(format!("{} does not exist", image.display())))?;
+    let mut h = DefaultHasher::new();
+    image.hash(&mut h);
+    meta.len().hash(&mut h);
+    meta.modified().map(to_ms).unwrap_or(0).hash(&mut h);
+    let out = cache_dir.join(format!("{:016x}.jpg", h.finish()));
+    if out.exists() {
+        // The modified time doubles as "last used", so pruning keeps thumbnails that are still shown.
+        if let Ok(f) = fs::File::options().write(true).open(&out) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+        return Ok(out);
+    }
+    fs::create_dir_all(cache_dir).map_err(io_err("Could not create the thumbnail cache"))?;
+    let img = image::open(image).map_err(|e| format!("Unreadable image: {e}"))?;
+    let thumb = img.thumbnail(480, 300).to_rgb8();
+    let mut buf = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 82)
+        .encode_image(&thumb)
+        .map_err(|e| format!("Thumbnail encoding failed: {e}"))?;
+    write_atomic(&out, &buf)?;
+    Ok(out)
+}
+
+/// Deletes thumbnails not shown for `max_age`; old versions of edited images end up here too.
+pub fn prune_thumbnails(cache_dir: &Path, max_age: Duration, now: SystemTime) -> usize {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jpg"))
+        .filter(|e| {
+            let used = e.metadata().and_then(|m| m.modified()).unwrap_or(now);
+            now.duration_since(used).unwrap_or_default() > max_age
+        })
+        .filter(|e| fs::remove_file(e.path()).is_ok())
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use image::Rgba;
+
+    fn when(sec: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 8, 14, 30, sec).unwrap()
+    }
+
+    fn img(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_pixel(w, h, Rgba([10, 20, 30, 255]))
+    }
+
+    fn src(title: &str) -> CaptureSource {
+        CaptureSource { kind: "region".into(), window_title: Some(title.into()) }
+    }
+
+    #[test]
+    fn sanitize_ticket_makes_safe_folder_names() {
+        assert_eq!(sanitize_ticket("  AX-1234 "), "AX-1234");
+        assert_eq!(sanitize_ticket("a/b:c*d"), "a-b-c-d");
+        assert_eq!(sanitize_ticket("..hidden"), "hidden");
+        assert_eq!(sanitize_ticket("_inbox"), "inbox");
+        assert_eq!(sanitize_ticket("name. . "), "name");
+        assert_eq!(sanitize_ticket("con"), "T-con");
+        assert_eq!(sanitize_ticket("COM3.log"), "T-COM3.log");
+        assert_eq!(sanitize_ticket("COM0"), "COM0");
+        assert_eq!(sanitize_ticket("Lỗi đăng nhập"), "Lỗi đăng nhập");
+        assert_eq!(sanitize_ticket("   "), "");
+        assert_eq!(sanitize_ticket(&"x".repeat(200)).chars().count(), MAX_TICKET_LEN);
+    }
+
+    #[test]
+    fn create_capture_writes_image_original_and_doc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = create_capture(tmp.path(), Some("AX-1"), &img(40, 30), src("Chrome"), when(5)).unwrap();
+        assert_eq!(path, tmp.path().join("AX-1").join("2026-12-08_143005.png"));
+        let f = files_for(&path);
+        assert!(f.image.exists() && f.original.exists() && f.doc.exists());
+        let loaded = load(&path).unwrap();
+        assert_eq!((loaded.width, loaded.height), (40, 30));
+        assert_eq!(loaded.doc.source.window_title.as_deref(), Some("Chrome"));
+        assert_eq!(ticket_of(&path).as_deref(), Some("AX-1"));
+    }
+
+    #[test]
+    fn captures_in_the_same_second_get_distinct_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = create_capture(tmp.path(), None, &img(4, 4), src("a"), when(1)).unwrap();
+        let b = create_capture(tmp.path(), None, &img(4, 4), src("b"), when(1)).unwrap();
+        assert_eq!(a.file_name().unwrap(), "2026-12-08_143001.png");
+        assert_eq!(b.file_name().unwrap(), "2026-12-08_143001-2.png");
+        assert_eq!(ticket_of(&a), None);
+    }
+
+    #[test]
+    fn doc_round_trip_keeps_shapes_and_unknown_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = create_capture(tmp.path(), None, &img(4, 4), src("x"), when(2)).unwrap();
+        let json = serde_json::json!({
+            "version": 1,
+            "capturedAt": "2026-12-08T14:30:02+07:00",
+            "source": { "kind": "window", "windowTitle": "Slack" },
+            "crop": { "x": 1, "y": 2, "width": 3, "height": 4 },
+            "shapes": [{ "id": "a", "type": "arrow", "points": [0, 0, 5, 5] }],
+            "futureField": { "keep": true }
+        });
+        let doc: CaptureDoc = serde_json::from_value(json.clone()).unwrap();
+        save_doc(&path, &doc).unwrap();
+        let back = serde_json::to_value(load(&path).unwrap().doc).unwrap();
+        assert_eq!(back, json);
+    }
+
+    #[test]
+    fn list_groups_by_ticket_and_skips_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        create_capture(root, Some("AX-1"), &img(4, 4), src("one"), when(1)).unwrap();
+        create_capture(root, Some("AX-1"), &img(4, 4), src("two"), when(2)).unwrap();
+        create_capture(root, None, &img(4, 4), src("inbox"), when(3)).unwrap();
+        create_ticket(root, "AX-2").unwrap();
+        fs::write(root.join("AX-1").join("half.png.tmp"), b"x").unwrap();
+        fs::create_dir_all(root.join(".cache")).unwrap();
+
+        let l = list(root).unwrap();
+        assert_eq!(l.items.len(), 3);
+        assert!(l.items.iter().all(|i| !i.path.contains(META_DIR)));
+        let ax1 = l.tickets.iter().find(|t| t.name == "AX-1").unwrap();
+        assert_eq!(ax1.count, 2);
+        let ax2 = l.tickets.iter().find(|t| t.name == "AX-2").unwrap();
+        assert_eq!(ax2.count, 0);
+        assert_eq!(l.tickets.len(), 2, "inbox and dot-folders are not tickets");
+        let inbox = l.items.iter().find(|i| i.ticket.is_none()).unwrap();
+        assert_eq!(inbox.window_title.as_deref(), Some("inbox"));
+    }
+
+    #[test]
+    fn move_item_carries_sidecars_and_avoids_collisions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let a = create_capture(root, None, &img(4, 4), src("a"), when(9)).unwrap();
+        let existing = create_capture(root, Some("AX-9"), &img(4, 4), src("b"), when(9)).unwrap();
+
+        let moved = move_item(root, &a, Some("AX-9")).unwrap();
+        assert_eq!(moved.file_name().unwrap(), "2026-12-08_143009-2.png");
+        let f = files_for(&moved);
+        assert!(f.image.exists() && f.original.exists() && f.doc.exists());
+        assert!(!files_for(&a).doc.exists());
+        assert!(existing.exists());
+        assert_eq!(load(&moved).unwrap().doc.source.window_title.as_deref(), Some("a"));
+
+        let back = move_item(root, &moved, None).unwrap();
+        assert_eq!(ticket_of(&back), None);
+    }
+
+    #[test]
+    fn loading_a_hand_copied_png_creates_its_sidecars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("AX-7");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pasted.png");
+        fs::write(&path, encode_png(&img(12, 8)).unwrap()).unwrap();
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.doc.source.kind, "import");
+        assert_eq!((loaded.width, loaded.height), (12, 8));
+        assert!(files_for(&path).original.exists());
+    }
+
+    #[test]
+    fn save_png_rejects_non_png_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("x.png");
+        assert!(save_png(&path, b"not a png").is_err());
+        assert!(!path.exists());
+        save_png(&path, &encode_png(&img(2, 2)).unwrap()).unwrap();
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn ensure_within_rejects_paths_outside_the_library() {
+        let lib = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let inside = create_capture(lib.path(), None, &img(2, 2), src("a"), when(0)).unwrap();
+        let outside = other.path().join("secret.png");
+        fs::write(&outside, b"x").unwrap();
+        assert!(ensure_within(lib.path(), &inside).is_ok());
+        assert!(ensure_within(lib.path(), &outside).is_err());
+        assert!(ensure_within(lib.path(), &lib.path().join("..").join(other.path().file_name().unwrap()).join("secret.png")).is_err());
+    }
+
+    #[test]
+    fn thumbnail_is_cached_until_the_image_changes() {
+        let lib = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let path = create_capture(lib.path(), None, &img(1600, 1000), src("a"), when(0)).unwrap();
+        let t1 = thumbnail(cache.path(), &path).unwrap();
+        assert_eq!(image::image_dimensions(&t1).unwrap(), (480, 300));
+        assert_eq!(thumbnail(cache.path(), &path).unwrap(), t1);
+        save_png(&path, &encode_png(&img(800, 100)).unwrap()).unwrap();
+        let t2 = thumbnail(cache.path(), &path).unwrap();
+        assert_ne!(t1, t2);
+    }
+
+    #[test]
+    fn move_library_merges_into_the_new_root_and_cleans_up() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        create_capture(old.path(), Some("AX-1"), &img(4, 4), src("a"), when(1)).unwrap();
+        create_capture(old.path(), None, &img(4, 4), src("b"), when(2)).unwrap();
+        create_ticket(old.path(), "AX-empty").unwrap();
+        let clash = create_capture(new.path(), Some("AX-1"), &img(4, 4), src("already there"), when(1)).unwrap();
+
+        assert_eq!(move_library(old.path(), new.path()).unwrap(), 2);
+
+        let l = list(new.path()).unwrap();
+        assert_eq!(l.items.len(), 3);
+        assert!(l.tickets.iter().any(|t| t.name == "AX-empty"), "empty tickets come along");
+        assert!(clash.exists(), "an existing capture with the same name is kept");
+        assert!(new.path().join("AX-1").join("2026-12-08_143001-2.png").exists());
+        assert!(list(old.path()).unwrap().items.is_empty());
+        assert!(!old.path().join("AX-1").exists(), "emptied ticket folders are removed");
+        assert!(old.path().exists(), "the old root itself stays");
+    }
+
+    #[test]
+    fn move_library_rejects_nested_folders_and_ignores_same_folder() {
+        let old = tempfile::tempdir().unwrap();
+        create_capture(old.path(), None, &img(4, 4), src("a"), when(1)).unwrap();
+        assert!(move_library(old.path(), &old.path().join("inner")).is_err());
+        assert_eq!(move_library(old.path(), old.path()).unwrap(), 0);
+        assert_eq!(list(old.path()).unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn prune_thumbnails_removes_only_unused_ones() {
+        let cache = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let old = cache.path().join("old.jpg");
+        let fresh = cache.path().join("fresh.jpg");
+        let other = cache.path().join("notes.txt");
+        for p in [&old, &fresh, &other] {
+            fs::write(p, b"x").unwrap();
+        }
+        let long_ago = now - Duration::from_secs(40 * 86_400);
+        fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        fs::File::options().write(true).open(&other).unwrap().set_modified(long_ago).unwrap();
+
+        assert_eq!(prune_thumbnails(cache.path(), Duration::from_secs(30 * 86_400), now), 1);
+        assert!(!old.exists() && fresh.exists() && other.exists());
+    }
+}

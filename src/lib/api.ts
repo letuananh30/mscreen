@@ -1,0 +1,118 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import type {
+  CaptureDoc,
+  HotkeyStatus,
+  LibraryItem,
+  LoadedCapture,
+  OverlayInfo,
+  OverlayResult,
+  Settings,
+  TicketInfo,
+} from "../types";
+import { createMockApi } from "./mock";
+
+export type AppEvent = "library-changed" | "capture-saved" | "editor-open" | "open-settings" | "settings-changed";
+
+/** Payload of "capture-saved": the editor rewrote one image, so only that card needs refreshing. */
+export interface CaptureSaved {
+  path: string;
+  modifiedMs: number;
+}
+
+export interface LibraryListing {
+  tickets: TicketInfo[];
+  items: LibraryItem[];
+}
+
+export interface Api {
+  loadCapture(path: string): Promise<LoadedCapture>;
+  saveCapture(path: string, doc: CaptureDoc, png: Uint8Array<ArrayBuffer>): Promise<void>;
+  copyPng(png: Uint8Array<ArrayBuffer>): Promise<void>;
+  copyFile(path: string): Promise<void>;
+  reveal(path: string): Promise<void>;
+  listLibrary(): Promise<LibraryListing>;
+  thumbUrl(item: LibraryItem): string;
+  createTicket(name: string): Promise<string>;
+  moveItem(path: string, ticket: string | null): Promise<string>;
+  deleteItem(path: string): Promise<void>;
+  getSettings(): Promise<Settings>;
+  saveSettings(settings: Settings, moveExisting?: boolean): Promise<Settings>;
+  setHotkeysPaused(paused: boolean): Promise<void>;
+  hotkeyStatus(): Promise<HotkeyStatus>;
+  setActiveTicket(ticket: string | null): Promise<void>;
+  startCapture(kind: "region" | "fullscreen"): Promise<void>;
+  openEditor(path: string): Promise<void>;
+  overlayInfo(monitor: number): Promise<OverlayInfo>;
+  overlayFinish(result: OverlayResult | null): Promise<void>;
+  pickFolder(current: string): Promise<string | null>;
+  on<T = unknown>(event: AppEvent, cb: (payload: T) => void): Promise<() => void>;
+}
+
+export const isTauri = "__TAURI_INTERNALS__" in window;
+
+/** Tauri serves custom URI schemes at http://<scheme>.localhost/ on Windows. */
+export function protoUrl(route: string, params: Record<string, string | number>): string {
+  const query = new URLSearchParams(
+    Object.entries(params).map(([k, v]) => [k, String(v)]),
+  );
+  return `http://mscreen.localhost/${route}?${query}`;
+}
+
+interface RawLoadedCapture extends Omit<LoadedCapture, "originalUrl"> {
+  originalPath: string;
+  modifiedMs: number;
+}
+
+interface RawOverlayInfo extends Omit<OverlayInfo, "frameUrl"> {
+  captureId: number;
+}
+
+function createTauriApi(): Api {
+  return {
+    async loadCapture(path) {
+      const raw = await invoke<RawLoadedCapture>("load_capture", { path });
+      return {
+        path: raw.path,
+        width: raw.width,
+        height: raw.height,
+        ticket: raw.ticket,
+        doc: raw.doc,
+        originalUrl: protoUrl("file", { path: raw.originalPath, v: raw.modifiedMs }),
+      };
+    },
+    async saveCapture(path, doc, png) {
+      await invoke("save_doc", { path, doc });
+      await invoke("save_png", png, { headers: { "x-path": encodeURIComponent(path) } });
+    },
+    copyPng: (png) => invoke("copy_png", png),
+    copyFile: (path) => invoke("copy_file_image", { path }),
+    reveal: (path) => revealItemInDir(path),
+    listLibrary: () => invoke<LibraryListing>("list_library"),
+    thumbUrl: (item) => protoUrl("thumb", { path: item.path, v: item.modifiedMs }),
+    createTicket: (name) => invoke<string>("create_ticket", { name }),
+    moveItem: (path, ticket) => invoke<string>("move_item", { path, ticket }),
+    deleteItem: (path) => invoke("delete_item", { path }),
+    getSettings: () => invoke<Settings>("get_settings"),
+    saveSettings: (settings, moveExisting = false) => invoke<Settings>("save_settings", { settings, moveExisting }),
+    setHotkeysPaused: (paused) => invoke("set_hotkeys_paused", { paused }),
+    hotkeyStatus: () => invoke<HotkeyStatus>("hotkey_status"),
+    setActiveTicket: (ticket) => invoke("set_active_ticket", { ticket }),
+    startCapture: (kind) => invoke("start_capture", { kind }),
+    openEditor: (path) => invoke("open_editor", { path }),
+    async overlayInfo(monitor) {
+      const raw = await invoke<RawOverlayInfo>("overlay_info", { monitor });
+      return { ...raw, frameUrl: protoUrl("frame", { m: monitor, id: raw.captureId }) };
+    },
+    overlayFinish: (result) => invoke("overlay_finish", { result }),
+    async pickFolder(current) {
+      const picked = await openDialog({ directory: true, defaultPath: current });
+      return typeof picked === "string" ? picked : null;
+    },
+    on: (event, cb) => listen(event, (e) => cb(e.payload as never)),
+  };
+}
+
+export const api: Api = isTauri ? createTauriApi() : createMockApi();

@@ -1,0 +1,268 @@
+//! Commands called from the UI through `invoke`. Every path the UI sends is checked against the library root.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use percent_encoding::percent_decode_str;
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::capture::LocalWindow;
+use crate::flow::{self, Mode, Origin, OverlayResult};
+use crate::hotkeys::{self, HotkeyStatus};
+use crate::library::{self, CaptureDoc, Listing};
+use crate::settings::{self, Settings};
+use crate::state::{lock, AppState};
+use crate::{tray, windows};
+
+type CmdResult<T> = Result<T, String>;
+
+fn checked(state: &AppState, path: &str) -> CmdResult<PathBuf> {
+    let path = PathBuf::from(path);
+    library::ensure_within(&state.root(), &path)?;
+    Ok(path)
+}
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit("library-changed", ());
+}
+
+fn raw_body<'a>(request: &'a Request<'_>) -> CmdResult<&'a [u8]> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes),
+        InvokeBody::Json(_) => Err("Expected image bytes".into()),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedCaptureDto {
+    path: String,
+    original_path: String,
+    width: u32,
+    height: u32,
+    ticket: Option<String>,
+    doc: CaptureDoc,
+    modified_ms: u64,
+}
+
+#[tauri::command(async)]
+pub fn load_capture(state: State<'_, AppState>, path: String) -> CmdResult<LoadedCaptureDto> {
+    let image = checked(&state, &path)?;
+    let loaded = library::load(&image)?;
+    Ok(LoadedCaptureDto {
+        path,
+        original_path: loaded.files.original.to_string_lossy().to_string(),
+        width: loaded.width,
+        height: loaded.height,
+        ticket: library::ticket_of(&image),
+        doc: loaded.doc,
+        modified_ms: loaded.modified_ms,
+    })
+}
+
+#[tauri::command(async)]
+pub fn save_doc(state: State<'_, AppState>, path: String, doc: CaptureDoc) -> CmdResult<()> {
+    library::save_doc(&checked(&state, &path)?, &doc)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureSaved {
+    path: String,
+    modified_ms: u64,
+}
+
+/// The editor sends the flattened PNG as the raw request body; the target path is in `x-path`.
+/// Emits `capture-saved` so the library updates one card instead of rescanning the disk.
+#[tauri::command(async)]
+pub fn save_png(app: AppHandle, state: State<'_, AppState>, request: Request<'_>) -> CmdResult<()> {
+    let header = request
+        .headers()
+        .get("x-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing x-path header")?;
+    let path = percent_decode_str(header).decode_utf8().map_err(|e| e.to_string())?.to_string();
+    let image = checked(&state, &path)?;
+    library::save_png(&image, raw_body(&request)?)?;
+    let modified_ms = fs::metadata(&image)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default();
+    let _ = app.emit("capture-saved", CaptureSaved { path, modified_ms });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn copy_png(app: AppHandle, request: Request<'_>) -> CmdResult<()> {
+    let img = image::load_from_memory_with_format(raw_body(&request)?, image::ImageFormat::Png)
+        .map_err(|e| format!("Unreadable image: {e}"))?
+        .to_rgba8();
+    flow::copy_rgba(&app, &img)
+}
+
+#[tauri::command(async)]
+pub fn copy_file_image(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    let img = image::open(checked(&state, &path)?)
+        .map_err(|e| format!("Unreadable image: {e}"))?
+        .to_rgba8();
+    flow::copy_rgba(&app, &img)
+}
+
+#[tauri::command(async)]
+pub fn list_library(state: State<'_, AppState>) -> CmdResult<Listing> {
+    library::list(&state.root())
+}
+
+#[tauri::command(async)]
+pub fn create_ticket(app: AppHandle, state: State<'_, AppState>, name: String) -> CmdResult<String> {
+    let name = library::create_ticket(&state.root(), &name)?;
+    changed(&app);
+    Ok(name)
+}
+
+#[tauri::command(async)]
+pub fn move_item(app: AppHandle, state: State<'_, AppState>, path: String, ticket: Option<String>) -> CmdResult<String> {
+    let root = state.root();
+    let ticket = ticket.map(|t| library::sanitize_ticket(&t)).filter(|t| !t.is_empty());
+    let moved = library::move_item(&root, &checked(&state, &path)?, ticket.as_deref())?;
+    changed(&app);
+    Ok(moved.to_string_lossy().to_string())
+}
+
+#[tauri::command(async)]
+pub fn delete_item(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    library::delete_item(&checked(&state, &path)?)?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings()
+}
+
+#[tauri::command]
+pub fn hotkey_status(state: State<'_, AppState>) -> HotkeyStatus {
+    lock(&state.hotkey_status).clone()
+}
+
+fn commit_settings(app: &AppHandle, state: &AppState, next: Settings) -> CmdResult<Settings> {
+    settings::save(&state.settings_path, &next)?;
+    *lock(&state.settings) = next.clone();
+    tray::update_ticket(app, next.active_ticket.as_deref());
+    let _ = app.emit("settings-changed", &next);
+    Ok(next)
+}
+
+/// Runs on the main thread (sync command), which hotkey registration requires.
+#[tauri::command]
+pub fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+    move_existing: Option<bool>,
+) -> CmdResult<Settings> {
+    let next = settings.normalized(&state.default_root);
+    let prev = state.settings();
+    if next.library_root != prev.library_root {
+        // The editor holds a path in the old folder and would keep saving there.
+        if app.get_webview_window(windows::EDITOR).is_some() {
+            return Err("Close the editor before changing the library folder.".into());
+        }
+        fs::create_dir_all(next.root()).map_err(|e| format!("Could not create the library folder: {e}"))?;
+        if move_existing.unwrap_or(false) {
+            library::move_library(&prev.root(), &next.root())?;
+        }
+    }
+    if next.launch_at_startup != prev.launch_at_startup {
+        let autolaunch = app.autolaunch();
+        let result = if next.launch_at_startup { autolaunch.enable() } else { autolaunch.disable() };
+        result.map_err(|e| format!("Could not change the startup setting: {e}"))?;
+    }
+    let hotkeys_changed = next.hotkey_region != prev.hotkey_region || next.hotkey_fullscreen != prev.hotkey_fullscreen;
+    let saved = commit_settings(&app, &state, next)?;
+    if hotkeys_changed {
+        hotkeys::apply(&app);
+    }
+    if saved.library_root != prev.library_root {
+        changed(&app);
+    }
+    Ok(saved)
+}
+
+/// Sync, so it runs on the main thread like every other hotkey registration.
+#[tauri::command]
+pub fn set_hotkeys_paused(app: AppHandle, paused: bool) {
+    if paused {
+        hotkeys::pause(&app);
+    } else {
+        hotkeys::apply(&app);
+    }
+}
+
+#[tauri::command]
+pub fn set_active_ticket(app: AppHandle, state: State<'_, AppState>, ticket: Option<String>) -> CmdResult<()> {
+    let ticket = ticket.map(|t| library::sanitize_ticket(&t)).filter(|t| !t.is_empty());
+    if let Some(t) = &ticket {
+        library::create_ticket(&state.root(), t)?;
+    }
+    let mut next = state.settings();
+    next.active_ticket = ticket;
+    commit_settings(&app, &state, next)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
+    let mode = match kind.as_str() {
+        "region" => Mode::Region,
+        "fullscreen" => Mode::Fullscreen,
+        other => return Err(format!("Unknown capture kind {other}")),
+    };
+    flow::begin_capture(&app, mode, Origin::Library);
+    Ok(())
+}
+
+/// Async so the new window is not created on the main thread while it waits for this command.
+#[tauri::command]
+pub async fn open_editor(app: AppHandle, path: String) -> CmdResult<()> {
+    let image = checked(&app.state::<AppState>(), &path)?;
+    windows::open_editor(&app, Path::new(&image)).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayInfoDto {
+    monitor: usize,
+    capture_id: u64,
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+    focused: bool,
+    windows: Vec<LocalWindow>,
+}
+
+#[tauri::command]
+pub fn overlay_info(state: State<'_, AppState>, monitor: usize) -> CmdResult<OverlayInfoDto> {
+    let session = lock(&state.session).clone().ok_or("No capture in progress")?;
+    let frame = session.frames.get(monitor).ok_or("No such monitor")?;
+    Ok(OverlayInfoDto {
+        monitor,
+        capture_id: session.id,
+        width: frame.image.width(),
+        height: frame.image.height(),
+        scale_factor: frame.scale_factor,
+        focused: monitor == session.focus_monitor,
+        windows: session.local_windows(monitor),
+    })
+}
+
+#[tauri::command]
+pub async fn overlay_finish(app: AppHandle, result: Option<OverlayResult>) {
+    flow::finish_overlay(&app, result);
+}

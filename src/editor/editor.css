@@ -1,0 +1,170 @@
+.editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar .sep {
+  width: 1px;
+  height: 24px;
+  background: var(--border);
+}
+
+.step-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.swatch[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.swatch.custom {
+  position: relative;
+  overflow: hidden;
+  background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red);
+}
+.swatch.custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.canvas-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    repeating-conic-gradient(#1b1d23 0% 25%, #202329 0% 50%) 0 0 / 20px 20px;
+}
+
+.stage-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  padding: 24px;
+  text-align: center;
+}
+
+.text-editor {
+  position: absolute;
+  margin: 0;
+  border: none;
+  outline: 1px dashed var(--accent);
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  field-sizing: content;
+  min-width: 3ch;
+  min-height: 1lh;
+  user-select: text;
+  z-index: 10;
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 28px;
+  padding: 0 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.ticket-chip {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--accent-weak);
+  color: #c7d8ff;
+}
+
+.save-state.saved {
+  color: var(--ok);
+}
+.save-state.dirty,
+.save-state.saving {
+  color: var(--warn);
+}
+.save-state.error {
+  color: var(--danger);
+}
+
+/* Narrow editor windows: drop the buttons that have keyboard shortcuts, then shrink the rest. */
+@media (max-width: 1150px) {
+  .toolbar .wide-only {
+    display: none;
+  }
+  .toolbar .btn .label {
+    display: none;
+  }
+  .toolbar .btn {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 960px) {
+  .toolbar {
+    gap: 6px;
+    padding: 6px;
+  }
+  .toolbar .tool-group {
+    gap: 2px;
+  }
+  .toolbar .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .toolbar .swatch {
+    width: 16px;
+    height: 16px;
+  }
+  .toolbar .check .label {
+    display: none;
+  }
+  .toolbar select {
+    padding: 0 4px;
+  }
+}

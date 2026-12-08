@@ -1,0 +1,92 @@
+mod capture;
+mod commands;
+mod flow;
+mod hotkeys;
+mod library;
+mod protocol;
+mod settings;
+mod state;
+mod tray;
+mod windows;
+
+use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
+
+use crate::state::AppState;
+
+/// Passed by the autostart entry so the app starts in the tray without opening the library.
+const MINIMIZED_ARG: &str = "--minimized";
+/// Thumbnails not shown for this long are deleted at startup.
+const THUMBNAIL_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::show_library(app)))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![MINIMIZED_ARG])))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(hotkeys::on_shortcut).build())
+        .register_asynchronous_uri_scheme_protocol("mscreen", protocol::handle)
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let paths = app.path();
+            let default_root = paths.picture_dir()?.join("mscreen");
+            let settings_path = paths.app_config_dir()?.join("settings.json");
+            let thumbs_dir = paths.app_local_data_dir()?.join("thumbs");
+
+            let settings = settings::load(&settings_path, &default_root);
+            std::fs::create_dir_all(settings.root())?;
+            if !settings_path.exists() {
+                settings::save(&settings_path, &settings)?;
+            }
+            let cache = thumbs_dir.clone();
+            std::thread::spawn(move || {
+                library::prune_thumbnails(&cache, THUMBNAIL_MAX_AGE, std::time::SystemTime::now());
+            });
+            app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir));
+
+            tray::create(&handle)?;
+            hotkeys::apply(&handle);
+            if !std::env::args().any(|a| a == MINIMIZED_ARG) {
+                windows::show_library(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the library keeps mscreen running in the tray; Quit is in the tray menu.
+            if window.label() == windows::LIBRARY {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::load_capture,
+            commands::save_doc,
+            commands::save_png,
+            commands::copy_png,
+            commands::copy_file_image,
+            commands::list_library,
+            commands::create_ticket,
+            commands::move_item,
+            commands::delete_item,
+            commands::get_settings,
+            commands::hotkey_status,
+            commands::save_settings,
+            commands::set_hotkeys_paused,
+            commands::set_active_ticket,
+            commands::start_capture,
+            commands::open_editor,
+            commands::overlay_info,
+            commands::overlay_finish,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building mscreen")
+        .run(|_app, event| {
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                api.prevent_exit();
+            }
+        });
+}

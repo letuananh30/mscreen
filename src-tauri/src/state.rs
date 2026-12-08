@@ -1,0 +1,53 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use tauri::menu::MenuItem;
+use tauri::Wry;
+
+use crate::capture::Session;
+use crate::hotkeys::{HotkeyStatus, Registered};
+use crate::settings::Settings;
+
+/// A poisoned lock only means another thread panicked mid-update; the data is still usable here.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct AppState {
+    pub settings: Mutex<Settings>,
+    pub settings_path: PathBuf,
+    pub default_root: PathBuf,
+    pub thumbs_dir: PathBuf,
+    pub session: Mutex<Option<Arc<Session>>>,
+    pub hotkeys: Mutex<Registered>,
+    pub hotkey_status: Mutex<HotkeyStatus>,
+    pub tray_ticket: Mutex<Option<MenuItem<Wry>>>,
+    pub capturing: AtomicBool,
+    pub next_session: AtomicU64,
+}
+
+impl AppState {
+    pub fn new(settings: Settings, settings_path: PathBuf, default_root: PathBuf, thumbs_dir: PathBuf) -> Self {
+        Self {
+            settings: Mutex::new(settings),
+            settings_path,
+            default_root,
+            thumbs_dir,
+            session: Mutex::new(None),
+            hotkeys: Mutex::new(Registered::default()),
+            hotkey_status: Mutex::new(HotkeyStatus::default()),
+            tray_ticket: Mutex::new(None),
+            capturing: AtomicBool::new(false),
+            next_session: AtomicU64::new(1),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        lock(&self.settings).clone()
+    }
+
+    pub fn root(&self) -> PathBuf {
+        lock(&self.settings).root()
+    }
+}

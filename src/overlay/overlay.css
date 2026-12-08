@@ -1,0 +1,77 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  background: #000;
+}
+
+.overlay-frame {
+  position: absolute;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+
+.overlay-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.overlay-sel {
+  position: absolute;
+  outline: 1px solid var(--accent);
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.overlay-size {
+  position: absolute;
+  left: 0;
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cross-h,
+.cross-v {
+  position: absolute;
+  background: rgba(79, 140, 255, 0.7);
+  pointer-events: none;
+}
+.cross-h {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.cross-v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.overlay-hint {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  pointer-events: none;
+}
+.overlay-hint.error {
+  top: auto;
+  bottom: 16px;
+  color: #fca5a5;
+}

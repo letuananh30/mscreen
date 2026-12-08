@@ -1,0 +1,501 @@
+import Konva from "konva";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Circle, Group, Image as KImage, Layer, Rect as KRect, Shape as KShape, Stage, Text, Transformer } from "react-konva";
+import type { LineShape, Rect, Shape, StepShape, TextShape, ToolId } from "../types";
+import { intersect, isTooSmall, normRect, snapAngle, squareCorner, uid } from "./geometry";
+import { ShapeNode, TEXT_FONT, TEXT_LINE_HEIGHT, TEXT_WEIGHT, textPadding } from "./ShapeNode";
+import { PIXEL_BLOCK, stepRadius, textColors, type StyleState } from "./style";
+
+export interface DocState {
+  shapes: Shape[];
+  crop: Rect | null;
+}
+
+export interface View {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+interface EditingText {
+  shape: TextShape;
+  isNew: boolean;
+}
+
+export function zoomAround(v: View, px: number, py: number, factor: number): View {
+  const zoom = Math.min(8, Math.max(0.05, v.zoom * factor));
+  const k = zoom / v.zoom;
+  return { zoom, x: px - (px - v.x) * k, y: py - (py - v.y) * k };
+}
+
+const ALL_ANCHORS = [
+  "top-left",
+  "top-center",
+  "top-right",
+  "middle-right",
+  "middle-left",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+];
+const CORNER_ANCHORS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+const ACCENT = "#4f8cff";
+
+interface Props {
+  image: HTMLImageElement;
+  doc: DocState;
+  tool: ToolId;
+  style: StyleState;
+  view: View;
+  size: { width: number; height: number };
+  spaceDown: boolean;
+  selectedId: string | null;
+  cropDraft: Rect | null;
+  stageRef: RefObject<Konva.Stage | null>;
+  contentRef: RefObject<Konva.Layer | null>;
+  onSelect(id: string | null): void;
+  onCommit(next: (prev: DocState) => DocState): void;
+  onView(next: (prev: View) => View): void;
+  onCropDraft(r: Rect): void;
+}
+
+type MouseEvt = Konva.KonvaEventObject<MouseEvent>;
+
+export function EditorStage(props: Props) {
+  const { image, doc, tool, style, view, size, spaceDown, selectedId, cropDraft, stageRef, contentRef } = props;
+  const { onSelect, onCommit, onView, onCropDraft } = props;
+  const imgW = image.naturalWidth;
+  const imgH = image.naturalHeight;
+
+  const [draft, setDraftState] = useState<Shape | null>(null);
+  const draftRef = useRef<Shape | null>(null);
+  const setDraft = (d: Shape | null) => {
+    draftRef.current = d;
+    setDraftState(d);
+  };
+  const drawStart = useRef<{ x: number; y: number } | null>(null);
+  const cropStart = useRef<{ x: number; y: number } | null>(null);
+  const pan = useRef<{ cx: number; cy: number; vx: number; vy: number } | null>(null);
+  const [editing, setEditing] = useState<EditingText | null>(null);
+  const [liveLine, setLiveLineState] = useState<LineShape | null>(null);
+  const liveLineRef = useRef<LineShape | null>(null);
+  const setLiveLine = (l: LineShape | null) => {
+    liveLineRef.current = l;
+    setLiveLineState(l);
+  };
+
+  const trRef = useRef<Konva.Transformer>(null);
+  const cropRectRef = useRef<Konva.Rect>(null);
+  const cropTrRef = useRef<Konva.Transformer>(null);
+
+  // While the crop box still covers the whole image, a drag draws a new box instead of moving it.
+  const cropIsFull =
+    !!cropDraft && cropDraft.x <= 0.5 && cropDraft.y <= 0.5 && cropDraft.width >= imgW - 1 && cropDraft.height >= imgH - 1;
+  const shapes = doc.shapes.map((s) => (liveLine && s.id === liveLine.id ? liveLine : s));
+  const selected = tool === "select" && !editing ? shapes.find((s) => s.id === selectedId) : undefined;
+  const lineSel = selected && (selected.type === "arrow" || selected.type === "line") ? selected : undefined;
+
+  useEffect(() => {
+    const tr = trRef.current;
+    const stage = stageRef.current;
+    if (!tr || !stage) return;
+    const node = selected && !lineSel ? stage.findOne(`#${selected.id}`) : undefined;
+    tr.nodes(node ? [node] : []);
+    tr.getLayer()?.batchDraw();
+  }, [selected, lineSel, stageRef]);
+
+  useEffect(() => {
+    const tr = cropTrRef.current;
+    const rect = cropRectRef.current;
+    if (!tr) return;
+    tr.nodes(tool === "crop" && rect ? [rect] : []);
+    tr.getLayer()?.batchDraw();
+  }, [tool, cropDraft]);
+
+  // A drag that ends outside the canvas still has to finish the shape.
+  const upRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const onUp = () => upRef.current();
+    window.addEventListener("mouseup", onUp);
+    return () => window.removeEventListener("mouseup", onUp);
+  }, []);
+
+  const finishPointer = () => {
+    if (pan.current) {
+      pan.current = null;
+      return;
+    }
+    if (cropStart.current) {
+      cropStart.current = null;
+      if (cropDraft && (cropDraft.width < 4 || cropDraft.height < 4)) {
+        onCropDraft({ x: 0, y: 0, width: imgW, height: imgH });
+      }
+      return;
+    }
+    if (!drawStart.current) return;
+    drawStart.current = null;
+    const d = draftRef.current;
+    setDraft(null);
+    if (!d || isTooSmall(d)) return;
+    onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, d] }));
+    onSelect(d.id);
+  };
+  upRef.current = finishPointer;
+
+  const handleDown = (e: MouseEvt) => {
+    const evt = e.evt;
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (evt.button === 1 || (evt.button === 0 && spaceDown)) {
+      evt.preventDefault();
+      pan.current = { cx: evt.clientX, cy: evt.clientY, vx: view.x, vy: view.y };
+      return;
+    }
+    if (evt.button !== 0) return;
+    const p = stage.getRelativePointerPosition();
+    if (!p) return;
+    const onEmpty = e.target === stage || e.target.name() === "base";
+
+    if (tool === "select") {
+      if (onEmpty) onSelect(null);
+      return;
+    }
+    if (tool === "crop") {
+      if (e.target.getParent()?.getClassName() === "Transformer") return;
+      if (e.target.name() === "crop-rect" && !cropIsFull) return;
+      cropStart.current = p;
+      onCropDraft({ x: p.x, y: p.y, width: 0, height: 0 });
+      return;
+    }
+    if (editing) return;
+
+    const id = uid();
+    switch (tool) {
+      case "text": {
+        // Otherwise the browser moves focus back to the canvas right after the textarea opens.
+        evt.preventDefault();
+        const colors = textColors(style.color, style.textBg);
+        setEditing({
+          isNew: true,
+          shape: { id, type: "text", x: p.x, y: p.y - style.fontSize * 0.7, text: "", fontSize: style.fontSize, ...colors },
+        });
+        return;
+      }
+      case "step": {
+        const used = doc.shapes.filter((s): s is StepShape => s.type === "step").map((s) => s.n);
+        const shape: StepShape = {
+          id,
+          type: "step",
+          x: p.x,
+          y: p.y,
+          n: Math.max(0, ...used) + 1,
+          fill: style.color,
+          radius: stepRadius(style.fontSize),
+        };
+        onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, shape] }));
+        onSelect(id);
+        return;
+      }
+      case "arrow":
+      case "line":
+        setDraft({ id, type: tool, points: [p.x, p.y, p.x, p.y], stroke: style.color, strokeWidth: style.strokeWidth });
+        break;
+      case "pen":
+        setDraft({ id, type: "pen", points: [p.x, p.y], stroke: style.color, strokeWidth: style.strokeWidth });
+        break;
+      case "rect":
+      case "ellipse":
+        setDraft({ id, type: tool, x: p.x, y: p.y, width: 0, height: 0, stroke: style.color, strokeWidth: style.strokeWidth });
+        break;
+      case "highlight":
+        setDraft({ id, type: "highlight", x: p.x, y: p.y, width: 0, height: 0, fill: style.highlight });
+        break;
+      case "pixelate":
+        setDraft({ id, type: "pixelate", x: p.x, y: p.y, width: 0, height: 0, pixelSize: PIXEL_BLOCK });
+        break;
+    }
+    drawStart.current = p;
+  };
+
+  const handleMove = (e: MouseEvt) => {
+    const evt = e.evt;
+    if (pan.current) {
+      const { cx, cy, vx, vy } = pan.current;
+      onView((v) => ({ ...v, x: vx + evt.clientX - cx, y: vy + evt.clientY - cy }));
+      return;
+    }
+    const p = stageRef.current?.getRelativePointerPosition();
+    if (!p) return;
+    if (cropStart.current) {
+      const s = cropStart.current;
+      onCropDraft(intersect(normRect(s.x, s.y, p.x, p.y), imgW, imgH));
+      return;
+    }
+    const start = drawStart.current;
+    const d = draftRef.current;
+    if (!start || !d) return;
+    switch (d.type) {
+      case "arrow":
+      case "line": {
+        const [x2, y2] = evt.shiftKey ? snapAngle(start.x, start.y, p.x, p.y) : [p.x, p.y];
+        setDraft({ ...d, points: [start.x, start.y, x2, y2] });
+        break;
+      }
+      case "pen": {
+        const n = d.points.length;
+        if (Math.hypot(p.x - d.points[n - 2], p.y - d.points[n - 1]) * view.zoom < 1.5) return;
+        setDraft({ ...d, points: [...d.points, p.x, p.y] });
+        break;
+      }
+      case "rect":
+      case "ellipse":
+      case "highlight":
+      case "pixelate": {
+        const [x2, y2] = evt.shiftKey ? squareCorner(start.x, start.y, p.x, p.y) : [p.x, p.y];
+        setDraft({ ...d, ...normRect(start.x, start.y, x2, y2) });
+        break;
+      }
+    }
+  };
+
+  const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
+    const evt = e.evt;
+    evt.preventDefault();
+    if (evt.ctrlKey) {
+      const pointer = stageRef.current?.getPointerPosition();
+      if (pointer) onView((v) => zoomAround(v, pointer.x, pointer.y, evt.deltaY < 0 ? 1.15 : 1 / 1.15));
+      return;
+    }
+    const dx = evt.shiftKey ? evt.deltaY : evt.deltaX;
+    const dy = evt.shiftKey ? 0 : evt.deltaY;
+    onView((v) => ({ ...v, x: v.x - dx, y: v.y - dy }));
+  };
+
+  const changeShape = (next: Shape) =>
+    onCommit((prev) => ({ ...prev, shapes: prev.shapes.map((s) => (s.id === next.id ? next : s)) }));
+
+  const startEditText = (id: string) => {
+    const s = doc.shapes.find((x) => x.id === id);
+    if (s?.type !== "text") return;
+    onSelect(id);
+    setEditing({ shape: s, isNew: false });
+  };
+
+  const finishText = (raw: string) => {
+    const e = editing;
+    setEditing(null);
+    if (!e) return;
+    const text = raw.replace(/\s+$/, "");
+    if (e.isNew) {
+      if (!text) return;
+      const shape = { ...e.shape, text };
+      onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, shape] }));
+      onSelect(shape.id);
+      return;
+    }
+    if (!text) {
+      onCommit((prev) => ({ ...prev, shapes: prev.shapes.filter((s) => s.id !== e.shape.id) }));
+      onSelect(null);
+    } else if (text !== e.shape.text) {
+      changeShape({ ...e.shape, text });
+    }
+  };
+
+  const clip = doc.crop && tool !== "crop" ? doc.crop : { x: 0, y: 0, width: imgW, height: imgH };
+  const trAnchors =
+    selected?.type === "text" || selected?.type === "step" ? CORNER_ANCHORS : selected?.type === "pen" ? [] : ALL_ANCHORS;
+  const cursor = spaceDown ? "grab" : tool === "select" ? "default" : tool === "text" ? "text" : "crosshair";
+
+  return (
+    <div className="stage-wrap" style={{ cursor }}>
+      <Stage
+        ref={stageRef}
+        width={size.width}
+        height={size.height}
+        scaleX={view.zoom}
+        scaleY={view.zoom}
+        x={view.x}
+        y={view.y}
+        onMouseDown={handleDown}
+        onMouseMove={handleMove}
+        onMouseUp={finishPointer}
+        onWheel={handleWheel}
+        onContextMenu={(e) => e.evt.preventDefault()}
+      >
+        <Layer ref={contentRef}>
+          <Group clipFunc={(ctx) => ctx.rect(clip.x, clip.y, clip.width, clip.height)}>
+            <KImage name="base" image={image} x={0} y={0} width={imgW} height={imgH} />
+            {[...shapes, ...(draft ? [draft] : [])].map((s) => (
+              <ShapeNode
+                key={s.id}
+                shape={s}
+                image={image}
+                interactive={tool === "select" && s !== draft}
+                hidden={editing?.shape.id === s.id}
+                zoom={view.zoom}
+                onSelect={onSelect}
+                onChange={changeShape}
+                onEditText={startEditText}
+              />
+            ))}
+          </Group>
+        </Layer>
+        <Layer>
+          <Transformer
+            ref={trRef}
+            rotateEnabled={false}
+            flipEnabled={false}
+            ignoreStroke
+            keepRatio={selected?.type === "text" || selected?.type === "step"}
+            enabledAnchors={trAnchors}
+            anchorSize={9}
+            anchorCornerRadius={2}
+            anchorStroke={ACCENT}
+            borderStroke={ACCENT}
+            boundBoxFunc={(oldBox, newBox) => (newBox.width < 6 || newBox.height < 6 ? oldBox : newBox)}
+          />
+          {lineSel &&
+            [0, 1].map((i) => (
+              <Circle
+                key={`${lineSel.id}-${i}`}
+                x={lineSel.points[i * 2]}
+                y={lineSel.points[i * 2 + 1]}
+                radius={7 / view.zoom}
+                fill="#ffffff"
+                stroke={ACCENT}
+                strokeWidth={2 / view.zoom}
+                draggable
+                onDragMove={(e) => {
+                  const pts = [...lineSel.points] as LineShape["points"];
+                  pts[i * 2] = e.target.x();
+                  pts[i * 2 + 1] = e.target.y();
+                  setLiveLine({ ...lineSel, points: pts });
+                }}
+                onDragEnd={() => {
+                  const live = liveLineRef.current;
+                  setLiveLine(null);
+                  if (live) changeShape(live);
+                }}
+              />
+            ))}
+          {tool === "crop" && cropDraft && (
+            <>
+              <KShape
+                listening={false}
+                fill="rgba(0,0,0,0.55)"
+                sceneFunc={(ctx, shape) => {
+                  const c = cropDraft;
+                  ctx.beginPath();
+                  ctx.rect(0, 0, imgW, imgH);
+                  ctx.moveTo(c.x, c.y);
+                  ctx.lineTo(c.x, c.y + c.height);
+                  ctx.lineTo(c.x + c.width, c.y + c.height);
+                  ctx.lineTo(c.x + c.width, c.y);
+                  ctx.closePath();
+                  ctx.fillStrokeShape(shape);
+                }}
+              />
+              <KRect
+                ref={cropRectRef}
+                name="crop-rect"
+                x={cropDraft.x}
+                y={cropDraft.y}
+                width={cropDraft.width}
+                height={cropDraft.height}
+                fill="rgba(0,0,0,0)"
+                stroke="#ffffff"
+                strokeWidth={1 / view.zoom}
+                dash={[6 / view.zoom, 4 / view.zoom]}
+                draggable={!cropIsFull}
+                onDragEnd={(e) =>
+                  onCropDraft(intersect({ ...cropDraft, x: e.target.x(), y: e.target.y() }, imgW, imgH))
+                }
+                onTransformEnd={(e) => {
+                  const n = e.target;
+                  const next = { x: n.x(), y: n.y(), width: n.width() * n.scaleX(), height: n.height() * n.scaleY() };
+                  n.scale({ x: 1, y: 1 });
+                  onCropDraft(intersect(next, imgW, imgH));
+                }}
+              />
+              <Text
+                listening={false}
+                x={cropDraft.x}
+                y={cropDraft.y - 20 / view.zoom}
+                text={`${Math.round(cropDraft.width)} × ${Math.round(cropDraft.height)}`}
+                fontSize={12 / view.zoom}
+                fontFamily={TEXT_FONT}
+                fill="#ffffff"
+                shadowColor="black"
+                shadowBlur={3}
+              />
+              <Transformer
+                ref={cropTrRef}
+                rotateEnabled={false}
+                flipEnabled={false}
+                ignoreStroke
+                keepRatio={false}
+                enabledAnchors={ALL_ANCHORS}
+                anchorSize={9}
+                anchorStroke={ACCENT}
+                borderEnabled={false}
+              />
+            </>
+          )}
+        </Layer>
+      </Stage>
+      {editing && <TextEditor key={editing.shape.id} editing={editing} view={view} onDone={finishText} />}
+    </div>
+  );
+}
+
+function TextEditor({ editing, view, onDone }: { editing: EditingText; view: View; onDone(text: string): void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const done = useRef(false);
+  const s = editing.shape;
+  const pad = textPadding(s.fontSize, s.background !== null) * view.zoom;
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const t = ref.current;
+      if (!t) return;
+      t.focus();
+      t.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  const finish = () => {
+    if (done.current) return;
+    done.current = true;
+    onDone(ref.current?.value ?? "");
+  };
+
+  return (
+    <textarea
+      ref={ref}
+      className="text-editor"
+      defaultValue={s.text}
+      spellCheck={false}
+      style={{
+        left: view.x + s.x * view.zoom,
+        top: view.y + s.y * view.zoom,
+        fontSize: s.fontSize * view.zoom,
+        lineHeight: TEXT_LINE_HEIGHT,
+        fontFamily: TEXT_FONT,
+        fontWeight: Number(TEXT_WEIGHT),
+        color: s.fill,
+        background: s.background ?? "transparent",
+        padding: pad,
+        borderRadius: 4 * view.zoom,
+      }}
+      onBlur={finish}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+          e.preventDefault();
+          finish();
+        }
+      }}
+    />
+  );
+}
