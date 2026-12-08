@@ -43,7 +43,7 @@
   width: 20px;
   height: 20px;
   padding: 0;
-  border: 2px solid rgba(255, 255, 255, 0.18);
+  border: 2px solid var(--swatch-ring);
   border-radius: 50%;
   cursor: pointer;
 }
@@ -69,7 +69,7 @@
   min-height: 0;
   overflow: hidden;
   background:
-    repeating-conic-gradient(#1b1d23 0% 25%, #202329 0% 50%) 0 0 / 20px 20px;
+    repeating-conic-gradient(var(--checker-1) 0% 25%, var(--checker-2) 0% 50%) 0 0 / 20px 20px;
 }
 
 .stage-wrap {
@@ -118,7 +118,7 @@
   padding: 1px 8px;
   border-radius: 10px;
   background: var(--accent-weak);
-  color: #c7d8ff;
+  color: var(--chip-text);
 }
 
 .save-state.saved {

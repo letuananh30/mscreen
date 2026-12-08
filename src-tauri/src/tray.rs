@@ -18,7 +18,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let full = MenuItem::with_id(app, "capture-full", "Capture full screen", true, None::<&str>)?;
     let ticket = MenuItem::with_id(app, "ticket", ticket_label(active.as_deref()), true, None::<&str>)?;
     let library = MenuItem::with_id(app, "library", "Open library", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit mscreen", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,

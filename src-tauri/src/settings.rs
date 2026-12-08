@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::sanitize_ticket;
 
+/// Colour theme of the app's windows; System follows the Windows light/dark setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePref {
+    System,
+    Light,
+    #[default]
+    Dark,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -15,6 +25,14 @@ pub struct Settings {
     pub open_editor_after_capture: bool,
     pub copy_after_capture: bool,
     pub launch_at_startup: bool,
+    #[serde(deserialize_with = "lenient_theme")]
+    pub theme: ThemePref,
+}
+
+/// An unknown theme in a hand-edited file resets only the theme, not every other setting.
+fn lenient_theme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ThemePref, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 impl Default for Settings {
@@ -27,6 +45,7 @@ impl Default for Settings {
             open_editor_after_capture: true,
             copy_after_capture: false,
             launch_at_startup: false,
+            theme: ThemePref::Dark,
         }
     }
 }
@@ -66,13 +85,18 @@ pub fn load(path: &Path, default_root: &Path) -> Settings {
 }
 
 pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
+    write_json(path, settings)
+}
+
+/// Writes through a temporary file so a crash mid-write never leaves a half-written file.
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     }
-    let json = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json).map_err(|e| format!("Could not write settings: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| format!("Could not save settings: {e}"))
+    fs::write(&tmp, json).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("Could not save {}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -101,6 +125,19 @@ mod tests {
         assert_eq!(s.hotkey_region, "F9");
         assert_eq!(s.hotkey_fullscreen, "Ctrl+PrintScreen");
         assert!(s.copy_after_capture && s.open_editor_after_capture);
+        assert_eq!(s.theme, ThemePref::Dark);
+    }
+
+    #[test]
+    fn theme_is_read_and_an_unknown_value_resets_only_the_theme() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("s.json");
+        fs::write(&p, br#"{"theme":"light"}"#).unwrap();
+        assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Light);
+        fs::write(&p, br#"{"theme":"purple","hotkeyRegion":"F9"}"#).unwrap();
+        let s = load(&p, Path::new("D:/lib"));
+        assert_eq!(s.theme, ThemePref::Dark);
+        assert_eq!(s.hotkey_region, "F9");
     }
 
     #[test]

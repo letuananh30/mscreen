@@ -10,6 +10,20 @@
   --danger: #ef4444;
   --ok: #22c55e;
   --warn: #f59e0b;
+  --border-strong: #475063;
+  --on-accent: #fff;
+  --text-strong: #fff;
+  --chip-text: #c7d8ff;
+  --danger-text: #fca5a5;
+  --warn-bg: rgba(245, 158, 11, 0.12);
+  --warn-border: rgba(245, 158, 11, 0.35);
+  --warn-text: #fcd34d;
+  --checker-1: #1b1d23;
+  --checker-2: #202329;
+  --swatch-ring: rgba(255, 255, 255, 0.18);
+  --toast-bg: #0b0c0f;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --backdrop: rgba(0, 0, 0, 0.5);
   --radius: 6px;
 
   font-family: "Segoe UI", system-ui, sans-serif;
@@ -18,6 +32,36 @@
   color: var(--text);
   background: var(--bg);
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f3f4f6;
+  --panel: #ffffff;
+  --panel-2: #e9ecf1;
+  --border: #d4d9e1;
+  --text: #1b1f27;
+  --muted: #5c6370;
+  --accent: #2563eb;
+  --accent-weak: rgba(37, 99, 235, 0.12);
+  --danger: #dc2626;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --border-strong: #aab2bf;
+  --on-accent: #fff;
+  --text-strong: #0b1220;
+  --chip-text: #1d4ed8;
+  --danger-text: #b91c1c;
+  --warn-bg: rgba(245, 158, 11, 0.14);
+  --warn-border: rgba(217, 119, 6, 0.4);
+  --warn-text: #854d0e;
+  --checker-1: #e6e8ec;
+  --checker-2: #f3f4f6;
+  --swatch-ring: rgba(0, 0, 0, 0.2);
+  --toast-bg: #ffffff;
+  --shadow: rgba(15, 23, 42, 0.18);
+  --backdrop: rgba(15, 23, 42, 0.35);
+
+  color-scheme: light;
 }
 
 * {
@@ -61,7 +105,7 @@ select {
 .icon-btn[aria-pressed="true"] {
   background: var(--accent-weak);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--text-strong);
 }
 .icon-btn:disabled {
   opacity: 0.35;
@@ -81,18 +125,18 @@ select {
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
-  border-color: #475063;
+  border-color: var(--border-strong);
 }
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn.primary:hover:not(:disabled) {
   filter: brightness(1.1);
 }
 .btn.danger {
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 .btn:disabled {
   opacity: 0.4;
@@ -143,9 +187,9 @@ select:focus {
   transform: translateX(-50%);
   padding: 8px 14px;
   border-radius: var(--radius);
-  background: #0b0c0f;
+  background: var(--toast-bg);
   border: 1px solid var(--border);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 24px var(--shadow);
   pointer-events: none;
   z-index: 20;
 }

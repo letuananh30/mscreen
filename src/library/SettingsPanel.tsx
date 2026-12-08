@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import type { HotkeyStatus, Settings } from "../types";
+import type { HotkeyStatus, Settings, ThemePref } from "../types";
 
 const PRESETS = [
   "PrintScreen",
@@ -74,7 +74,7 @@ function HotkeyField({ value, onChange }: { value: string; onChange(v: string): 
         onKeyDown={recording ? record : undefined}
         onKeyUp={recording ? (e) => e.code === "PrintScreen" && record(e) : undefined}
       >
-        {recording ? "Press the keys…" : "Record…"}
+        {recording ? "Press the keys" : "Record"}
       </button>
     </div>
   );
@@ -137,7 +137,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
           <div className="row">
             <input type="text" value={draft.libraryRoot} onChange={(e) => set("libraryRoot", e.target.value)} />
             <button className="btn" onClick={() => void browse()}>
-              Browse…
+              Browse
             </button>
           </div>
           {rootChanged ? (
@@ -189,6 +189,18 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
         </section>
 
         <section>
+          <h3>Appearance</h3>
+          <label className="field">
+            <span>Theme</span>
+            <select value={draft.theme} onChange={(e) => set("theme", e.target.value as ThemePref)}>
+              <option value="system">Match Windows</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+        </section>
+
+        <section>
           <h3>Startup</h3>
           <label className="check">
             <input
@@ -207,7 +219,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
             Cancel
           </button>
           <button className="btn primary" disabled={saving} onClick={() => void save()}>
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving" : "Save"}
           </button>
         </div>
       </div>

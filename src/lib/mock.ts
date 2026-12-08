@@ -1,6 +1,6 @@
 // In-memory stand-in for the Rust backend, used when the UI runs outside Tauri (vite dev in a browser).
 import type { Api, AppEvent, LibraryListing } from "./api";
-import type { CaptureDoc, LibraryItem, OverlayInfo, OverlayResult, Settings, TicketInfo } from "../types";
+import type { CaptureDoc, ExportItem, LibraryItem, OverlayInfo, OverlayResult, Settings, TicketInfo } from "../types";
 import { sanitizeTicket } from "./ticket";
 
 interface MockEntry {
@@ -96,6 +96,7 @@ export function createMockApi(): Api {
     openEditorAfterCapture: true,
     copyAfterCapture: false,
     launchAtStartup: false,
+    theme: "dark",
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
 
@@ -129,6 +130,7 @@ export function createMockApi(): Api {
     add(ticket, drawSample(i, 1600, 1000), 1600, 1000, newDoc("region", title), when);
   });
 
+  const exports = new Map<string, { item: ExportItem; url: string }>();
   const get = (path: string): MockEntry => {
     const e = entries.get(path);
     if (!e) throw new Error(`Not found: ${path}`);
@@ -161,6 +163,9 @@ export function createMockApi(): Api {
       const blob = await (await fetch(e.flatUrl ?? e.originalUrl)).blob();
       await writeClipboard(blob);
     },
+    async copyFiles(paths) {
+      console.info("[mock] copy files", paths);
+    },
     async reveal(path) {
       console.info("[mock] reveal", path);
     },
@@ -179,7 +184,7 @@ export function createMockApi(): Api {
     },
     thumbUrl(item) {
       const e = entries.get(item.path);
-      return e ? e.flatUrl ?? e.originalUrl : "";
+      return e ? e.flatUrl ?? e.originalUrl : exports.get(item.path)?.url ?? "";
     },
     async createTicket(name) {
       const clean = sanitizeTicket(name);
@@ -199,7 +204,31 @@ export function createMockApi(): Api {
     },
     async deleteItem(path) {
       entries.delete(path);
+      exports.delete(path);
       emit("library-changed");
+    },
+    async exportImages(paths, format) {
+      await new Promise((r) => setTimeout(r, 400));
+      const ext = format === "jpeg" ? "jpg" : format === "webp-lossless" ? "webp" : format;
+      const written = paths.map((p) => {
+        const e = get(p);
+        const dir = [ROOT, "_exports", e.item.ticket ?? "_inbox"].join("\\");
+        let name = `${e.item.name}.${ext}`;
+        for (let n = 2; exports.has([dir, name].join("\\")); n++) name = `${e.item.name}-${n}.${ext}`;
+        const path = [dir, name].join("\\");
+        const size = Math.round(e.width * e.height * (ext === "bmp" ? 4 : 0.12));
+        const item = { path, name, ticket: e.item.ticket, format: ext.toUpperCase(), size, modifiedMs: Date.now() };
+        exports.set(path, { item, url: e.flatUrl ?? e.originalUrl });
+        return path;
+      });
+      emit("library-changed");
+      return { written, failed: [] };
+    },
+    listExports: async () => [...exports.values()].map((x) => x.item).sort((a, b) => b.modifiedMs - a.modifiedMs),
+    async compressImages(paths) {
+      await new Promise((r) => setTimeout(r, 400));
+      const before = paths.length * 300_000;
+      return { compressed: paths.length, unchanged: 0, bytesBefore: before, bytesAfter: Math.round(before * 0.68), failed: [] };
     },
     getSettings: async () => ({ ...settings }),
     async setHotkeysPaused(paused) {
@@ -224,6 +253,9 @@ export function createMockApi(): Api {
     },
     async openEditor(path) {
       location.hash = `#/editor?path=${encodeURIComponent(path)}`;
+    },
+    async showLibrary() {
+      location.hash = "#/library";
     },
     async overlayInfo(monitor): Promise<OverlayInfo> {
       if (!lastFrame) await this.startCapture("region");
