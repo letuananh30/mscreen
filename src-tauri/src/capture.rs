@@ -62,12 +62,21 @@ pub struct Session {
     pub windows: Vec<WinRect>,
     pub focus_monitor: usize,
     pub restore_library: bool,
+    /// The area is for a screen recording rather than a screenshot.
+    pub record: bool,
     bmp_cache: Mutex<HashMap<usize, Arc<Vec<u8>>>>,
 }
 
 impl Session {
-    pub fn new(id: u64, frames: Vec<Frame>, windows: Vec<WinRect>, focus_monitor: usize, restore_library: bool) -> Self {
-        Self { id, frames, windows, focus_monitor, restore_library, bmp_cache: Mutex::new(HashMap::new()) }
+    pub fn new(
+        id: u64,
+        frames: Vec<Frame>,
+        windows: Vec<WinRect>,
+        focus_monitor: usize,
+        restore_library: bool,
+        record: bool,
+    ) -> Self {
+        Self { id, frames, windows, focus_monitor, restore_library, record, bmp_cache: Mutex::new(HashMap::new()) }
     }
 
     /// BMP is uncompressed, so the overlay can show the frozen frame without waiting for PNG encoding.
@@ -124,6 +133,25 @@ pub fn grab_all(cursor: Option<(i32, i32)>) -> Result<(Vec<Frame>, usize), Strin
     let rects: Vec<_> = frames.iter().map(|f| (f.x, f.y, f.width, f.height)).collect();
     let focus = cursor.and_then(|p| monitor_index_at(&rects, p)).unwrap_or(primary);
     Ok((frames, focus))
+}
+
+/// Bounds (physical pixels) and scale of the monitor under the cursor, or of the primary one.
+pub fn monitor_at(cursor: Option<(i32, i32)>) -> Result<(i32, i32, u32, u32, f32), String> {
+    let monitor = match cursor {
+        Some((x, y)) => Monitor::from_point(x, y).map_err(xerr("Could not find the monitor"))?,
+        None => Monitor::all()
+            .map_err(xerr("Could not list monitors"))?
+            .into_iter()
+            .find(|m| m.is_primary().unwrap_or(false))
+            .ok_or("No monitor found")?,
+    };
+    Ok((
+        monitor.x().map_err(xerr("Monitor position"))?,
+        monitor.y().map_err(xerr("Monitor position"))?,
+        monitor.width().map_err(xerr("Monitor size"))?,
+        monitor.height().map_err(xerr("Monitor size"))?,
+        monitor.scale_factor().unwrap_or(1.0),
+    ))
 }
 
 pub fn grab_monitor_at(cursor: Option<(i32, i32)>) -> Result<RgbaImage, String> {

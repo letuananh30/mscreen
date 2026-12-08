@@ -27,6 +27,16 @@ pub struct Settings {
     pub launch_at_startup: bool,
     #[serde(deserialize_with = "lenient_theme")]
     pub theme: ThemePref,
+    pub hotkey_record: String,
+    pub record_microphone: bool,
+    /// None: the Windows default microphone.
+    pub microphone_name: Option<String>,
+    pub record_system_audio: bool,
+    pub record_fps: u32,
+    /// Seconds counted down on screen before a recording starts; 0 starts at once.
+    pub record_countdown: u32,
+    /// Percent kept by lossy exports (JPEG, WebP, AVIF, WebM).
+    pub export_quality: u8,
 }
 
 /// An unknown theme in a hand-edited file resets only the theme, not every other setting.
@@ -46,6 +56,13 @@ impl Default for Settings {
             copy_after_capture: false,
             launch_at_startup: false,
             theme: ThemePref::Dark,
+            hotkey_record: "Shift+PrintScreen".into(),
+            record_microphone: false,
+            microphone_name: None,
+            record_system_audio: true,
+            record_fps: 30,
+            record_countdown: 3,
+            export_quality: 80,
         }
     }
 }
@@ -67,6 +84,14 @@ impl Settings {
         if self.hotkey_fullscreen.is_empty() {
             self.hotkey_fullscreen = defaults.hotkey_fullscreen;
         }
+        self.hotkey_record = self.hotkey_record.trim().to_string();
+        if self.hotkey_record.is_empty() {
+            self.hotkey_record = defaults.hotkey_record;
+        }
+        self.microphone_name = self.microphone_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.record_fps = self.record_fps.clamp(5, 60);
+        self.export_quality = self.export_quality.clamp(10, 100);
+        self.record_countdown = self.record_countdown.min(10);
         self
     }
 
@@ -126,6 +151,8 @@ mod tests {
         assert_eq!(s.hotkey_fullscreen, "Ctrl+PrintScreen");
         assert!(s.copy_after_capture && s.open_editor_after_capture);
         assert_eq!(s.theme, ThemePref::Dark);
+        assert_eq!((s.hotkey_record.as_str(), s.record_system_audio, s.record_microphone), ("Shift+PrintScreen", true, false));
+        assert_eq!((s.record_fps, s.export_quality, s.record_countdown), (30, 80, 3));
     }
 
     #[test]

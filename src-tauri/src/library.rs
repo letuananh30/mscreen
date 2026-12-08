@@ -21,6 +21,8 @@ pub const INBOX_DIR: &str = "_inbox";
 pub const META_DIR: &str = ".mscreen";
 /// Exported copies, one sub-folder per ticket. Ticket names never start with "_", so it cannot clash.
 pub const EXPORTS_DIR: &str = "_exports";
+/// Screen recordings live next to screenshots; they share the `.mscreen/<stem>.json` sidecar naming.
+pub const VIDEO_EXT: &str = "mp4";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_TICKET_LEN: usize = 80;
 const RENAME_ATTEMPTS: u64 = 8;
@@ -72,6 +74,10 @@ impl CaptureDoc {
 pub struct LibraryItem {
     pub path: String,
     pub name: String,
+    /// "image" or "video".
+    pub kind: &'static str,
+    /// Length of a video, from its sidecar.
+    pub duration_ms: Option<u64>,
     pub ticket: Option<String>,
     pub modified_ms: u64,
     pub captured_at: Option<String>,
@@ -169,10 +175,11 @@ pub fn files_for(image: &Path) -> CaptureFiles {
 }
 
 /// `base`, or `base-2`, `base-3`… so a new capture never overwrites an existing one.
+/// Unique across screenshots and videos alike, since both use `<stem>.json` for their sidecar.
 fn unique_stem(dir: &Path, base: &str) -> String {
     let taken = |stem: &str| {
         let f = files_for(&dir.join(format!("{stem}.png")));
-        f.image.exists() || f.original.exists() || f.doc.exists()
+        f.image.exists() || f.original.exists() || f.doc.exists() || dir.join(format!("{stem}.{VIDEO_EXT}")).exists()
     };
     if !taken(base) {
         return base.to_string();
@@ -297,11 +304,45 @@ pub fn save_png(image: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic(image, bytes)
 }
 
+pub fn is_video(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(VIDEO_EXT))
+}
+
 fn is_capture_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+    path.is_file() && (path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) || is_video(path))
+}
+
+/// Saves a finished screen recording into the ticket folder, with a sidecar holding its length.
+pub fn create_video(
+    root: &Path,
+    ticket: Option<&str>,
+    video: &Path,
+    source: CaptureSource,
+    now: DateTime<Local>,
+    duration_ms: u64,
+) -> Result<PathBuf> {
+    let dir = ticket_dir(root, ticket);
+    fs::create_dir_all(dir.join(META_DIR)).map_err(io_err(format!("Could not create {}", dir.display())))?;
+    let stem = unique_stem(&dir, &now.format("%Y-%m-%d_%H%M%S").to_string());
+    let target = dir.join(format!("{stem}.{VIDEO_EXT}"));
+    move_file(video, &target)?;
+    let mut doc = CaptureDoc::new(source, now);
+    doc.extra.insert("durationMs".into(), Value::from(duration_ms));
+    write_doc(&files_for(&target).doc, &doc)?;
+    Ok(target)
+}
+
+/// A trimmed copy of a video next to it: `<stem>-<suffix>.mp4`, with a sidecar copied from the source.
+pub fn add_video_variant(source_video: &Path, new_video: &Path, suffix: &str, duration_ms: u64) -> Result<PathBuf> {
+    let dir = source_video.parent().ok_or("The video has no folder")?;
+    let stem = source_video.file_stem().unwrap_or_default().to_string_lossy();
+    let target = dir.join(format!("{}.{VIDEO_EXT}", unique_stem(dir, &format!("{stem}-{suffix}"))));
+    move_file(new_video, &target)?;
+    let mut doc = read_doc(&files_for(source_video).doc)
+        .unwrap_or_else(|| CaptureDoc::new(CaptureSource { kind: "video".into(), window_title: None }, Local::now()));
+    doc.extra.insert("durationMs".into(), Value::from(duration_ms));
+    write_doc(&files_for(&target).doc, &doc)?;
+    Ok(target)
 }
 
 pub fn list(root: &Path) -> Result<Listing> {
@@ -332,9 +373,12 @@ pub fn list(root: &Path) -> Result<Listing> {
                 info.count += 1;
                 info.modified_ms = info.modified_ms.max(modified);
             }
+            let video = is_video(&path);
             listing.items.push(LibraryItem {
                 path: path.to_string_lossy().to_string(),
                 name: path.file_stem().unwrap_or_default().to_string_lossy().to_string(),
+                kind: if video { "video" } else { "image" },
+                duration_ms: doc.as_ref().and_then(|d| d.extra.get("durationMs")).and_then(Value::as_u64),
                 ticket: ticket.clone(),
                 modified_ms: modified,
                 captured_at: doc.as_ref().map(|d| d.captured_at.clone()),
@@ -449,7 +493,8 @@ fn move_capture_to(image: &Path, dest_dir: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dest_dir.join(META_DIR)).map_err(io_err("Could not create the ticket folder"))?;
     let src = files_for(image);
     let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
-    let dst = files_for(&dest_dir.join(format!("{}.png", unique_stem(dest_dir, &stem))));
+    let ext = image.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "png".into());
+    let dst = files_for(&dest_dir.join(format!("{}.{ext}", unique_stem(dest_dir, &stem))));
     move_file(&src.image, &dst.image)?;
     for (from, to) in [(&src.original, &dst.original), (&src.doc, &dst.doc)] {
         if from.exists() {
@@ -505,6 +550,29 @@ pub fn delete_item(image: &Path) -> Result<()> {
     let f = files_for(image);
     let existing: Vec<PathBuf> = [f.image, f.original, f.doc].into_iter().filter(|p| p.exists()).collect();
     trash::delete_all(&existing).map_err(|e| format!("Could not move to the Recycle Bin: {e}"))
+}
+
+/// The folder of an existing ticket. Refuses the Inbox, the exports folder and anything outside the library.
+fn ticket_folder(root: &Path, raw: &str) -> Result<PathBuf> {
+    let name = sanitize_ticket(raw);
+    if name.is_empty() || name != raw {
+        return Err(format!("“{raw}” is not a ticket"));
+    }
+    if name.eq_ignore_ascii_case(INBOX_DIR) || name.eq_ignore_ascii_case(EXPORTS_DIR) {
+        return Err(format!("“{name}” is reserved"));
+    }
+    let dir = root.join(&name);
+    if !dir.is_dir() {
+        return Err(format!("The ticket “{name}” does not exist"));
+    }
+    ensure_within(root, &dir)?;
+    Ok(dir)
+}
+
+/// Sends a ticket folder, with its captures and their sidecars, to the Recycle Bin. Its exports stay.
+pub fn delete_ticket(root: &Path, name: &str) -> Result<()> {
+    let dir = ticket_folder(root, name)?;
+    trash::delete(&dir).map_err(|e| format!("Could not move the ticket to the Recycle Bin: {e}"))
 }
 
 /// Rejects paths outside the library, so the UI can only touch files it listed.
@@ -669,6 +737,35 @@ mod tests {
     }
 
     #[test]
+    fn videos_are_listed_with_their_length_and_never_share_a_sidecar_with_a_screenshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let shot = create_capture(root, Some("AX-1"), &img(4, 4), src("shot"), when(7)).unwrap();
+        let rec = tmp.path().join("rec.mp4");
+        fs::write(&rec, b"mp4").unwrap();
+        let video = create_video(root, Some("AX-1"), &rec, src("video"), when(7), 4200).unwrap();
+        assert_eq!(video.file_name().unwrap(), "2026-12-08_143007-2.mp4", "same second as the screenshot");
+        assert!(!rec.exists());
+
+        let l = list(root).unwrap();
+        let v = l.items.iter().find(|i| i.kind == "video").unwrap();
+        assert_eq!((v.duration_ms, v.window_title.as_deref()), (Some(4200), Some("video")));
+        assert_eq!(l.items.iter().find(|i| i.kind == "image").unwrap().path, shot.to_string_lossy());
+
+        let moved = move_item(root, &video, None).unwrap();
+        assert_eq!(moved.extension().unwrap(), "mp4");
+        assert!(files_for(&moved).doc.exists());
+
+        let cut = tmp.path().join("cut.mp4");
+        fs::write(&cut, b"cut").unwrap();
+        let variant = add_video_variant(&moved, &cut, "trim", 1000).unwrap();
+        assert_eq!(variant.file_name().unwrap(), "2026-12-08_143007-2-trim.mp4");
+        let l = list(root).unwrap();
+        let t = l.items.iter().find(|i| i.path == variant.to_string_lossy()).unwrap();
+        assert_eq!((t.duration_ms, t.window_title.as_deref()), (Some(1000), Some("video")));
+    }
+
+    #[test]
     fn move_item_carries_sidecars_and_avoids_collisions() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -795,6 +892,18 @@ mod tests {
         assert!(move_library(old.path(), &old.path().join("inner")).is_err());
         assert_eq!(move_library(old.path(), old.path()).unwrap(), 0);
         assert_eq!(list(old.path()).unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn ticket_folder_accepts_only_existing_tickets() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_capture(tmp.path(), Some("AX-1"), &img(4, 4), src("a"), when(1)).unwrap();
+        create_capture(tmp.path(), None, &img(4, 4), src("a"), when(2)).unwrap();
+        fs::create_dir_all(tmp.path().join(EXPORTS_DIR)).unwrap();
+        assert_eq!(ticket_folder(tmp.path(), "AX-1").unwrap(), tmp.path().join("AX-1"));
+        for bad in ["", "AX-2", "_inbox", "_exports", "..", "../AX-1", "AX-1/.mscreen"] {
+            assert!(ticket_folder(tmp.path(), bad).is_err(), "{bad} should be refused");
+        }
     }
 
     #[test]

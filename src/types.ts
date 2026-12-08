@@ -80,7 +80,7 @@ export type Shape =
   | HighlightShape
   | PixelateShape;
 
-export type CaptureKind = "region" | "window" | "fullscreen" | "import";
+export type CaptureKind = "region" | "window" | "fullscreen" | "import" | "video";
 
 export interface CaptureSource {
   kind: CaptureKind;
@@ -107,13 +107,28 @@ export interface LoadedCapture {
 export interface LibraryItem {
   path: string;
   name: string;
+  /** Screenshots open in the editor; videos (screen recordings) in the player. */
+  kind: "image" | "video";
+  durationMs: number | null;
   ticket: string | null;
   modifiedMs: number;
   capturedAt: string | null;
   windowTitle: string | null;
 }
 
-export type ExportFormat = "png" | "jpeg" | "webp" | "webp-lossless" | "avif" | "bmp" | "tiff";
+export type ImageExportFormat = "png" | "jpeg" | "webp" | "webp-lossless" | "avif" | "bmp" | "tiff";
+export type VideoExportFormat = "mp4" | "webm" | "mkv" | "mov" | "gif";
+export type ExportFormat = ImageExportFormat | VideoExportFormat;
+
+export interface RecordingStatus {
+  active: boolean;
+  /** Start time in milliseconds since 1970, for the timer. */
+  startedMs: number;
+  microphone: boolean;
+  systemAudio: boolean;
+  /** Audio sources that could not be opened; the recording goes on without them. */
+  warnings: string[];
+}
 
 export interface Failure {
   path: string;
@@ -159,6 +174,16 @@ export interface Settings {
   copyAfterCapture: boolean;
   launchAtStartup: boolean;
   theme: ThemePref;
+  hotkeyRecord: string;
+  recordMicrophone: boolean;
+  /** null: the Windows default microphone. */
+  microphoneName: string | null;
+  recordSystemAudio: boolean;
+  recordFps: number;
+  /** Seconds counted down before a recording starts; 0 starts at once. */
+  recordCountdown: number;
+  /** Percent kept by lossy exports (JPEG, WebP, AVIF, WebM). */
+  exportQuality: number;
 }
 
 export type ThemePref = "system" | "light" | "dark";
@@ -166,6 +191,7 @@ export type ThemePref = "system" | "light" | "dark";
 export interface HotkeyStatus {
   region: string | null;
   fullscreen: string | null;
+  record: string | null;
 }
 
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */
@@ -182,6 +208,8 @@ export interface OverlayInfo {
   /** True for the monitor under the mouse; only that overlay takes keyboard focus. */
   focused: boolean;
   windows: OverlayWindow[];
+  /** Picking an area to record rather than to capture. */
+  record: boolean;
 }
 
 export interface OverlayResult {

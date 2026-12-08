@@ -8,18 +8,22 @@ import {
   Inbox,
   Monitor,
   Pin,
+  Play,
   Plus,
   Scan,
   Settings as SettingsIcon,
   Shrink,
+  Square,
   Ticket,
   Trash2,
   TriangleAlert,
+  Video,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
 import { sanitizeTicket } from "../lib/ticket";
+import { clock } from "../recorder/RecorderBar";
 import type { ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { prettyHotkey, SettingsPanel } from "./SettingsPanel";
@@ -29,6 +33,14 @@ const ALL = "*";
 const INBOX = "";
 /** The exports folder in the sidebar; ":" cannot appear in a ticket name. */
 const EXPORTS = ":exports";
+
+const VIDEO_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
+  { id: "mp4", label: "MP4" },
+  { id: "webm", label: "WebM", hint: "VP9" },
+  { id: "mkv", label: "MKV" },
+  { id: "mov", label: "MOV" },
+  { id: "gif", label: "GIF", hint: "no sound" },
+];
 
 const EXPORT_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
   { id: "png", label: "PNG" },
@@ -96,6 +108,9 @@ export function Library() {
   // The card a Shift+click range starts from.
   const anchor = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ticketMenu, setTicketMenu] = useState<{ x: number; y: number; name: string } | null>(null);
+  /** The ticket waiting for the user to confirm its deletion. */
+  const [confirmTicket, setConfirmTicket] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [newTicket, setNewTicket] = useState<string | null>(null);
@@ -145,6 +160,11 @@ export function Library() {
   });
   useEvent<Settings>("settings-changed", (s) => setSettings(s));
   useEvent("open-settings", () => setShowSettings(true));
+  const [recording, setRecording] = useState(false);
+  useEffect(() => {
+    api.recordingStatus().then((s) => setRecording(s.active), () => undefined);
+  }, []);
+  useEvent<boolean>("recording-changed", (on) => setRecording(on));
 
   const { items, tickets } = listing;
   const inboxCount = useMemo(() => items.filter((i) => i.ticket === null).length, [items]);
@@ -228,8 +248,9 @@ export function Library() {
 
   const open = (path: string) => api.openEditor(path).catch(fail("Opening"));
   const copy = (paths: string[]) => {
-    // Exports can be WebP, AVIF or TIFF, which the clipboard cannot hold as an image: copy the file itself.
-    if (paths.length === 1 && !inExports) {
+    // Exports and recordings cannot go on the clipboard as an image: copy the file itself.
+    const single = paths.length === 1 && !inExports ? items.find((i) => i.path === paths[0]) : undefined;
+    if (single?.kind === "image") {
       return api.copyFile(paths[0]).then(() => showToast("Copied to clipboard"), fail("Copy"));
     }
     return api
@@ -270,6 +291,33 @@ export function Library() {
     await refresh();
   };
 
+  const deleteTicket = async (name: string) => {
+    setConfirmTicket(null);
+    try {
+      await api.deleteTicket(name);
+      if (scope === name) setScope(ALL);
+      setSelection((prev) => prev.filter((p) => items.find((i) => i.path === p)?.ticket !== name));
+      if (settings?.activeTicket === name) setSettings((s) => (s ? { ...s, activeTicket: null } : s));
+      showToast(`Ticket ${name} moved to Recycle Bin`);
+    } catch (e) {
+      fail("Deleting the ticket")(e);
+    }
+    await refresh();
+  };
+
+  const ticketMenuEntries = (name: string): MenuEntry[] => [
+    { label: "Open", icon: Ticket, onSelect: () => setScope(name) },
+    {
+      label: "Capture into this ticket",
+      icon: Pin,
+      disabled: settings?.activeTicket === name,
+      hint: settings?.activeTicket === name ? "current" : undefined,
+      onSelect: () => void setActive(name),
+    },
+    "separator",
+    { label: "Delete ticket…", icon: Trash2, danger: true, onSelect: () => setConfirmTicket(name) },
+  ];
+
   /** Runs one long operation at a time, with a message that stays up until it ends. */
   const runBusy = async (message: string, job: () => Promise<void>) => {
     if (busy) return;
@@ -283,7 +331,7 @@ export function Library() {
 
   const exportAs = async (paths: string[], format: ExportFormat) => {
     if (paths.length === 0 || busy) return;
-    const label = EXPORT_FORMATS.find((f) => f.id === format)?.label ?? format;
+    const label = [...EXPORT_FORMATS, ...VIDEO_FORMATS].find((f) => f.id === format)?.label ?? format;
     await runBusy(`Exporting ${plural(paths.length, "capture")} as ${label}`, async () => {
       try {
         const report = await api.exportImages(paths, format);
@@ -339,25 +387,38 @@ export function Library() {
     }
     const here = current ? (current.ticket ?? INBOX) : null;
     const destinations = [{ value: INBOX, label: "Inbox" }, ...tickets.map((t) => ({ value: t.name, label: t.name }))];
+    const chosen = visible.filter((i) => paths.includes(i.path));
+    const videos = chosen.filter((i) => i.kind === "video").length;
+    const mixed = videos > 0 && videos < chosen.length;
+    const formats = videos > 0 ? VIDEO_FORMATS : EXPORT_FORMATS;
     return [
       {
-        label: "Open in editor",
-        icon: ExternalLink,
+        label: current?.kind === "video" ? "Open in player" : "Open in editor",
+        icon: current?.kind === "video" ? Play : ExternalLink,
         hint: n === 1 ? "Enter" : "one at a time",
         disabled: !current,
         onSelect: () => current && void open(current.path),
       },
-      { label: n === 1 ? "Copy image" : `Copy ${n} files`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
+      {
+        label: n > 1 ? `Copy ${n} files` : current?.kind === "video" ? "Copy file" : "Copy image",
+        icon: Copy,
+        hint: "Ctrl+C",
+        onSelect: () => void copy(paths),
+      },
       { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
       "separator",
       {
         label: n === 1 ? "Export as" : `Export ${n} as`,
         icon: FileOutput,
-        submenu: EXPORT_FORMATS.map((f) => ({ label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) })),
+        hint: mixed ? "screenshots or videos, not both" : undefined,
+        disabled: mixed,
+        submenu: formats.map((f) => ({ label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) })),
       },
       {
         label: "Compress (no quality loss)",
         icon: Shrink,
+        hint: videos > 0 ? "screenshots only" : undefined,
+        disabled: videos > 0,
         onSelect: () => void compress(paths),
       },
       {
@@ -383,7 +444,11 @@ export function Library() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (showSettings || menu || isTextEntry(e.target)) return;
+      if (confirmTicket) {
+        if (e.key === "Escape") setConfirmTicket(null);
+        return;
+      }
+      if (showSettings || menu || ticketMenu || isTextEntry(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
@@ -403,6 +468,8 @@ export function Library() {
   });
 
   const closeMenu = useCallback(() => setMenu(null), []);
+  const closeTicketMenu = useCallback(() => setTicketMenu(null), []);
+  const confirmCount = tickets.find((t) => t.name === confirmTicket)?.count ?? 0;
 
   const hotkeyErrors = [hotkeys?.region, hotkeys?.fullscreen].filter(Boolean) as string[];
   const scopeTitle = scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
@@ -426,6 +493,19 @@ export function Library() {
         >
           <Monitor size={16} /> Full screen
         </button>
+        {recording ? (
+          <button className="btn rec-stop-btn" onClick={() => api.stopRecording().catch(fail("Stop"))} title="Stop and save the recording">
+            <Square size={12} fill="currentColor" /> Stop recording
+          </button>
+        ) : (
+          <button
+            className="btn"
+            onClick={() => api.startCapture("record-region").catch(fail("Record"))}
+            title={settings ? `Record an area of the screen (${prettyHotkey(settings.hotkeyRecord)})` : "Record an area"}
+          >
+            <Video size={16} /> Record
+          </button>
+        )}
         <input
           type="search"
           className="search"
@@ -502,7 +582,16 @@ export function Library() {
               </form>
             )}
             {tickets.map((t) => (
-              <button key={t.name} className="nav-item" aria-current={scope === t.name} onClick={() => setScope(t.name)}>
+              <button
+                key={t.name}
+                className="nav-item"
+                aria-current={scope === t.name}
+                onClick={() => setScope(t.name)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setTicketMenu({ x: e.clientX, y: e.clientY, name: t.name });
+                }}
+              >
                 <Ticket size={16} />
                 <span className="name">{t.name}</span>
                 {settings?.activeTicket === t.name && (
@@ -597,6 +686,12 @@ export function Library() {
                     >
                       <div className="thumb">
                         <img src={api.thumbUrl(it)} loading="lazy" decoding="async" alt="" draggable={false} />
+                        {it.kind === "video" && (
+                          <span className="video-badge">
+                            <Play size={12} fill="currentColor" />
+                            {it.durationMs != null && clock(it.durationMs)}
+                          </span>
+                        )}
                       </div>
                       <div className="meta">
                         <span>{timeLabel(it.modifiedMs)}</span>
@@ -625,6 +720,33 @@ export function Library() {
       )}
       {menu && selectedPaths.length > 0 && (
         <ContextMenu x={menu.x} y={menu.y} entries={menuEntries()} onClose={closeMenu} />
+      )}
+      {ticketMenu && (
+        <ContextMenu x={ticketMenu.x} y={ticketMenu.y} entries={ticketMenuEntries(ticketMenu.name)} onClose={closeTicketMenu} />
+      )}
+      {confirmTicket !== null && (
+        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setConfirmTicket(null)}>
+          <div className="modal confirm" role="alertdialog" aria-label="Delete ticket">
+            <div className="modal-head">
+              <h2>Delete ticket {confirmTicket}?</h2>
+            </div>
+            <p>
+              {confirmCount === 0
+                ? "The ticket folder is empty."
+                : `Its ${plural(confirmCount, "capture")} go to the Recycle Bin with it.`}{" "}
+              Exported copies stay under Exports.
+              {settings?.activeTicket === confirmTicket && " New captures will go to the Inbox."}
+            </p>
+            <div className="modal-foot">
+              <button className="btn" autoFocus onClick={() => setConfirmTicket(null)}>
+                Cancel
+              </button>
+              <button className="btn danger" onClick={() => void deleteTicket(confirmTicket)}>
+                <Trash2 size={14} /> Delete ticket
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {(busy || toast) && <div className="toast">{busy ?? toast}</div>}
     </div>

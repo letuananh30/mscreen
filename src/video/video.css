@@ -1,0 +1,184 @@
+.video-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+.video-editor.empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.video-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.video-toolbar .sep {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+}
+.video-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.video-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background:
+    repeating-conic-gradient(var(--checker-1) 0% 25%, var(--checker-2) 0% 50%) 0 0 / 20px 20px;
+}
+.video-stage video {
+  max-width: 100%;
+  max-height: 100%;
+  background: #000;
+  border-radius: 4px;
+  box-shadow: 0 6px 24px var(--shadow);
+  cursor: pointer;
+}
+/* 100%: the video keeps its own size and the stage scrolls. */
+.video-stage.actual {
+  display: block;
+  overflow: auto;
+  text-align: center;
+}
+.video-stage.actual video {
+  max-width: none;
+  max-height: none;
+}
+.video-toolbar .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.video-error {
+  position: absolute;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--danger-text);
+}
+
+.video-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 16px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+.video-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.video-time,
+.video-keep {
+  font-variant-numeric: tabular-nums;
+}
+.video-keep {
+  margin-left: 6px;
+  font-size: 12px;
+}
+
+.timeline-wrap {
+  position: relative;
+  user-select: none;
+  touch-action: none;
+}
+.ruler {
+  position: relative;
+  height: 14px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  cursor: pointer;
+  overflow: hidden;
+}
+.ruler-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--border-strong);
+  opacity: 0.6;
+}
+.timeline {
+  position: relative;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  cursor: crosshair;
+  overflow: hidden;
+}
+.timeline-keep,
+.timeline-cut,
+.timeline-sel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.timeline-keep {
+  background: var(--accent-weak);
+}
+.timeline-cut {
+  background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--danger) 6px 8px);
+  opacity: 0.45;
+  cursor: pointer;
+}
+.timeline-sel {
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  background: rgba(79, 140, 255, 0.25);
+}
+.timeline-sel.on-cut {
+  border-color: var(--warn);
+  background: rgba(245, 158, 11, 0.2);
+}
+.sel-edge {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 10px;
+  cursor: ew-resize;
+}
+.sel-edge.start {
+  left: -6px;
+}
+.sel-edge.end {
+  right: -6px;
+}
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  pointer-events: none;
+}
+.video-sel {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .video-editor .btn .label,
+  .video-keep {
+    display: none;
+  }
+}

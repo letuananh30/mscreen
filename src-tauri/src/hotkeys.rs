@@ -9,6 +9,7 @@ use crate::state::{lock, AppState};
 pub struct Registered {
     pub region: Option<Shortcut>,
     pub fullscreen: Option<Shortcut>,
+    pub record: Option<Shortcut>,
 }
 
 /// Why a hotkey is not active, per action; shown in the library and in Settings.
@@ -16,6 +17,7 @@ pub struct Registered {
 pub struct HotkeyStatus {
     pub region: Option<String>,
     pub fullscreen: Option<String>,
+    pub record: Option<String>,
 }
 
 fn parse(text: &str) -> Result<Shortcut, String> {
@@ -50,6 +52,15 @@ pub fn apply(app: &AppHandle) {
             Err(e) => status.fullscreen = Some(e),
         }
     }
+    let record = &settings.hotkey_record;
+    if record.eq_ignore_ascii_case(&settings.hotkey_region) || record.eq_ignore_ascii_case(&settings.hotkey_fullscreen) {
+        status.record = Some("The record hotkey is the same as a capture hotkey".into());
+    } else {
+        match register(record, "Record") {
+            Ok(s) => registered.record = Some(s),
+            Err(e) => status.record = Some(e),
+        }
+    }
     *lock(&state.hotkeys) = registered;
     *lock(&state.hotkey_status) = status;
 }
@@ -71,6 +82,8 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
             Mode::Region
         } else if reg.fullscreen.as_ref() == Some(shortcut) {
             Mode::Fullscreen
+        } else if reg.record.as_ref() == Some(shortcut) {
+            Mode::RecordRegion
         } else {
             return;
         }

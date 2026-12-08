@@ -6,6 +6,7 @@ use tauri::menu::MenuItem;
 use tauri::Wry;
 
 use crate::capture::Session;
+use crate::flow::ActiveRecording;
 use crate::hotkeys::{HotkeyStatus, Registered};
 use crate::settings::Settings;
 use crate::window_state::WindowState;
@@ -26,7 +27,11 @@ pub struct AppState {
     pub hotkeys: Mutex<Registered>,
     pub hotkey_status: Mutex<HotkeyStatus>,
     pub tray_ticket: Mutex<Option<MenuItem<Wry>>>,
+    pub tray_stop: Mutex<Option<MenuItem<Wry>>>,
+    pub recording: Mutex<Option<ActiveRecording>>,
     pub capturing: AtomicBool,
+    /// Set by Esc on the countdown before a recording.
+    pub countdown_cancelled: AtomicBool,
     pub next_session: AtomicU64,
 }
 
@@ -49,7 +54,10 @@ impl AppState {
             hotkeys: Mutex::new(Registered::default()),
             hotkey_status: Mutex::new(HotkeyStatus::default()),
             tray_ticket: Mutex::new(None),
+            tray_stop: Mutex::new(None),
+            recording: Mutex::new(None),
             capturing: AtomicBool::new(false),
+            countdown_cancelled: AtomicBool::new(false),
             next_session: AtomicU64::new(1),
         }
     }

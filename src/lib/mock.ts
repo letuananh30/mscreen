@@ -72,6 +72,40 @@ function stamp(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/** A few seconds of moving test picture, recorded in the browser, stand in for a screen recording. */
+let mockVideoUrl = "";
+function makeMockVideo() {
+  if (mockVideoUrl || typeof MediaRecorder === "undefined") return;
+  mockVideoUrl = "pending";
+  const c = document.createElement("canvas");
+  c.width = 640;
+  c.height = 360;
+  const g = c.getContext("2d")!;
+  const chunks: Blob[] = [];
+  const rec = new MediaRecorder(c.captureStream(30), { mimeType: "video/webm" });
+  rec.ondataavailable = (e) => chunks.push(e.data);
+  rec.onstop = () => (mockVideoUrl = URL.createObjectURL(new Blob(chunks, { type: "video/webm" })));
+  const t0 = performance.now();
+  const draw = () => {
+    const t = (performance.now() - t0) / 1000;
+    g.fillStyle = "#1d2027";
+    g.fillRect(0, 0, 640, 360);
+    g.fillStyle = "#4f8cff";
+    g.fillRect(40 + ((t * 120) % 520), 140, 80, 80);
+    g.fillStyle = "#fff";
+    g.font = "28px Segoe UI";
+    g.fillText(`${t.toFixed(1)} s`, 24, 48);
+    if (t < 6) requestAnimationFrame(draw);
+    else rec.stop();
+  };
+  rec.start();
+  draw();
+}
+function mockVideo(): string {
+  makeMockVideo();
+  return mockVideoUrl === "pending" ? "" : mockVideoUrl;
+}
+
 function pathFor(ticket: string | null, name: string): string {
   return `${ROOT}\\${ticket ?? "_inbox"}\\${name}.png`;
 }
@@ -97,6 +131,13 @@ export function createMockApi(): Api {
     copyAfterCapture: false,
     launchAtStartup: false,
     theme: "dark",
+    hotkeyRecord: "Shift+PrintScreen",
+    recordMicrophone: false,
+    microphoneName: null,
+    recordSystemAudio: true,
+    recordFps: 30,
+    recordCountdown: 3,
+    exportQuality: 80,
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
 
@@ -108,7 +149,16 @@ export function createMockApi(): Api {
     while (entries.has(pathFor(ticket, name))) name += "-1";
     const path = pathFor(ticket, name);
     entries.set(path, {
-      item: { path, name, ticket, modifiedMs: when.getTime(), capturedAt: doc.capturedAt, windowTitle: doc.source.windowTitle },
+      item: {
+        path,
+        name,
+        kind: "image",
+        durationMs: null,
+        ticket,
+        modifiedMs: when.getTime(),
+        capturedAt: doc.capturedAt,
+        windowTitle: doc.source.windowTitle,
+      },
       doc,
       originalUrl,
       flatUrl: null,
@@ -128,6 +178,27 @@ export function createMockApi(): Api {
   seed.forEach(([ticket, title], i) => {
     const when = new Date(Date.now() - (i + 1) * 3_600_000);
     add(ticket, drawSample(i, 1600, 1000), 1600, 1000, newDoc("region", title), when);
+    if (i === 1) {
+      // A screen recording beside the screenshots; its video is made below with MediaRecorder.
+      const video = `${ROOT}\\AX-1234\\${stamp(when)}-rec.mp4`;
+      entries.set(video, {
+        item: {
+          path: video,
+          name: `${stamp(when)}-rec`,
+          kind: "video",
+          durationMs: 6000,
+          ticket,
+          modifiedMs: when.getTime() + 1000,
+          capturedAt: null,
+          windowTitle: "Screen recording",
+        },
+        doc: newDoc("video", "Screen recording"),
+        originalUrl: drawSample(7, 1280, 720),
+        flatUrl: null,
+        width: 1280,
+        height: 720,
+      });
+    }
   });
 
   const exports = new Map<string, { item: ExportItem; url: string }>();
@@ -207,6 +278,15 @@ export function createMockApi(): Api {
       exports.delete(path);
       emit("library-changed");
     },
+    async deleteTicket(name) {
+      for (const [path, e] of entries) if (e.item.ticket === name) entries.delete(path);
+      emptyTickets.delete(name);
+      if (settings.activeTicket === name) {
+        settings = { ...settings, activeTicket: null };
+        emit("settings-changed", settings);
+      }
+      emit("library-changed");
+    },
     async exportImages(paths, format) {
       await new Promise((r) => setTimeout(r, 400));
       const ext = format === "jpeg" ? "jpg" : format === "webp-lossless" ? "webp" : format;
@@ -239,7 +319,7 @@ export function createMockApi(): Api {
       emit("settings-changed", settings);
       return { ...settings };
     },
-    hotkeyStatus: async () => ({ region: null, fullscreen: null }),
+    hotkeyStatus: async () => ({ region: null, fullscreen: null, record: null }),
     async setActiveTicket(ticket) {
       settings = { ...settings, activeTicket: ticket };
       emit("settings-changed", settings);
@@ -252,8 +332,38 @@ export function createMockApi(): Api {
       location.hash = "#/overlay?m=0";
     },
     async openEditor(path) {
-      location.hash = `#/editor?path=${encodeURIComponent(path)}`;
+      const route = entries.get(path)?.item.kind === "video" ? "video" : "editor";
+      location.hash = `#/${route}?path=${encodeURIComponent(path)}`;
     },
+    async stopRecording() {
+      console.info("[mock] stop recording");
+    },
+    async cancelRecording() {
+      console.info("[mock] cancel recording");
+    },
+    async cancelCountdown() {
+      console.info("[mock] cancel countdown");
+    },
+    recordingStatus: async () => ({
+      // Only the recording bar's own page pretends a recording is running.
+      active: location.hash.startsWith("#/recorder"),
+      startedMs: Date.now() - 83_000,
+      microphone: settings.recordMicrophone,
+      systemAudio: settings.recordSystemAudio,
+      warnings: [],
+    }),
+    listMicrophones: async () => ["Microphone Array (Realtek Audio)", "Headset Microphone (USB Audio)"],
+    async cutVideo(path, keep) {
+      await new Promise((r) => setTimeout(r, 500));
+      const e = get(path);
+      const next = path.replace(/\.mp4$/, "-edit.mp4");
+      const durationMs = keep.reduce((sum, [a, b]) => sum + b - a, 0);
+      entries.set(next, { ...e, item: { ...e.item, path: next, name: `${e.item.name}-edit`, durationMs, modifiedMs: Date.now() } });
+      emit("library-changed");
+      return next;
+    },
+    mediaUrl: () => mockVideo(),
+    async windowReady() {},
     async showLibrary() {
       location.hash = "#/library";
     },
@@ -268,6 +378,7 @@ export function createMockApi(): Api {
         height: f.height,
         scaleFactor: dpr,
         focused: true,
+        record: false,
         windows: [
           { x: Math.round(270 * dpr), y: Math.round(70 * dpr), width: f.width - Math.round(300 * dpr), height: Math.round(56 * dpr), title: "Error banner" },
           { x: 0, y: 0, width: f.width, height: f.height, title: "Customer Portal - Google Chrome" },

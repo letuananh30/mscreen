@@ -153,7 +153,11 @@ export function Overlay({ monitor }: { monitor: number }) {
         </>
       )}
       {info?.focused && !dragging && (
-        <div className="overlay-hint">Drag to capture an area · Click a window · Esc to cancel</div>
+        <div className="overlay-hint">
+          {info.record
+            ? "Drag the area to record · Click a window · Esc to cancel"
+            : "Drag to capture an area · Click a window · Esc to cancel"}
+        </div>
       )}
       {error && <div className="overlay-hint error">{error}</div>}
     </div>

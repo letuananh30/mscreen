@@ -11,7 +11,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::capture::LocalWindow;
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
-use crate::flow::{self, Mode, Origin, OverlayResult};
+use crate::flow::{self, Mode, Origin, OverlayResult, RecordingStatus};
 use crate::hotkeys::{self, HotkeyStatus};
 use crate::library::{self, CaptureDoc, Listing};
 use crate::settings::{self, Settings};
@@ -163,6 +163,19 @@ pub fn delete_item(app: AppHandle, state: State<'_, AppState>, path: String) -> 
     Ok(())
 }
 
+/// Sends a whole ticket folder to the Recycle Bin. New captures fall back to the Inbox if it was the active one.
+#[tauri::command(async)]
+pub fn delete_ticket(app: AppHandle, state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    library::delete_ticket(&state.root(), &name)?;
+    let mut next = state.settings();
+    if next.active_ticket.as_deref() == Some(name.as_str()) {
+        next.active_ticket = None;
+        commit_settings(&app, &state, next)?;
+    }
+    changed(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Settings {
     state.settings()
@@ -245,6 +258,8 @@ pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
     let mode = match kind.as_str() {
         "region" => Mode::Region,
         "fullscreen" => Mode::Fullscreen,
+        "record-region" => Mode::RecordRegion,
+        "record-fullscreen" => Mode::RecordFullscreen,
         other => return Err(format!("Unknown capture kind {other}")),
     };
     flow::begin_capture(&app, mode, Origin::Library);
@@ -257,7 +272,9 @@ pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<Stri
     let format = ExportFormat::parse(&format)?;
     let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
     let root = state.root();
-    let report = convert::export(&convert::locate_ffmpeg()?, &images, format, |image| library::export_dir_for(&root, image));
+    let quality = state.settings().export_quality;
+    let report =
+        convert::export(&convert::locate_ffmpeg()?, &images, format, quality, |image| library::export_dir_for(&root, image));
     changed(&app);
     Ok(report)
 }
@@ -279,11 +296,66 @@ pub fn show_library(app: AppHandle) {
     windows::show_library(&app);
 }
 
+/// The editor or player page has drawn its content: show its window (they open hidden to avoid a blank flash).
+#[tauri::command]
+pub fn window_ready(window: tauri::WebviewWindow) {
+    windows::reveal(window.app_handle(), window.label());
+}
+
 /// Async so the new window is not created on the main thread while it waits for this command.
 #[tauri::command]
 pub async fn open_editor(app: AppHandle, path: String) -> CmdResult<()> {
-    let image = checked(&app.state::<AppState>(), &path)?;
-    windows::open_editor(&app, Path::new(&image)).map_err(|e| e.to_string())
+    let file = checked(&app.state::<AppState>(), &path)?;
+    if library::is_video(&file) {
+        return windows::open_video(&app, &file).map_err(|e| e.to_string());
+    }
+    windows::open_editor(&app, Path::new(&file)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn stop_recording(app: AppHandle) {
+    flow::stop_recording(&app);
+}
+
+#[tauri::command]
+pub fn cancel_countdown(state: State<'_, AppState>) {
+    state.countdown_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn cancel_recording(app: AppHandle) {
+    flow::cancel_recording(&app);
+}
+
+#[tauri::command]
+pub fn recording_status(app: AppHandle) -> RecordingStatus {
+    flow::recording_status(&app)
+}
+
+#[tauri::command(async)]
+pub fn list_microphones() -> Vec<String> {
+    crate::audio::microphones()
+}
+
+/// Saves the kept parts of a recording, joined, as a new video next to it; the original is kept.
+/// `keep` holds [start, end) pairs in milliseconds.
+#[tauri::command(async)]
+pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep: Vec<(u64, u64)>) -> CmdResult<String> {
+    let video = checked(&state, &path)?;
+    if !library::is_video(&video) {
+        return Err("Only recordings can be cut".into());
+    }
+    let ffmpeg = convert::locate_ffmpeg()?;
+    let n = state.next_session.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let tmp = std::env::temp_dir().join(format!("mscreen-trim-{}-{n}.mp4", std::process::id()));
+    convert::keep_segments(&ffmpeg, &video, &keep, &tmp)?;
+    let kept: u64 = convert::normalize_segments(&keep).iter().map(|(a, b)| b - a).sum();
+    let duration = convert::probe_duration_ms(&ffmpeg, &tmp).unwrap_or(kept);
+    let saved = library::add_video_variant(&video, &tmp, "edit", duration);
+    let _ = fs::remove_file(&tmp);
+    let saved = saved?;
+    changed(&app);
+    Ok(saved.to_string_lossy().to_string())
 }
 
 #[derive(Serialize)]
@@ -296,6 +368,8 @@ pub struct OverlayInfoDto {
     scale_factor: f32,
     focused: bool,
     windows: Vec<LocalWindow>,
+    /// Picking an area to record rather than to capture.
+    record: bool,
 }
 
 #[tauri::command]
@@ -310,6 +384,7 @@ pub fn overlay_info(state: State<'_, AppState>, monitor: usize) -> CmdResult<Ove
         scale_factor: frame.scale_factor,
         focused: monitor == session.focus_monitor,
         windows: session.local_windows(monitor),
+        record: session.record,
     })
 }
 

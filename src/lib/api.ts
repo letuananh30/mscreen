@@ -13,12 +13,22 @@ import type {
   LoadedCapture,
   OverlayInfo,
   OverlayResult,
+  RecordingStatus,
   Settings,
   TicketInfo,
 } from "../types";
 import { createMockApi } from "./mock";
 
-export type AppEvent = "library-changed" | "capture-saved" | "editor-open" | "open-settings" | "settings-changed";
+export type AppEvent =
+  | "library-changed"
+  | "capture-saved"
+  | "editor-open"
+  | "video-open"
+  | "open-settings"
+  | "settings-changed"
+  | "recording-changed";
+
+export type CaptureKind = "region" | "fullscreen" | "record-region" | "record-fullscreen";
 
 /** Payload of "capture-saved": the editor rewrote one image, so only that card needs refreshing. */
 export interface CaptureSaved {
@@ -44,6 +54,8 @@ export interface Api {
   createTicket(name: string): Promise<string>;
   moveItem(path: string, ticket: string | null): Promise<string>;
   deleteItem(path: string): Promise<void>;
+  /** Sends a ticket folder and its captures to the Recycle Bin; the active ticket falls back to the Inbox. */
+  deleteTicket(name: string): Promise<void>;
   /** Writes copies into the library's exports folder, in a sub-folder per ticket. */
   exportImages(paths: string[], format: ExportFormat): Promise<ExportReport>;
   listExports(): Promise<ExportItem[]>;
@@ -53,9 +65,22 @@ export interface Api {
   setHotkeysPaused(paused: boolean): Promise<void>;
   hotkeyStatus(): Promise<HotkeyStatus>;
   setActiveTicket(ticket: string | null): Promise<void>;
-  startCapture(kind: "region" | "fullscreen"): Promise<void>;
+  startCapture(kind: CaptureKind): Promise<void>;
+  /** Screenshots open in the editor, recordings in the video window. */
   openEditor(path: string): Promise<void>;
+  stopRecording(): Promise<void>;
+  cancelRecording(): Promise<void>;
+  /** Esc on the countdown: the recording does not start. */
+  cancelCountdown(): Promise<void>;
+  recordingStatus(): Promise<RecordingStatus>;
+  listMicrophones(): Promise<string[]>;
+  /** Saves the kept [startMs, endMs) parts, joined, as a new recording next to the original; returns its path. */
+  cutVideo(path: string, keep: [number, number][]): Promise<string>;
+  /** A URL the <video> element can seek in. */
+  mediaUrl(path: string): string;
   showLibrary(): Promise<void>;
+  /** Shows the calling editor or player window, which opens hidden until its page has drawn. */
+  windowReady(): Promise<void>;
   overlayInfo(monitor: number): Promise<OverlayInfo>;
   overlayFinish(result: OverlayResult | null): Promise<void>;
   pickFolder(current: string): Promise<string | null>;
@@ -107,6 +132,7 @@ function createTauriApi(): Api {
     createTicket: (name) => invoke<string>("create_ticket", { name }),
     moveItem: (path, ticket) => invoke<string>("move_item", { path, ticket }),
     deleteItem: (path) => invoke("delete_item", { path }),
+    deleteTicket: (name) => invoke("delete_ticket", { name }),
     exportImages: (paths, format) => invoke<ExportReport>("export_images", { paths, format }),
     listExports: () => invoke<ExportItem[]>("list_exports"),
     compressImages: (paths) => invoke<CompressReport>("compress_images", { paths }),
@@ -117,7 +143,15 @@ function createTauriApi(): Api {
     setActiveTicket: (ticket) => invoke("set_active_ticket", { ticket }),
     startCapture: (kind) => invoke("start_capture", { kind }),
     openEditor: (path) => invoke("open_editor", { path }),
+    stopRecording: () => invoke("stop_recording"),
+    cancelRecording: () => invoke("cancel_recording"),
+    cancelCountdown: () => invoke("cancel_countdown"),
+    recordingStatus: () => invoke<RecordingStatus>("recording_status"),
+    listMicrophones: () => invoke<string[]>("list_microphones"),
+    cutVideo: (path, keep) => invoke<string>("cut_video", { path, keep }),
+    mediaUrl: (path) => protoUrl("media", { path }),
     showLibrary: () => invoke("show_library"),
+    windowReady: () => invoke("window_ready"),
     async overlayInfo(monitor) {
       const raw = await invoke<RawOverlayInfo>("overlay_info", { monitor });
       return { ...raw, frameUrl: protoUrl("frame", { m: monitor, id: raw.captureId }) };

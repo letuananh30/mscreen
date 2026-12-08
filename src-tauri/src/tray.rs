@@ -16,6 +16,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     let region = MenuItem::with_id(app, "capture-region", "Capture area", true, None::<&str>)?;
     let full = MenuItem::with_id(app, "capture-full", "Capture full screen", true, None::<&str>)?;
+    let record = MenuItem::with_id(app, "record-area", "Record area", true, None::<&str>)?;
+    let record_full = MenuItem::with_id(app, "record-full", "Record full screen", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "record-stop", "Stop recording", false, None::<&str>)?;
     let ticket = MenuItem::with_id(app, "ticket", ticket_label(active.as_deref()), true, None::<&str>)?;
     let library = MenuItem::with_id(app, "library", "Open library", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
@@ -25,6 +28,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         &[
             &region,
             &full,
+            &PredefinedMenuItem::separator(app)?,
+            &record,
+            &record_full,
+            &stop,
             &PredefinedMenuItem::separator(app)?,
             &ticket,
             &library,
@@ -41,6 +48,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "capture-region" => flow::begin_capture(app, Mode::Region, Origin::Tray),
             "capture-full" => flow::begin_capture(app, Mode::Fullscreen, Origin::Tray),
+            "record-area" => flow::begin_capture(app, Mode::RecordRegion, Origin::Tray),
+            "record-full" => flow::begin_capture(app, Mode::RecordFullscreen, Origin::Tray),
+            "record-stop" => flow::stop_recording(app),
             "library" | "ticket" => windows::show_library(app),
             "settings" => {
                 windows::show_library(app);
@@ -59,7 +69,19 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
     *lock(&state.tray_ticket) = Some(ticket);
+    *lock(&state.tray_stop) = Some(stop);
     Ok(())
+}
+
+/// Enables "Stop recording" and says so in the tooltip while a recording runs.
+pub fn set_recording(app: &AppHandle, on: bool) {
+    let state = app.state::<AppState>();
+    if let Some(item) = lock(&state.tray_stop).as_ref() {
+        let _ = item.set_enabled(on);
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(if on { "mscreen: recording" } else { "mscreen" }));
+    }
 }
 
 pub fn update_ticket(app: &AppHandle, ticket: Option<&str>) {

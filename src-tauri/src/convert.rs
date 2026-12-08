@@ -1,4 +1,5 @@
-//! Exporting captures to other image formats and shrinking them losslessly, through the bundled FFmpeg.
+//! Exporting captures and recordings to other formats, shrinking screenshots losslessly and trimming
+//! videos, through the bundled FFmpeg.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::thread;
 
 use serde::Serialize;
 
-use crate::library::{files_for, write_atomic, Result};
+use crate::library::{files_for, is_video, write_atomic, Result};
 
 const FFMPEG_EXE: &str = "ffmpeg.exe";
 const MAX_WORKERS: usize = 4;
@@ -23,7 +24,26 @@ pub enum ExportFormat {
     Avif,
     Bmp,
     Tiff,
+    Mp4,
+    Webm,
+    Mkv,
+    Mov,
+    Gif,
 }
+
+/// H.264 through Windows' Media Foundation encoder: hardware when the GPU has one, and present on every
+/// Windows 10/11 install, unlike x264, which the LGPL FFmpeg build leaves out.
+/// Quality 95 lands within 1 dB PSNR of what 4:2:0 colour allows at all for screen text (quality 70 was
+/// 3 dB below). High profile (100), and BT.709 tags so players do not guess the colours.
+pub const H264: &[&str] = &[
+    "-c:v", "h264_mf", "-pix_fmt", "nv12", "-rate_control", "quality", "-quality", "95", "-scenario",
+    "display_remoting", "-profile:v", "100", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc",
+    "bt709", "-color_range", "tv",
+];
+
+/// Screen pixels (RGB) to the BT.709 4:2:0 the encoder takes, with accurate rounding and chroma.
+pub const SCREEN_TO_BT709: &str =
+    "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=nv12";
 
 impl ExportFormat {
     pub fn parse(id: &str) -> Result<Self> {
@@ -35,6 +55,11 @@ impl ExportFormat {
             "avif" => Self::Avif,
             "bmp" => Self::Bmp,
             "tiff" => Self::Tiff,
+            "mp4" => Self::Mp4,
+            "webm" => Self::Webm,
+            "mkv" => Self::Mkv,
+            "mov" => Self::Mov,
+            "gif" => Self::Gif,
             other => return Err(format!("Unknown export format “{other}”")),
         })
     }
@@ -47,24 +72,94 @@ impl ExportFormat {
             Self::Avif => "avif",
             Self::Bmp => "bmp",
             Self::Tiff => "tiff",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+            Self::Mkv => "mkv",
+            Self::Mov => "mov",
+            Self::Gif => "gif",
         }
     }
 
-    /// Encoder settings. Lossy ones are tuned for screenshots: full-resolution colour keeps small text sharp.
-    fn ffmpeg_args(self) -> &'static [&'static str] {
+    pub fn is_video(self) -> bool {
+        matches!(self, Self::Mp4 | Self::Webm | Self::Mkv | Self::Mov | Self::Gif)
+    }
+
+    /// Encoder settings at `quality` percent (only lossy formats use it). Tuned for screenshots:
+    /// full-resolution colour keeps small text sharp.
+    fn ffmpeg_args(self, quality: u8) -> Vec<String> {
+        let q = quality.clamp(1, 100);
+        let lossy: Option<Vec<String>> = match self {
+            Self::Jpeg => Some(
+                ["-update", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v"]
+                    .map(String::from)
+                    .into_iter()
+                    .chain([jpeg_qscale(q).to_string()])
+                    .collect(),
+            ),
+            Self::Webp => Some(
+                ["-c:v", "libwebp", "-compression_level", "6", "-quality"]
+                    .map(String::from)
+                    .into_iter()
+                    .chain([q.to_string()])
+                    .collect(),
+            ),
+            Self::Avif => Some(
+                ["-c:v", "libaom-av1", "-still-picture", "1", "-cpu-used", "6", "-pix_fmt", "yuv444p", "-f", "avif", "-crf"]
+                    .map(String::from)
+                    .into_iter()
+                    .chain([avif_crf(q).to_string()])
+                    .collect(),
+            ),
+            Self::Webm => Some(
+                [
+                    "-map", "0:v", "-map", "0:a?", "-c:v", "libvpx-vp9", "-deadline", "good", "-cpu-used", "4", "-row-mt",
+                    "1", "-b:v", "0", "-c:a", "libopus", "-b:a", "128k", "-crf",
+                ]
+                .map(String::from)
+                .into_iter()
+                .chain([vp9_crf(q).to_string()])
+                .collect(),
+            ),
+            _ => None,
+        };
+        lossy.unwrap_or_else(|| self.fixed_args().iter().map(|s| s.to_string()).collect())
+    }
+
+    /// Lossless formats and container changes: quality does not apply.
+    fn fixed_args(self) -> &'static [&'static str] {
         match self {
             Self::Png => &["-update", "1", "-c:v", "png", "-pred", "mixed", "-compression_level", "9"],
-            Self::Jpeg => &["-update", "1", "-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj444p"],
-            Self::Webp => &["-c:v", "libwebp", "-quality", "90", "-compression_level", "6"],
+            Self::Jpeg | Self::Webp | Self::Avif | Self::Webm => &[],
             Self::WebpLossless => &["-c:v", "libwebp", "-lossless", "1", "-quality", "100", "-compression_level", "6"],
-            Self::Avif => &[
-                "-c:v", "libaom-av1", "-still-picture", "1", "-crf", "18", "-cpu-used", "6", "-pix_fmt", "yuv444p", "-f",
-                "avif",
-            ],
             Self::Bmp => &["-update", "1", "-c:v", "bmp"],
             Self::Tiff => &["-update", "1", "-c:v", "tiff", "-compression_algo", "deflate"],
+            // Recordings are MP4 (H.264 + AAC) already: MKV and MOV only change the container.
+            Self::Mp4 => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
+            Self::Mkv => &["-map", "0", "-c", "copy"],
+            Self::Mov => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
+            // One pass: the palette is built from the whole clip, then applied.
+            Self::Gif => &[
+                "-vf",
+                "fps=12,scale='min(960,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+                "-loop", "0",
+            ],
         }
     }
+}
+
+/// MJPEG's -q:v runs from 2 (best) to 31.
+pub fn jpeg_qscale(quality: u8) -> u8 {
+    (31.0 - quality.clamp(1, 100) as f64 * 0.29).round().clamp(2.0, 31.0) as u8
+}
+
+/// AV1 CRF: lower is better; 100 % → 10, 80 % → 20, 10 % → 55.
+pub fn avif_crf(quality: u8) -> u8 {
+    (10.0 + (100 - quality.clamp(1, 100)) as f64 * 0.5).round() as u8
+}
+
+/// VP9 CRF: 100 % → 15, 80 % → 24, 10 % → 56.
+pub fn vp9_crf(quality: u8) -> u8 {
+    (15.0 + (100 - quality.clamp(1, 100)) as f64 * 0.45).round().min(63.0) as u8
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -102,14 +197,10 @@ pub fn locate_ffmpeg() -> Result<PathBuf> {
     }
 }
 
-/// FFmpeg reading one image, without a console window flashing up.
-fn ffmpeg_command(ffmpeg: &Path, input: &Path) -> Command {
+/// FFmpeg without a console window flashing up.
+pub fn command(ffmpeg: &Path) -> Command {
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
-        .arg(input)
-        .args(["-frames:v", "1"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped());
+    cmd.arg("-hide_banner");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -119,14 +210,21 @@ fn ffmpeg_command(ffmpeg: &Path, input: &Path) -> Command {
     cmd
 }
 
-fn last_line(stderr: &[u8]) -> String {
+/// FFmpeg reading `input`, reporting errors only. Image work adds `-frames:v 1` itself.
+fn ffmpeg_command(ffmpeg: &Path, input: &Path) -> Command {
+    let mut cmd = command(ffmpeg);
+    cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"]).arg(input).stdin(Stdio::null()).stderr(Stdio::piped());
+    cmd
+}
+
+pub fn last_line(stderr: &[u8]) -> String {
     String::from_utf8_lossy(stderr).trim().lines().last().unwrap_or("").to_string()
 }
 
 /// Decodes any image FFmpeg understands (WebP, AVIF, TIFF…) for formats the image crate lacks.
 pub fn decode_with_ffmpeg(ffmpeg: &Path, input: &Path) -> Result<image::DynamicImage> {
     let out = ffmpeg_command(ffmpeg, input)
-        .args(["-f", "image2pipe", "-c:v", "png", "-"])
+        .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
         .stdout(Stdio::piped())
         .output()
         .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
@@ -137,7 +235,9 @@ pub fn decode_with_ffmpeg(ffmpeg: &Path, input: &Path) -> Result<image::DynamicI
 }
 
 fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str]) -> Result<()> {
+    let still = if is_video(input) { &[][..] } else { &["-frames:v", "1"][..] };
     let out = ffmpeg_command(ffmpeg, input)
+        .args(still)
         .args(args)
         .arg(output)
         .stdout(Stdio::null())
@@ -183,8 +283,11 @@ pub fn export(
     ffmpeg: &Path,
     images: &[PathBuf],
     format: ExportFormat,
+    quality: u8,
     dest_for: impl Fn(&Path) -> PathBuf + Sync,
 ) -> ExportReport {
+    let args = format.ffmpeg_args(quality);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reserved = Mutex::new(Vec::new());
     let results = for_each_parallel(images, |image| {
         let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -192,11 +295,19 @@ pub fn export(
         if let Err(e) = fs::create_dir_all(&dest) {
             return Err(Failure { path: image.to_string_lossy().to_string(), error: format!("Could not create {}: {e}", dest.display()) });
         }
+        let fail = |error: String| Failure { path: image.to_string_lossy().to_string(), error };
+        match (format.is_video(), is_video(image)) {
+            (true, false) => return Err(fail("Video formats are for recordings, not screenshots".into())),
+            (false, true) => return Err(fail("Image formats are for screenshots, not recordings".into())),
+            _ => {}
+        }
         let target = unique_target(&dest, &stem, format.extension(), &reserved);
         let done = match format {
-            // Already a PNG: copy it byte for byte rather than re-encoding.
-            ExportFormat::Png => fs::copy(image, &target).map(|_| ()).map_err(|e| format!("Could not copy: {e}")),
-            _ => run_ffmpeg(ffmpeg, image, &target, format.ffmpeg_args()),
+            // Already in that format: copy it byte for byte rather than re-encoding.
+            ExportFormat::Png | ExportFormat::Mp4 => {
+                fs::copy(image, &target).map(|_| ()).map_err(|e| format!("Could not copy: {e}"))
+            }
+            _ => run_ffmpeg(ffmpeg, image, &target, &args),
         };
         done.map(|()| target.to_string_lossy().to_string())
             .map_err(|error| Failure { path: image.to_string_lossy().to_string(), error })
@@ -221,7 +332,7 @@ fn decode_rgba(bytes: &[u8]) -> Result<image::RgbaImage> {
 fn compress_png(ffmpeg: &Path, file: &Path, scratch: &Path) -> Result<(u64, u64)> {
     let before = fs::read(file).map_err(|e| format!("Could not read {}: {e}", file.display()))?;
     let modified = fs::metadata(file).and_then(|m| m.modified()).ok();
-    run_ffmpeg(ffmpeg, file, scratch, ExportFormat::Png.ffmpeg_args())?;
+    run_ffmpeg(ffmpeg, file, scratch, ExportFormat::Png.fixed_args())?;
     let after = fs::read(scratch).map_err(|e| format!("Could not read FFmpeg's output: {e}"));
     let _ = fs::remove_file(scratch);
     let after = after?;
@@ -246,7 +357,9 @@ pub fn compress(ffmpeg: &Path, images: &[PathBuf]) -> CompressReport {
     let results = for_each_parallel(images, |image| {
         let f = files_for(image);
         let mut sizes = (0u64, 0u64);
-        for file in [f.image, f.original].iter().filter(|p| p.is_file()) {
+        // Lossless PNG optimisation only: a recording is already compressed video.
+        let is_png = |p: &&PathBuf| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        for file in [f.image, f.original].iter().filter(is_png) {
             let n = counter.fetch_add(1, Ordering::SeqCst);
             let scratch = scratch_dir.join(format!("mscreen-compress-{}-{n}.png", std::process::id()));
             let (b, a) = compress_png(ffmpeg, file, &scratch)
@@ -271,6 +384,106 @@ pub fn compress(ffmpeg: &Path, images: &[PathBuf]) -> CompressReport {
         }
     }
     report
+}
+
+/// Reads "Duration: HH:MM:SS.cc" from FFmpeg's description of the file.
+pub fn probe_duration_ms(ffmpeg: &Path, input: &Path) -> Result<u64> {
+    let out = command(ffmpeg)
+        .args(["-nostdin", "-i"])
+        .arg(input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stderr);
+    let stamp = text
+        .split("Duration: ")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .ok_or_else(|| format!("Could not read the length of {}", input.display()))?;
+    parse_clock(stamp.trim()).ok_or_else(|| format!("Unexpected duration “{stamp}”"))
+}
+
+/// "01:02:03.45" → milliseconds.
+fn parse_clock(s: &str) -> Option<u64> {
+    let mut parts = s.split(':');
+    let (h, m, sec) = (parts.next()?.parse::<u64>().ok()?, parts.next()?.parse::<u64>().ok()?, parts.next()?);
+    let sec: f64 = sec.parse().ok()?;
+    Some((h * 3600 + m * 60) * 1000 + (sec * 1000.0).round() as u64)
+}
+
+/// Whether FFmpeg sees a sound track in the file.
+pub fn has_audio(ffmpeg: &Path, input: &Path) -> bool {
+    command(ffmpeg)
+        .args(["-nostdin", "-i"])
+        .arg(input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stderr).contains("Audio:"))
+}
+
+/// Sorts the parts to keep, merges the ones that touch or overlap and drops slivers shorter than a frame.
+pub fn normalize_segments(segments: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    const MIN_MS: u64 = 20;
+    let mut s: Vec<_> = segments.iter().copied().filter(|(a, b)| b > a).collect();
+    s.sort();
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for (a, b) in s {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out.retain(|(a, b)| b - a >= MIN_MS);
+    out
+}
+
+/// `trim`/`atrim` each part to keep, then `concat` them: one stream out, cut on exact frames.
+pub fn segments_graph(segments: &[(u64, u64)], audio: bool) -> String {
+    let secs = |ms: u64| format!("{:.3}", ms as f64 / 1000.0);
+    let mut graph = String::new();
+    let mut inputs = String::new();
+    for (i, (a, b)) in segments.iter().enumerate() {
+        graph.push_str(&format!("[0:v]trim=start={}:end={},setpts=PTS-STARTPTS[v{i}];", secs(*a), secs(*b)));
+        inputs.push_str(&format!("[v{i}]"));
+        if audio {
+            graph.push_str(&format!("[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS[a{i}];", secs(*a), secs(*b)));
+            inputs.push_str(&format!("[a{i}]"));
+        }
+    }
+    let streams = if audio { "[v][a]" } else { "[v]" };
+    graph.push_str(&format!("{inputs}concat=n={}:v=1:a={}{streams}", segments.len(), u8::from(audio)));
+    graph
+}
+
+/// Keeps the given parts of a video, in order, and drops the rest. Re-encoded, so every cut lands on
+/// the exact frame rather than the nearest keyframe.
+pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], output: &Path) -> Result<()> {
+    let segments = normalize_segments(segments);
+    if segments.is_empty() {
+        return Err("Nothing would be left of the video".into());
+    }
+    let audio = has_audio(ffmpeg, input);
+    let mut cmd = command(ffmpeg);
+    cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"])
+        .arg(input)
+        .args(["-filter_complex", &segments_graph(&segments, audio), "-map", "[v]"])
+        .args(if audio { &["-map", "[a]"][..] } else { &[][..] })
+        .args(H264)
+        .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"])
+        .arg(output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let out = cmd.output().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    if out.status.success() && output.is_file() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(output);
+    Err(format!("FFmpeg could not cut {}: {}", input.display(), last_line(&out.stderr)))
 }
 
 #[cfg(test)]
@@ -298,7 +511,100 @@ mod tests {
     fn formats_parse_and_unknown_ones_are_rejected() {
         assert_eq!(ExportFormat::parse("webp-lossless").unwrap(), ExportFormat::WebpLossless);
         assert_eq!(ExportFormat::parse("jpeg").unwrap().extension(), "jpg");
-        assert!(ExportFormat::parse("gif").is_err());
+        assert!(ExportFormat::parse("heic").is_err());
+        assert!(ExportFormat::parse("gif").unwrap().is_video() && !ExportFormat::parse("png").unwrap().is_video());
+        assert_eq!(parse_clock("01:02:03.45"), Some(3_723_450));
+    }
+
+    #[test]
+    fn videos_export_to_every_video_format_and_trim_to_the_frame() {
+        let Some(ffmpeg) = test_ffmpeg() else { return };
+        let tmp = tempfile::tempdir().unwrap();
+        let video = tmp.path().join("rec.mp4");
+        let ok = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=3"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"])
+            .args(H264)
+            .args(["-c:a", "aac", "-shortest"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        assert_eq!(probe_duration_ms(&ffmpeg, &video).unwrap() / 100, 30);
+
+        let out = tmp.path().join("out");
+        for id in ["mp4", "webm", "mkv", "mov", "gif"] {
+            let report = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::parse(id).unwrap(), 80, |_| out.clone());
+            assert!(report.failed.is_empty(), "{id}: {:?}", report.failed);
+            let ms = probe_duration_ms(&ffmpeg, Path::new(&report.written[0])).unwrap();
+            assert!((2800..3300).contains(&ms), "{id}: {ms} ms");
+        }
+        // Image formats refuse recordings, and the other way round.
+        let wrong = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Png, 80, |_| out.clone());
+        assert_eq!(wrong.failed.len(), 1);
+
+        // Keep 0-0.5 s and 1.5-3 s: the middle second is cut out.
+        let cut = tmp.path().join("cut.mp4");
+        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], &cut).unwrap();
+        let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
+        assert!((1900..2150).contains(&ms), "cut to {ms} ms");
+        assert!(has_audio(&ffmpeg, &cut));
+        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], &cut).is_err());
+
+        // A silent video is cut without an audio branch in the graph.
+        let silent = tmp.path().join("silent.mp4");
+        let ok = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=2"])
+            .args(H264)
+            .arg(&silent)
+            .status()
+            .unwrap();
+        assert!(ok.success() && !has_audio(&ffmpeg, &silent));
+        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], &cut).unwrap();
+        let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
+        assert!((1100..1300).contains(&ms), "silent cut to {ms} ms");
+    }
+
+    #[test]
+    fn quality_maps_onto_each_encoder_scale() {
+        assert_eq!((jpeg_qscale(100), jpeg_qscale(80), jpeg_qscale(1)), (2, 8, 31));
+        assert_eq!((avif_crf(100), avif_crf(80), avif_crf(10)), (10, 20, 55));
+        assert_eq!((vp9_crf(100), vp9_crf(80), vp9_crf(10)), (15, 24, 56));
+        let webp = ExportFormat::Webp.ffmpeg_args(80).join(" ");
+        assert!(webp.ends_with("-quality 80"), "{webp}");
+        assert_eq!(ExportFormat::Png.ffmpeg_args(10), ExportFormat::Png.ffmpeg_args(100), "lossless ignores quality");
+    }
+
+    #[test]
+    fn lower_quality_gives_smaller_lossy_files() {
+        let Some(ffmpeg) = test_ffmpeg() else { return };
+        let tmp = tempfile::tempdir().unwrap();
+        let image = sample_png(tmp.path(), "shot.png");
+        // A photo-like picture, so the encoders have detail to throw away.
+        let noisy = image::RgbaImage::from_fn(320, 200, |x, y| {
+            let v = ((x * 7919 + y * 104729) % 251) as u8;
+            image::Rgba([v, v.wrapping_mul(3), v.wrapping_mul(7), 255])
+        });
+        fs::write(&image, crate::library::encode_png(&noisy).unwrap()).unwrap();
+        for format in [ExportFormat::Jpeg, ExportFormat::Webp, ExportFormat::Avif] {
+            let size = |q: u8| {
+                let dir = tmp.path().join(format!("{format:?}-{q}"));
+                let r = export(&ffmpeg, std::slice::from_ref(&image), format, q, |_| dir.clone());
+                assert!(r.failed.is_empty(), "{format:?} {q}: {:?}", r.failed);
+                fs::metadata(&r.written[0]).unwrap().len()
+            };
+            let (high, low) = (size(95), size(40));
+            assert!(low < high, "{format:?}: 40% = {low} B, 95% = {high} B");
+        }
+    }
+
+    #[test]
+    fn segments_are_sorted_merged_and_joined() {
+        assert_eq!(normalize_segments(&[(3000, 4000), (0, 1000), (900, 1500), (5000, 5010), (7000, 6000)]), vec![(0, 1500), (3000, 4000)]);
+        let g = segments_graph(&[(0, 1500), (3000, 4000)], true);
+        assert!(g.contains("[0:v]trim=start=0.000:end=1.500,setpts=PTS-STARTPTS[v0];"), "{g}");
+        assert!(g.ends_with("[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"), "{g}");
+        assert!(segments_graph(&[(0, 1000)], false).ends_with("[v0]concat=n=1:v=1:a=0[v]"));
     }
 
     #[test]
@@ -337,7 +643,7 @@ mod tests {
         let image = sample_png(tmp.path(), "shot.png");
         let out = tmp.path().join("out").join("AX-1");
         for id in ["png", "jpeg", "webp", "webp-lossless", "avif", "bmp", "tiff"] {
-            let report = export(&ffmpeg, std::slice::from_ref(&image), ExportFormat::parse(id).unwrap(), |_| out.clone());
+            let report = export(&ffmpeg, std::slice::from_ref(&image), ExportFormat::parse(id).unwrap(), 80, |_| out.clone());
             assert!(report.failed.is_empty(), "{id}: {:?}", report.failed);
             assert!(fs::metadata(&report.written[0]).unwrap().len() > 0, "{id}");
         }

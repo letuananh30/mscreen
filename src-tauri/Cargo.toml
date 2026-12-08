@@ -29,10 +29,13 @@ trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 percent-encoding = "2"
 url = "2"
+cpal = "0.16"
 
 [target.'cfg(windows)'.dependencies]
 # Already pulled in by arboard; used directly to put a list of files (CF_HDROP) on the clipboard.
 clipboard-win = "5.5"
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

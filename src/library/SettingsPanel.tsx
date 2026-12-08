@@ -93,6 +93,10 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
   const [status, setStatus] = useState<HotkeyStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [microphones, setMicrophones] = useState<string[]>([]);
+  useEffect(() => {
+    api.listMicrophones().then(setMicrophones, () => undefined);
+  }, []);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
   useEffect(() => {
@@ -108,7 +112,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
       const saved = await api.saveSettings(draft, rootChanged && moveExisting);
       const st = await api.hotkeyStatus();
       onSaved(saved, st);
-      if (st.region || st.fullscreen) setStatus(st);
+      if (st.region || st.fullscreen || st.record) setStatus(st);
       else onClose();
     } catch (e) {
       setError(String(e));
@@ -186,6 +190,95 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
             />
             Copy it to the clipboard
           </label>
+        </section>
+
+        <section>
+          <h3>Recording</h3>
+          <label className="field">
+            <span>Record an area</span>
+            <HotkeyField value={draft.hotkeyRecord} onChange={(v) => set("hotkeyRecord", v)} />
+          </label>
+          {status?.record && <p className="hint error">{status.record}</p>}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.recordSystemAudio}
+              onChange={(e) => set("recordSystemAudio", e.target.checked)}
+            />
+            Record computer sound
+          </label>
+          <div className="field">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft.recordMicrophone}
+                onChange={(e) => set("recordMicrophone", e.target.checked)}
+              />
+              Record the microphone
+            </label>
+            <select
+              value={draft.microphoneName ?? ""}
+              disabled={!draft.recordMicrophone}
+              onChange={(e) => set("microphoneName", e.target.value || null)}
+              title="Which microphone"
+            >
+              <option value="">Windows default</option>
+              {draft.microphoneName && !microphones.includes(draft.microphoneName) && (
+                <option value={draft.microphoneName}>{draft.microphoneName} (not connected)</option>
+              )}
+              {microphones.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label className="field">
+            <span>Countdown before recording</span>
+            <select value={draft.recordCountdown} onChange={(e) => set("recordCountdown", Number(e.target.value))}>
+              {[0, 1, 2, 3, 5, 10].map((s) => (
+                <option key={s} value={s}>
+                  {s === 0 ? "Off" : `${s} s`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Frames per second</span>
+            <select value={draft.recordFps} onChange={(e) => set("recordFps", Number(e.target.value))}>
+              {[15, 24, 30, 60].map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="hint">
+            Press the record hotkey again, or Stop on the recording bar, to finish. Recordings are saved as MP4 next to
+            your screenshots.
+          </p>
+        </section>
+
+        <section>
+          <h3>Export</h3>
+          <label className="field">
+            <span>Quality</span>
+            <span className="quality-field">
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={draft.exportQuality}
+                onChange={(e) => set("exportQuality", Number(e.target.value))}
+              />
+              <span className="quality-value">{draft.exportQuality}%</span>
+            </span>
+          </label>
+          <p className="hint">
+            For JPEG, WebP, AVIF and WebM. Lower makes smaller files. PNG, BMP, TIFF and WebP lossless always keep every
+            pixel; MP4, MKV and MOV keep the recording as it is.
+          </p>
         </section>
 
         <section>

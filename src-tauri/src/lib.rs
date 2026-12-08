@@ -1,3 +1,4 @@
+mod audio;
 mod capture;
 mod commands;
 mod convert;
@@ -5,6 +6,7 @@ mod flow;
 mod hotkeys;
 mod library;
 mod protocol;
+mod record;
 mod settings;
 mod state;
 mod tray;
@@ -81,6 +83,7 @@ pub fn run() {
             commands::create_ticket,
             commands::move_item,
             commands::delete_item,
+            commands::delete_ticket,
             commands::get_settings,
             commands::hotkey_status,
             commands::save_settings,
@@ -89,8 +92,15 @@ pub fn run() {
             commands::start_capture,
             commands::open_editor,
             commands::show_library,
+            commands::window_ready,
             commands::export_images,
             commands::list_exports,
+            commands::stop_recording,
+            commands::cancel_recording,
+            commands::cancel_countdown,
+            commands::recording_status,
+            commands::list_microphones,
+            commands::cut_video,
             commands::compress_images,
             commands::overlay_info,
             commands::overlay_finish,

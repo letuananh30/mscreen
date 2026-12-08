@@ -3,6 +3,7 @@ import type Konva from "konva";
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
+import { useRevealWhen } from "../lib/reveal";
 import type { LoadedCapture, Rect, Shape, ToolId } from "../types";
 import { EditorStage, zoomAround, type DocState, type View } from "./EditorStage";
 import { canvasToPng, renderLayer } from "./exportPng";
@@ -244,6 +245,9 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
       fitTo(bounds);
     }
   });
+
+  // Show the window once the image is fitted, so it never appears empty first.
+  useRevealWhen(!!loadError || !path || (!!image && size.width > 0 && !fitPending.current));
 
   // On a window resize, refit an automatic view; keep a zoomed or panned one centred on the same spot.
   useEffect(() => {
