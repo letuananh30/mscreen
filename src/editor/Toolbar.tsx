@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Grid3x3,
   Highlighter,
+  Images,
   Maximize,
   Minus,
   MousePointer2,
@@ -58,6 +59,7 @@ interface Props {
   onRedo(): void;
   onCopy(): void;
   onReveal(): void;
+  onLibrary(): void;
   onZoom(kind: "in" | "out" | "fit"): void;
   onCropApply(): void;
   onCropCancel(): void;
@@ -71,6 +73,13 @@ export function Toolbar(p: Props) {
 
   return (
     <div className="toolbar">
+      <button className="btn" onClick={p.onLibrary} title="Save and go back to the library">
+        <Images size={16} />
+        <span className="label">Library</span>
+      </button>
+
+      <div className="sep" />
+
       <div className="tool-group" role="toolbar" aria-label="Tools">
         {TOOLS.map(({ id, label, key, icon: Icon }) => (
           <button

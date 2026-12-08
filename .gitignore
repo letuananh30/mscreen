@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# FFmpeg sidecar (~170 MB): fetch with `npm run fetch:ffmpeg`
+src-tauri/binaries/

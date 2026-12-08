@@ -30,6 +30,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 percent-encoding = "2"
 url = "2"
 
+[target.'cfg(windows)'.dependencies]
+# Already pulled in by arboard; used directly to put a list of files (CF_HDROP) on the clipboard.
+clipboard-win = "5.5"
+
 [dev-dependencies]
 tempfile = "3"
 

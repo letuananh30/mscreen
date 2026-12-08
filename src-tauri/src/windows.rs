@@ -1,9 +1,14 @@
 use std::path::Path;
 
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindowBuilder, Window,
+};
 
 use crate::capture::Session;
+use crate::state::{lock, AppState};
+use crate::window_state;
+use crate::settings::ThemePref;
 
 pub const LIBRARY: &str = "library";
 pub const EDITOR: &str = "editor";
@@ -13,7 +18,49 @@ pub fn show_library(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LIBRARY) {
         let _ = w.unminimize();
         let _ = w.show();
+        // Only true on the first show after a restart: afterwards the window keeps its own maximized state.
+        let remembered = lock(&app.state::<AppState>().window_state).library_maximized;
+        if remembered && !w.is_maximized().unwrap_or(false) {
+            let _ = w.maximize();
+        }
         let _ = w.set_focus();
+    }
+}
+
+/// Called on every resize of the library or editor; saves only when the maximized state actually changed.
+pub fn remember_maximized(window: &Window) {
+    let label = window.label();
+    if label != LIBRARY && label != EDITOR {
+        return;
+    }
+    // A minimized or hidden window reports "not maximized" although it will come back maximized.
+    if window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let Ok(maximized) = window.is_maximized() else { return };
+    let state = window.state::<AppState>();
+    let mut remembered = lock(&state.window_state);
+    if remembered.set_maximized(label, maximized) {
+        if let Err(e) = window_state::save(&state.window_state_path, &remembered) {
+            eprintln!("mscreen: {e}");
+        }
+    }
+}
+
+fn native_theme(pref: ThemePref) -> Option<Theme> {
+    match pref {
+        ThemePref::System => None,
+        ThemePref::Light => Some(Theme::Light),
+        ThemePref::Dark => Some(Theme::Dark),
+    }
+}
+
+/// Sets the title bar and the pages' prefers-color-scheme of the library and editor; overlays have no chrome.
+pub fn apply_theme(app: &AppHandle, pref: ThemePref) {
+    for (label, w) in app.webview_windows() {
+        if !label.starts_with(OVERLAY_PREFIX) {
+            let _ = w.set_theme(native_theme(pref));
+        }
     }
 }
 
@@ -40,7 +87,8 @@ pub fn open_editor(app: &AppHandle, image: &Path) -> tauri::Result<()> {
         .title("mscreen")
         .inner_size(1280.0, 840.0)
         .min_inner_size(720.0, 480.0)
-        .theme(Some(Theme::Dark))
+        .theme(native_theme(app.state::<AppState>().settings().theme))
+        .maximized(lock(&app.state::<AppState>().window_state).editor_maximized)
         .center()
         .focused(true)
         .build()?;

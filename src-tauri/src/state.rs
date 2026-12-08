@@ -8,6 +8,7 @@ use tauri::Wry;
 use crate::capture::Session;
 use crate::hotkeys::{HotkeyStatus, Registered};
 use crate::settings::Settings;
+use crate::window_state::WindowState;
 
 /// A poisoned lock only means another thread panicked mid-update; the data is still usable here.
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -19,6 +20,8 @@ pub struct AppState {
     pub settings_path: PathBuf,
     pub default_root: PathBuf,
     pub thumbs_dir: PathBuf,
+    pub window_state: Mutex<WindowState>,
+    pub window_state_path: PathBuf,
     pub session: Mutex<Option<Arc<Session>>>,
     pub hotkeys: Mutex<Registered>,
     pub hotkey_status: Mutex<HotkeyStatus>,
@@ -28,12 +31,20 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(settings: Settings, settings_path: PathBuf, default_root: PathBuf, thumbs_dir: PathBuf) -> Self {
+    pub fn new(
+        settings: Settings,
+        settings_path: PathBuf,
+        default_root: PathBuf,
+        thumbs_dir: PathBuf,
+        window_state_path: PathBuf,
+    ) -> Self {
         Self {
             settings: Mutex::new(settings),
             settings_path,
             default_root,
             thumbs_dir,
+            window_state: Mutex::new(crate::window_state::load(&window_state_path)),
+            window_state_path,
             session: Mutex::new(None),
             hotkeys: Mutex::new(Registered::default()),
             hotkey_status: Mutex::new(HotkeyStatus::default()),

@@ -2563,6 +2563,7 @@ name = "mscreen"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "clipboard-win",
  "image",
  "percent-encoding",
  "serde",

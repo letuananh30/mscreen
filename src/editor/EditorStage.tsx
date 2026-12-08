@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Circle, Group, Image as KImage, Layer, Rect as KRect, Shape as KShape, Stage, Text, Transformer } from "react-konva";
 import type { LineShape, Rect, Shape, StepShape, TextShape, ToolId } from "../types";
 import { intersect, isTooSmall, normRect, snapAngle, squareCorner, uid } from "./geometry";
+import { finishStroke, stabilize, type Pt } from "./smooth";
 import { ShapeNode, TEXT_FONT, TEXT_LINE_HEIGHT, TEXT_WEIGHT, textPadding } from "./ShapeNode";
 import { PIXEL_BLOCK, stepRadius, textColors, type StyleState } from "./style";
 
@@ -60,6 +61,7 @@ interface Props {
 }
 
 type MouseEvt = Konva.KonvaEventObject<MouseEvent>;
+type PointerEvt = Konva.KonvaEventObject<PointerEvent>;
 
 export function EditorStage(props: Props) {
   const { image, doc, tool, style, view, size, spaceDown, selectedId, cropDraft, stageRef, contentRef } = props;
@@ -76,6 +78,8 @@ export function EditorStage(props: Props) {
   const drawStart = useRef<{ x: number; y: number } | null>(null);
   const cropStart = useRef<{ x: number; y: number } | null>(null);
   const pan = useRef<{ cx: number; cy: number; vx: number; vy: number } | null>(null);
+  // Where the cursor really is during a pen stroke; the drawn line lags slightly behind it.
+  const penCursor = useRef<Pt | null>(null);
   const [editing, setEditing] = useState<EditingText | null>(null);
   const [liveLine, setLiveLineState] = useState<LineShape | null>(null);
   const liveLineRef = useRef<LineShape | null>(null);
@@ -134,7 +138,15 @@ export function EditorStage(props: Props) {
     }
     if (!drawStart.current) return;
     drawStart.current = null;
-    const d = draftRef.current;
+    let d = draftRef.current;
+    if (d?.type === "pen") {
+      // Finish at the cursor rather than at the lagging point, then smooth the whole stroke.
+      const c = penCursor.current;
+      const n = d.points.length;
+      const raw = c && (c.x !== d.points[n - 2] || c.y !== d.points[n - 1]) ? [...d.points, c.x, c.y] : d.points;
+      d = { ...d, points: finishStroke(raw, view.zoom) };
+    }
+    penCursor.current = null;
     setDraft(null);
     if (!d || isTooSmall(d)) return;
     onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, d] }));
@@ -201,6 +213,7 @@ export function EditorStage(props: Props) {
         setDraft({ id, type: tool, points: [p.x, p.y, p.x, p.y], stroke: style.color, strokeWidth: style.strokeWidth });
         break;
       case "pen":
+        penCursor.current = { x: p.x, y: p.y };
         setDraft({ id, type: "pen", points: [p.x, p.y], stroke: style.color, strokeWidth: style.strokeWidth });
         break;
       case "rect":
@@ -241,12 +254,9 @@ export function EditorStage(props: Props) {
         setDraft({ ...d, points: [start.x, start.y, x2, y2] });
         break;
       }
-      case "pen": {
-        const n = d.points.length;
-        if (Math.hypot(p.x - d.points[n - 2], p.y - d.points[n - 1]) * view.zoom < 1.5) return;
-        setDraft({ ...d, points: [...d.points, p.x, p.y] });
+      case "pen":
+        // Sampled in handlePointerMove, which also sees the moves coalesced between two frames.
         break;
-      }
       case "rect":
       case "ellipse":
       case "highlight":
@@ -256,6 +266,27 @@ export function EditorStage(props: Props) {
         break;
       }
     }
+  };
+
+  const handlePointerMove = (e: PointerEvt) => {
+    const stage = stageRef.current;
+    const d = draftRef.current;
+    if (!stage || !drawStart.current || pan.current || d?.type !== "pen") return;
+    const evt = e.evt;
+    const coalesced = typeof evt.getCoalescedEvents === "function" ? evt.getCoalescedEvents() : [];
+    const box = stage.container().getBoundingClientRect();
+    const toImage = stage.getAbsoluteTransform().copy().invert();
+    const points = [...d.points];
+    let last = { x: points[points.length - 2], y: points[points.length - 1] };
+    for (const ev of coalesced.length ? coalesced : [evt]) {
+      const raw = toImage.point({ x: ev.clientX - box.left, y: ev.clientY - box.top });
+      penCursor.current = raw;
+      const next = stabilize(last, raw);
+      if (Math.hypot(next.x - last.x, next.y - last.y) * view.zoom < 1) continue;
+      points.push(next.x, next.y);
+      last = next;
+    }
+    if (points.length !== d.points.length) setDraft({ ...d, points });
   };
 
   const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
@@ -318,6 +349,7 @@ export function EditorStage(props: Props) {
         y={view.y}
         onMouseDown={handleDown}
         onMouseMove={handleMove}
+        onPointerMove={handlePointerMove}
         onMouseUp={finishPointer}
         onWheel={handleWheel}
         onContextMenu={(e) => e.evt.preventDefault()}

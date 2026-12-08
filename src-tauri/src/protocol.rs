@@ -8,7 +8,7 @@ use std::path::Path;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-use crate::library;
+use crate::{convert, library};
 use crate::state::{lock, AppState};
 
 type Reply = Result<Response<Vec<u8>>, (StatusCode, String)>;
@@ -40,7 +40,14 @@ fn route(app: &AppHandle, request: &Request<Vec<u8>>) -> Reply {
         }
         "/thumb" => {
             let path = library_path(&state, &query)?;
-            let thumb = library::thumbnail(&state.thumbs_dir, Path::new(path)).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            let thumb = library::thumbnail_with(&state.thumbs_dir, Path::new(path), |p| {
+                image::open(p).or_else(|e| {
+                    // WebP, AVIF and TIFF exports: the image crate here only reads PNG, JPEG and BMP.
+                    let ffmpeg = convert::locate_ffmpeg().map_err(|_| format!("Unreadable image: {e}"))?;
+                    convert::decode_with_ffmpeg(&ffmpeg, p)
+                })
+            })
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
             let bytes = fs::read(thumb).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             Ok(image(&bytes, "image/jpeg", "max-age=31536000, immutable"))
         }

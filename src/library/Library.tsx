@@ -1,6 +1,8 @@
 import {
   Copy,
   ExternalLink,
+  FileOutput,
+  FolderInput,
   FolderOpen,
   Images,
   Inbox,
@@ -9,6 +11,7 @@ import {
   Plus,
   Scan,
   Settings as SettingsIcon,
+  Shrink,
   Ticket,
   Trash2,
   TriangleAlert,
@@ -17,12 +20,35 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
 import { sanitizeTicket } from "../lib/ticket";
-import type { HotkeyStatus, LibraryItem, Settings } from "../types";
+import type { ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
+import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { prettyHotkey, SettingsPanel } from "./SettingsPanel";
 import "./library.css";
 
 const ALL = "*";
 const INBOX = "";
+/** The exports folder in the sidebar; ":" cannot appear in a ticket name. */
+const EXPORTS = ":exports";
+
+const EXPORT_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
+  { id: "png", label: "PNG" },
+  { id: "jpeg", label: "JPEG" },
+  { id: "webp", label: "WebP" },
+  { id: "webp-lossless", label: "WebP lossless", hint: "smallest, exact" },
+  { id: "avif", label: "AVIF" },
+  { id: "bmp", label: "BMP" },
+  { id: "tiff", label: "TIFF" },
+];
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
 
 /** Lowercase, accent-free form so "nguyen" matches "Nguyễn". */
 function fold(s: string): string {
@@ -61,11 +87,16 @@ export function Library() {
   const [listing, setListing] = useState<LibraryListing>({ tickets: [], items: [] });
   const listingRef = useRef(listing);
   listingRef.current = listing;
+  const [exports, setExports] = useState<ExportItem[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
   const [scope, setScope] = useState<string>(ALL);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selection, setSelection] = useState<string[]>([]);
+  // The card a Shift+click range starts from.
+  const anchor = useRef<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [newTicket, setNewTicket] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -74,14 +105,16 @@ export function Library() {
   const showToast = (msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToast(null), msg.length > 60 ? 4000 : 2200);
   };
 
   const fail = (what: string) => (e: unknown) => showToast(`${what} failed: ${e}`);
 
   const refresh = useCallback(async () => {
     try {
-      setListing(await api.listLibrary());
+      const [lib, exp] = await Promise.all([api.listLibrary(), api.listExports()]);
+      setListing(lib);
+      setExports(exp);
     } catch (e) {
       showToast(`Could not read the library: ${e}`);
     }
@@ -125,7 +158,50 @@ export function Library() {
     });
   }, [items, scope, query]);
 
-  const current: LibraryItem | undefined = visible.find((i) => i.path === selected);
+  const inExports = scope === EXPORTS;
+  const visibleExports = useMemo(() => {
+    const q = fold(query.trim());
+    return exports.filter((x) => !q || fold(`${x.name} ${x.ticket ?? "inbox"} ${x.format}`).includes(q));
+  }, [exports, query]);
+  /** The cards on screen, in order: captures, or the files in the exports folder. */
+  const shown: { path: string; modifiedMs: number }[] = inExports ? visibleExports : visible;
+
+  const selectedPaths = useMemo(() => {
+    const set = new Set(selection);
+    return shown.filter((i) => set.has(i.path)).map((i) => i.path);
+  }, [shown, selection]);
+  const current: LibraryItem | undefined =
+    !inExports && selectedPaths.length === 1 ? visible.find((i) => i.path === selectedPaths[0]) : undefined;
+
+  const selectOnly = (path: string | null) => {
+    setSelection(path ? [path] : []);
+    anchor.current = path;
+  };
+
+  /** Click selects one card, Ctrl+click toggles one, Shift+click selects the range from the last click. */
+  const clickCard = (path: string, e: React.MouseEvent) => {
+    if (e.shiftKey && anchor.current) {
+      const a = shown.findIndex((i) => i.path === anchor.current);
+      const b = shown.findIndex((i) => i.path === path);
+      if (a !== -1 && b !== -1) {
+        const range = shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.path);
+        setSelection((prev) => (e.ctrlKey || e.metaKey ? [...new Set([...prev, ...range])] : range));
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setSelection((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]));
+      anchor.current = path;
+      return;
+    }
+    selectOnly(path);
+  };
+
+  const openMenu = (path: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!selection.includes(path)) selectOnly(path);
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
 
   const setActive = async (ticket: string | null) => {
     try {
@@ -151,46 +227,186 @@ export function Library() {
   };
 
   const open = (path: string) => api.openEditor(path).catch(fail("Opening"));
-  const copy = (path: string) =>
-    api.copyFile(path).then(() => showToast("Copied to clipboard"), fail("Copy"));
-  const remove = async (path: string) => {
+  const copy = (paths: string[]) => {
+    // Exports can be WebP, AVIF or TIFF, which the clipboard cannot hold as an image: copy the file itself.
+    if (paths.length === 1 && !inExports) {
+      return api.copyFile(paths[0]).then(() => showToast("Copied to clipboard"), fail("Copy"));
+    }
+    return api
+      .copyFiles(paths)
+      .then(() => showToast(`Copied ${plural(paths.length, "file")}: paste into a folder, upload box or chat`), fail("Copy"));
+  };
+  const reveal = (paths: string[]) => api.reveal(paths).catch(fail("Show in folder"));
+  const remove = async (paths: string[]) => {
+    let done = 0;
+    let error: unknown = null;
+    for (const p of paths) {
+      try {
+        await api.deleteItem(p);
+        done++;
+      } catch (e) {
+        error = e;
+      }
+    }
+    selectOnly(null);
+    if (error) fail("Delete")(error);
+    else showToast(done === 1 ? "Moved to Recycle Bin" : `${plural(done, inExports ? "file" : "capture")} moved to Recycle Bin`);
+    await refresh();
+  };
+  const move = async (paths: string[], ticket: string | null) => {
+    const moved: string[] = [];
+    let error: unknown = null;
+    for (const p of paths) {
+      try {
+        moved.push(await api.moveItem(p, ticket));
+      } catch (e) {
+        error = e;
+      }
+    }
+    setSelection(moved);
+    anchor.current = moved[0] ?? null;
+    if (error) fail("Move")(error);
+    else showToast(`Moved ${moved.length === 1 ? "" : `${plural(moved.length, "capture")} `}to ${ticket ?? "Inbox"}`);
+    await refresh();
+  };
+
+  /** Runs one long operation at a time, with a message that stays up until it ends. */
+  const runBusy = async (message: string, job: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(message);
     try {
-      await api.deleteItem(path);
-      setSelected(null);
-      showToast("Moved to Recycle Bin");
-      await refresh();
-    } catch (e) {
-      fail("Delete")(e);
+      await job();
+    } finally {
+      setBusy(null);
     }
   };
-  const move = async (path: string, ticket: string | null) => {
-    try {
-      const next = await api.moveItem(path, ticket);
-      setSelected(next);
-      showToast(`Moved to ${ticket ?? "Inbox"}`);
-      await refresh();
-    } catch (e) {
-      fail("Move")(e);
+
+  const exportAs = async (paths: string[], format: ExportFormat) => {
+    if (paths.length === 0 || busy) return;
+    const label = EXPORT_FORMATS.find((f) => f.id === format)?.label ?? format;
+    await runBusy(`Exporting ${plural(paths.length, "capture")} as ${label}`, async () => {
+      try {
+        const report = await api.exportImages(paths, format);
+        if (report.failed.length) {
+          showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
+        } else {
+          showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to Exports`);
+        }
+        await refresh();
+      } catch (e) {
+        fail("Export")(e);
+      }
+    });
+  };
+
+  const compress = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    await runBusy(`Compressing ${plural(paths.length, "capture")}`, async () => {
+      try {
+        const r = await api.compressImages(paths);
+        const saved = r.bytesBefore - r.bytesAfter;
+        const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
+        if (saved > 0) {
+          const pct = Math.round((saved / r.bytesBefore) * 100);
+          showToast(`Saved ${formatBytes(saved)} (${pct}%) on ${plural(r.compressed, "capture")}, pixels unchanged${failed}`);
+        } else if (!r.failed.length) {
+          showToast(paths.length === 1 ? "Already as small as it gets" : "Already as small as they get");
+        } else {
+          showToast(`Compress failed: ${r.failed[0].error}`);
+        }
+      } catch (e) {
+        fail("Compress")(e);
+      }
+    });
+  };
+
+  const menuEntries = (): MenuEntry[] => {
+    const paths = selectedPaths;
+    const n = paths.length;
+    if (inExports) {
+      return [
+        { label: n === 1 ? "Copy file" : `Copy ${n} files`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
+        { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
+        "separator",
+        {
+          label: n === 1 ? "Delete" : `Delete ${n} files`,
+          icon: Trash2,
+          hint: "Del",
+          danger: true,
+          onSelect: () => void remove(paths),
+        },
+      ];
     }
+    const here = current ? (current.ticket ?? INBOX) : null;
+    const destinations = [{ value: INBOX, label: "Inbox" }, ...tickets.map((t) => ({ value: t.name, label: t.name }))];
+    return [
+      {
+        label: "Open in editor",
+        icon: ExternalLink,
+        hint: n === 1 ? "Enter" : "one at a time",
+        disabled: !current,
+        onSelect: () => current && void open(current.path),
+      },
+      { label: n === 1 ? "Copy image" : `Copy ${n} files`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
+      { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
+      "separator",
+      {
+        label: n === 1 ? "Export as" : `Export ${n} as`,
+        icon: FileOutput,
+        submenu: EXPORT_FORMATS.map((f) => ({ label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) })),
+      },
+      {
+        label: "Compress (no quality loss)",
+        icon: Shrink,
+        onSelect: () => void compress(paths),
+      },
+      {
+        label: "Move to",
+        icon: FolderInput,
+        submenu: destinations.map((d) => ({
+          label: d.label,
+          hint: d.value === here ? "current" : undefined,
+          disabled: d.value === here,
+          onSelect: () => void move(paths, d.value === INBOX ? null : d.value),
+        })),
+      },
+      "separator",
+      {
+        label: n === 1 ? "Delete" : `Delete ${n} captures`,
+        icon: Trash2,
+        hint: "Del",
+        danger: true,
+        onSelect: () => void remove(paths),
+      },
+    ];
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (showSettings || isTextEntry(e.target)) return;
-      if (!current) return;
-      if (e.key === "Enter") void open(current.path);
-      else if (e.key === "Delete") void remove(current.path);
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+      if (showSettings || menu || isTextEntry(e.target)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
-        void copy(current.path);
+        setSelection(shown.map((i) => i.path));
+        return;
       }
+      if (e.key === "Escape") return selectOnly(null);
+      if (e.key === "Delete" && selectedPaths.length) return void remove(selectedPaths);
+      if (mod && e.key.toLowerCase() === "c" && selectedPaths.length) {
+        e.preventDefault();
+        return void copy(selectedPaths);
+      }
+      if (e.key === "Enter" && current) void open(current.path);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const closeMenu = useCallback(() => setMenu(null), []);
+
   const hotkeyErrors = [hotkeys?.region, hotkeys?.fullscreen].filter(Boolean) as string[];
-  const scopeTitle = scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : scope;
+  const scopeTitle = scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
+  const noun = (n: number) => (inExports ? (n === 1 ? "file" : "files") : n === 1 ? "capture" : "captures");
 
   return (
     <div className="library">
@@ -213,7 +429,7 @@ export function Library() {
         <input
           type="search"
           className="search"
-          placeholder="Search by name, ticket or window…"
+          placeholder="Search by name, ticket or window"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -251,6 +467,14 @@ export function Library() {
             </button>
             <button className="nav-item" aria-current={scope === INBOX} onClick={() => setScope(INBOX)}>
               <Inbox size={16} /> Inbox <span className="count">{inboxCount}</span>
+            </button>
+            <button
+              className="nav-item"
+              aria-current={inExports}
+              onClick={() => setScope(EXPORTS)}
+              title="Copies made with Export as, by ticket"
+            >
+              <FileOutput size={16} /> Exports <span className="count">{exports.length}</span>
             </button>
             <div className="nav-heading">
               Tickets
@@ -296,23 +520,67 @@ export function Library() {
           <div className="lib-main-head">
             <h1>{scopeTitle}</h1>
             <span className="muted">
-              {visible.length} {visible.length === 1 ? "capture" : "captures"}
+              {shown.length} {noun(shown.length)}
             </span>
-            {scope !== ALL && scope !== INBOX && settings?.activeTicket !== scope && (
+            {inExports && exports.length > 0 && settings && (
+              <button
+                className="btn"
+                onClick={() => api.reveal(`${settings.libraryRoot}\\_exports`).catch(fail("Show in folder"))}
+              >
+                <FolderOpen size={14} /> Show in Explorer
+              </button>
+            )}
+            {scope !== ALL && scope !== INBOX && !inExports && settings?.activeTicket !== scope && (
               <button className="btn" onClick={() => void setActive(scope)}>
                 <Pin size={14} /> Capture into this ticket
               </button>
             )}
           </div>
 
-          {visible.length === 0 ? (
+          {shown.length === 0 ? (
             <div className="empty">
-              {items.length === 0
-                ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
-                : "Nothing matches."}
+              {inExports
+                ? exports.length === 0
+                  ? "No exports yet. Right-click captures and choose Export as: the copies land here, by ticket."
+                  : "Nothing matches."
+                : items.length === 0
+                  ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
+                  : "Nothing matches."}
+            </div>
+          ) : inExports ? (
+            <div className="grid" onClick={(e) => e.target === e.currentTarget && selectOnly(null)}>
+              {visibleExports.map((it, i) => {
+                const day = dayLabel(it.modifiedMs);
+                const showDay = i === 0 || dayLabel(visibleExports[i - 1].modifiedMs) !== day;
+                return (
+                  <Fragment key={it.path}>
+                    {showDay && <div className="day">{day}</div>}
+                    <button
+                      className="card"
+                      aria-pressed={selection.includes(it.path)}
+                      onClick={(e) => clickCard(it.path, e)}
+                      onContextMenu={(e) => openMenu(it.path, e)}
+                      onDoubleClick={() => void reveal([it.path])}
+                      title={`${it.name} · ${it.ticket ?? "Inbox"}`}
+                    >
+                      <div className="thumb">
+                        <img src={api.thumbUrl(it)} loading="lazy" decoding="async" alt="" draggable={false} />
+                      </div>
+                      <div className="meta">
+                        <span>{timeLabel(it.modifiedMs)}</span>
+                        <span className="muted">{formatBytes(it.size)}</span>
+                        <span className="chip">
+                          {it.ticket ?? "Inbox"} · {it.format}
+                        </span>
+                      </div>
+                      <div className="title">{it.name}</div>
+                    </button>
+                  </Fragment>
+                );
+              })}
             </div>
           ) : (
-            <div className="grid" onClick={(e) => e.target === e.currentTarget && setSelected(null)}>
+            <div className="grid" onClick={(e) => e.target === e.currentTarget && selectOnly(null)}>
               {visible.map((it, i) => {
                 const day = dayLabel(it.modifiedMs);
                 const showDay = i === 0 || dayLabel(visible[i - 1].modifiedMs) !== day;
@@ -321,8 +589,9 @@ export function Library() {
                     {showDay && <div className="day">{day}</div>}
                     <button
                       className="card"
-                      aria-pressed={selected === it.path}
-                      onClick={() => setSelected(it.path)}
+                      aria-pressed={selection.includes(it.path)}
+                      onClick={(e) => clickCard(it.path, e)}
+                      onContextMenu={(e) => openMenu(it.path, e)}
                       onDoubleClick={() => void open(it.path)}
                       title={it.windowTitle ?? it.name}
                     >
@@ -340,36 +609,6 @@ export function Library() {
               })}
             </div>
           )}
-
-          {current && (
-            <div className="action-bar">
-              <span className="name">{current.name}</span>
-              <button className="btn primary" onClick={() => void open(current.path)} title="Open in editor (Enter)">
-                <ExternalLink size={14} /> Open
-              </button>
-              <button className="btn" onClick={() => void copy(current.path)} title="Copy image (Ctrl+C)">
-                <Copy size={14} /> Copy
-              </button>
-              <button className="btn" onClick={() => api.reveal(current.path).catch(fail("Show in folder"))}>
-                <FolderOpen size={14} /> Show in folder
-              </button>
-              <select
-                value={current.ticket ?? INBOX}
-                onChange={(e) => void move(current.path, e.target.value || null)}
-                title="Move to another ticket"
-              >
-                <option value={INBOX}>Inbox</option>
-                {tickets.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-              <button className="btn danger" onClick={() => void remove(current.path)} title="Move to Recycle Bin (Delete)">
-                <Trash2 size={14} /> Delete
-              </button>
-            </div>
-          )}
         </main>
       </div>
 
@@ -384,7 +623,10 @@ export function Library() {
           }}
         />
       )}
-      {toast && <div className="toast">{toast}</div>}
+      {menu && selectedPaths.length > 0 && (
+        <ContextMenu x={menu.x} y={menu.y} entries={menuEntries()} onClose={closeMenu} />
+      )}
+      {(busy || toast) && <div className="toast">{busy ?? toast}</div>}
     </div>
   );
 }

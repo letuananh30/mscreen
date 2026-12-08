@@ -4,6 +4,10 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   CaptureDoc,
+  CompressReport,
+  ExportFormat,
+  ExportItem,
+  ExportReport,
   HotkeyStatus,
   LibraryItem,
   LoadedCapture,
@@ -32,12 +36,18 @@ export interface Api {
   saveCapture(path: string, doc: CaptureDoc, png: Uint8Array<ArrayBuffer>): Promise<void>;
   copyPng(png: Uint8Array<ArrayBuffer>): Promise<void>;
   copyFile(path: string): Promise<void>;
-  reveal(path: string): Promise<void>;
+  /** Several captures go on the clipboard as files, like Ctrl+C in Explorer. */
+  copyFiles(paths: string[]): Promise<void>;
+  reveal(paths: string | string[]): Promise<void>;
   listLibrary(): Promise<LibraryListing>;
-  thumbUrl(item: LibraryItem): string;
+  thumbUrl(item: { path: string; modifiedMs: number }): string;
   createTicket(name: string): Promise<string>;
   moveItem(path: string, ticket: string | null): Promise<string>;
   deleteItem(path: string): Promise<void>;
+  /** Writes copies into the library's exports folder, in a sub-folder per ticket. */
+  exportImages(paths: string[], format: ExportFormat): Promise<ExportReport>;
+  listExports(): Promise<ExportItem[]>;
+  compressImages(paths: string[]): Promise<CompressReport>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings, moveExisting?: boolean): Promise<Settings>;
   setHotkeysPaused(paused: boolean): Promise<void>;
@@ -45,6 +55,7 @@ export interface Api {
   setActiveTicket(ticket: string | null): Promise<void>;
   startCapture(kind: "region" | "fullscreen"): Promise<void>;
   openEditor(path: string): Promise<void>;
+  showLibrary(): Promise<void>;
   overlayInfo(monitor: number): Promise<OverlayInfo>;
   overlayFinish(result: OverlayResult | null): Promise<void>;
   pickFolder(current: string): Promise<string | null>;
@@ -89,12 +100,16 @@ function createTauriApi(): Api {
     },
     copyPng: (png) => invoke("copy_png", png),
     copyFile: (path) => invoke("copy_file_image", { path }),
-    reveal: (path) => revealItemInDir(path),
+    copyFiles: (paths) => invoke("copy_files", { paths }),
+    reveal: (paths) => revealItemInDir(paths),
     listLibrary: () => invoke<LibraryListing>("list_library"),
     thumbUrl: (item) => protoUrl("thumb", { path: item.path, v: item.modifiedMs }),
     createTicket: (name) => invoke<string>("create_ticket", { name }),
     moveItem: (path, ticket) => invoke<string>("move_item", { path, ticket }),
     deleteItem: (path) => invoke("delete_item", { path }),
+    exportImages: (paths, format) => invoke<ExportReport>("export_images", { paths, format }),
+    listExports: () => invoke<ExportItem[]>("list_exports"),
+    compressImages: (paths) => invoke<CompressReport>("compress_images", { paths }),
     getSettings: () => invoke<Settings>("get_settings"),
     saveSettings: (settings, moveExisting = false) => invoke<Settings>("save_settings", { settings, moveExisting }),
     setHotkeysPaused: (paused) => invoke("set_hotkeys_paused", { paused }),
@@ -102,6 +117,7 @@ function createTauriApi(): Api {
     setActiveTicket: (ticket) => invoke("set_active_ticket", { ticket }),
     startCapture: (kind) => invoke("start_capture", { kind }),
     openEditor: (path) => invoke("open_editor", { path }),
+    showLibrary: () => invoke("show_library"),
     async overlayInfo(monitor) {
       const raw = await invoke<RawOverlayInfo>("overlay_info", { monitor });
       return { ...raw, frameUrl: protoUrl("frame", { m: monitor, id: raw.captureId }) };

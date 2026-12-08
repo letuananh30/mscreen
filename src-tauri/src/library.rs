@@ -19,6 +19,8 @@ use serde_json::{Map, Value};
 
 pub const INBOX_DIR: &str = "_inbox";
 pub const META_DIR: &str = ".mscreen";
+/// Exported copies, one sub-folder per ticket. Ticket names never start with "_", so it cannot clash.
+pub const EXPORTS_DIR: &str = "_exports";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_TICKET_LEN: usize = 80;
 const RENAME_ATTEMPTS: u64 = 8;
@@ -74,6 +76,19 @@ pub struct LibraryItem {
     pub modified_ms: u64,
     pub captured_at: Option<String>,
     pub window_title: Option<String>,
+}
+
+/// A file in the exports folder: a copy in another format, not a capture (no original, no annotations).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportItem {
+    pub path: String,
+    pub name: String,
+    pub ticket: Option<String>,
+    /// Upper-case extension, e.g. "JPG".
+    pub format: String,
+    pub size: u64,
+    pub modified_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -176,7 +191,7 @@ fn modified_ms(path: &Path) -> u64 {
 /// Writes through a temporary file so a crash never leaves a half-written image or JSON behind.
 /// The final rename is retried for a moment: antivirus scanners, Explorer previews and uploads
 /// briefly lock files on Windows.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -298,7 +313,7 @@ pub fn list(root: &Path) -> Result<Listing> {
     for entry in entries.flatten() {
         let dir = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if !dir.is_dir() || name.starts_with('.') {
+        if !dir.is_dir() || name.starts_with('.') || name == EXPORTS_DIR {
             continue;
         }
         let ticket = (name != INBOX_DIR).then(|| name.clone());
@@ -331,6 +346,83 @@ pub fn list(root: &Path) -> Result<Listing> {
     listing.tickets = tickets.into_values().collect();
     listing.tickets.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| a.name.cmp(&b.name)));
     Ok(listing)
+}
+
+/// Where the exports of a capture go: the exports folder named after the capture's ticket folder.
+pub fn export_dir_for(root: &Path, image: &Path) -> PathBuf {
+    let folder = image.parent().and_then(|d| d.file_name()).map(|n| n.to_os_string());
+    root.join(EXPORTS_DIR).join(folder.unwrap_or_else(|| INBOX_DIR.into()))
+}
+
+fn export_item(path: &Path, ticket: Option<String>) -> Option<ExportItem> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    if name.starts_with('.') || name.ends_with(".tmp") {
+        return None;
+    }
+    let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
+    Some(ExportItem {
+        path: path.to_string_lossy().to_string(),
+        format: path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default(),
+        name,
+        ticket,
+        size: meta.len(),
+        modified_ms: meta.modified().map(to_ms).unwrap_or(0),
+    })
+}
+
+/// Everything in the exports folder, newest first.
+pub fn list_exports(root: &Path) -> Vec<ExportItem> {
+    let mut items = Vec::new();
+    let Ok(entries) = fs::read_dir(root.join(EXPORTS_DIR)) else {
+        return items;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if name.starts_with('.') {
+                continue;
+            }
+            let ticket = (name != INBOX_DIR).then_some(name);
+            let Ok(files) = fs::read_dir(&path) else { continue };
+            items.extend(files.flatten().filter_map(|f| export_item(&f.path(), ticket.clone())));
+        } else if let Some(item) = export_item(&path, None) {
+            items.push(item);
+        }
+    }
+    items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| b.name.cmp(&a.name)));
+    items
+}
+
+/// `dir/name`, or `dir/stem-2.ext`… whichever does not exist yet.
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = Path::new(name);
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..).map(|n| dir.join(format!("{stem}-{n}{ext}"))).find(|c| !c.exists()).expect("unbounded range")
+}
+
+/// Moves the exports folder along with the library, keeping its ticket sub-folders.
+fn move_exports(old: &Path, new: &Path) -> Result<()> {
+    let (from, to) = (old.join(EXPORTS_DIR), new.join(EXPORTS_DIR));
+    for item in list_exports(old) {
+        let src = PathBuf::from(&item.path);
+        let rel_dir = src.parent().and_then(|d| d.strip_prefix(&from).ok()).unwrap_or(Path::new(""));
+        let dest_dir = to.join(rel_dir);
+        fs::create_dir_all(&dest_dir).map_err(io_err("Could not create the exports folder"))?;
+        move_file(&src, &free_name(&dest_dir, &item.name))?;
+    }
+    if let Ok(entries) = fs::read_dir(&from) {
+        for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+    let _ = fs::remove_dir(&from);
+    Ok(())
 }
 
 pub fn create_ticket(root: &Path, raw: &str) -> Result<String> {
@@ -398,6 +490,7 @@ pub fn move_library(old: &Path, new: &Path) -> Result<usize> {
             format!("Moved {done} of {total} captures, then stopped: {e}. The rest are still in {}", old.display())
         })?;
     }
+    move_exports(old, new).map_err(|e| format!("Moved all captures, but not every export: {e}"))?;
     if let Ok(entries) = fs::read_dir(old) {
         for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             let _ = fs::remove_dir(dir.join(META_DIR));
@@ -425,8 +518,19 @@ pub fn ensure_within(root: &Path, path: &Path) -> Result<()> {
     }
 }
 
-/// Returns a cached JPEG thumbnail, creating it when the image changed since the last one.
+/// `thumbnail_with` using the image crate alone.
+#[cfg(test)]
 pub fn thumbnail(cache_dir: &Path, image: &Path) -> Result<PathBuf> {
+    thumbnail_with(cache_dir, image, |p| image::open(p).map_err(|e| format!("Unreadable image: {e}")))
+}
+
+/// Returns a cached JPEG thumbnail, creating it when the image changed since the last one.
+/// The decoder is supplied: exports can be WebP, AVIF or TIFF, which need FFmpeg.
+pub fn thumbnail_with(
+    cache_dir: &Path,
+    image: &Path,
+    decode: impl FnOnce(&Path) -> Result<image::DynamicImage>,
+) -> Result<PathBuf> {
     let meta = fs::metadata(image).map_err(io_err(format!("{} does not exist", image.display())))?;
     let mut h = DefaultHasher::new();
     image.hash(&mut h);
@@ -441,7 +545,7 @@ pub fn thumbnail(cache_dir: &Path, image: &Path) -> Result<PathBuf> {
         return Ok(out);
     }
     fs::create_dir_all(cache_dir).map_err(io_err("Could not create the thumbnail cache"))?;
-    let img = image::open(image).map_err(|e| format!("Unreadable image: {e}"))?;
+    let img = decode(image)?;
     let thumb = img.thumbnail(480, 300).to_rgb8();
     let mut buf = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 82)
@@ -651,6 +755,37 @@ mod tests {
         assert!(list(old.path()).unwrap().items.is_empty());
         assert!(!old.path().join("AX-1").exists(), "emptied ticket folders are removed");
         assert!(old.path().exists(), "the old root itself stays");
+    }
+
+    #[test]
+    fn exports_are_listed_apart_from_captures_and_move_with_the_library() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        let shot = create_capture(old.path(), Some("AX-1"), &img(8, 8), src("Chrome"), when(1)).unwrap();
+        let dir = export_dir_for(old.path(), &shot);
+        assert_eq!(dir, old.path().join(EXPORTS_DIR).join("AX-1"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("shot.jpg"), b"jpg").unwrap();
+        fs::create_dir_all(old.path().join(EXPORTS_DIR).join(INBOX_DIR)).unwrap();
+        fs::write(old.path().join(EXPORTS_DIR).join(INBOX_DIR).join("other.webp"), b"webp").unwrap();
+        // A file already at the destination is kept; the moved one gets a new name.
+        fs::create_dir_all(new.path().join(EXPORTS_DIR).join("AX-1")).unwrap();
+        fs::write(new.path().join(EXPORTS_DIR).join("AX-1").join("shot.jpg"), b"keep").unwrap();
+
+        let listing = list(old.path()).unwrap();
+        assert_eq!(listing.tickets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["AX-1"]);
+        let exports = list_exports(old.path());
+        assert_eq!(exports.len(), 2);
+        let jpg = exports.iter().find(|e| e.name == "shot.jpg").unwrap();
+        assert_eq!((jpg.ticket.as_deref(), jpg.format.as_str(), jpg.size), (Some("AX-1"), "JPG", 3));
+        assert_eq!(exports.iter().find(|e| e.name == "other.webp").unwrap().ticket, None);
+
+        move_library(old.path(), new.path()).unwrap();
+        assert!(!old.path().join(EXPORTS_DIR).exists());
+        let ax = new.path().join(EXPORTS_DIR).join("AX-1");
+        assert_eq!(fs::read(ax.join("shot.jpg")).unwrap(), b"keep");
+        assert_eq!(fs::read(ax.join("shot-2.jpg")).unwrap(), b"jpg");
+        assert_eq!(list_exports(new.path()).len(), 3);
     }
 
     #[test]

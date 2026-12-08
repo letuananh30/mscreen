@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::capture::LocalWindow;
+use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
 use crate::flow::{self, Mode, Origin, OverlayResult};
 use crate::hotkeys::{self, HotkeyStatus};
 use crate::library::{self, CaptureDoc, Listing};
@@ -113,6 +114,27 @@ pub fn copy_file_image(app: AppHandle, state: State<'_, AppState>, path: String)
     flow::copy_rgba(&app, &img)
 }
 
+/// Several captures cannot share the clipboard as one image, so they go on it as files,
+/// like Ctrl+C in Explorer: they paste into a folder, an upload box or a chat.
+#[tauri::command(async)]
+pub fn copy_files(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()> {
+    let files = paths
+        .iter()
+        .map(|p| checked(&state, p).map(|p| p.to_string_lossy().to_string()))
+        .collect::<CmdResult<Vec<_>>>()?;
+    #[cfg(windows)]
+    {
+        use clipboard_win::{options::DoClear, raw, Clipboard};
+        let _open = Clipboard::new_attempts(10).map_err(|e| format!("The clipboard is busy: {e}"))?;
+        raw::set_file_list_with(&files, DoClear).map_err(|e| format!("Could not copy the files: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = files;
+        Err("Copying several files is only supported on Windows".into())
+    }
+}
+
 #[tauri::command(async)]
 pub fn list_library(state: State<'_, AppState>) -> CmdResult<Listing> {
     library::list(&state.root())
@@ -155,6 +177,7 @@ fn commit_settings(app: &AppHandle, state: &AppState, next: Settings) -> CmdResu
     settings::save(&state.settings_path, &next)?;
     *lock(&state.settings) = next.clone();
     tray::update_ticket(app, next.active_ticket.as_deref());
+    windows::apply_theme(app, next.theme);
     let _ = app.emit("settings-changed", &next);
     Ok(next)
 }
@@ -226,6 +249,34 @@ pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
     };
     flow::begin_capture(&app, mode, Origin::Library);
     Ok(())
+}
+
+/// Writes copies of the captures in another format into the library's exports folder, by ticket.
+#[tauri::command(async)]
+pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, format: String) -> CmdResult<ExportReport> {
+    let format = ExportFormat::parse(&format)?;
+    let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
+    let root = state.root();
+    let report = convert::export(&convert::locate_ffmpeg()?, &images, format, |image| library::export_dir_for(&root, image));
+    changed(&app);
+    Ok(report)
+}
+
+#[tauri::command(async)]
+pub fn list_exports(state: State<'_, AppState>) -> Vec<library::ExportItem> {
+    library::list_exports(&state.root())
+}
+
+/// Shrinks the captures in place without changing a single pixel.
+#[tauri::command(async)]
+pub fn compress_images(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<CompressReport> {
+    let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
+    Ok(convert::compress(&convert::locate_ffmpeg()?, &images))
+}
+
+#[tauri::command]
+pub fn show_library(app: AppHandle) {
+    windows::show_library(&app);
 }
 
 /// Async so the new window is not created on the main thread while it waits for this command.

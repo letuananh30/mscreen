@@ -113,6 +113,37 @@ export interface LibraryItem {
   windowTitle: string | null;
 }
 
+export type ExportFormat = "png" | "jpeg" | "webp" | "webp-lossless" | "avif" | "bmp" | "tiff";
+
+export interface Failure {
+  path: string;
+  error: string;
+}
+
+/** A file in the library's exports folder: a copy in another format, not an editable capture. */
+export interface ExportItem {
+  path: string;
+  name: string;
+  ticket: string | null;
+  /** Upper-case extension, e.g. "JPG". */
+  format: string;
+  size: number;
+  modifiedMs: number;
+}
+
+export interface ExportReport {
+  written: string[];
+  failed: Failure[];
+}
+
+export interface CompressReport {
+  compressed: number;
+  unchanged: number;
+  bytesBefore: number;
+  bytesAfter: number;
+  failed: Failure[];
+}
+
 export interface TicketInfo {
   name: string;
   count: number;
@@ -127,7 +158,10 @@ export interface Settings {
   openEditorAfterCapture: boolean;
   copyAfterCapture: boolean;
   launchAtStartup: boolean;
+  theme: ThemePref;
 }
+
+export type ThemePref = "system" | "light" | "dark";
 
 export interface HotkeyStatus {
   region: string | null;

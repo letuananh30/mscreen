@@ -19,7 +19,7 @@ const SAVE_RETRY_MS = 3000;
 const SAVE_LABEL: Record<SaveState, string> = {
   saved: "Saved",
   dirty: "Unsaved changes",
-  saving: "Saving…",
+  saving: "Saving",
   error: "Save failed",
 };
 
@@ -67,6 +67,9 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const stageRef = useRef<Konva.Stage>(null);
   const contentRef = useRef<Konva.Layer>(null);
   const fitPending = useRef(true);
+  // True while the view is the automatic fit; a resize then refits instead of leaving the image in a corner.
+  const autoFit = useRef(true);
+  const lastSize = useRef(size);
   const seenVersion = useRef(hist.version);
   const dirty = useRef(false);
   const saveTimer = useRef<number | undefined>(undefined);
@@ -188,6 +191,13 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     };
   }, []);
 
+  // Saves, brings the library forward and closes the editor (closing saves again, a no-op once clean).
+  const backToLibrary = async () => {
+    await flush();
+    await api.showLibrary();
+    if (isTauri) await getCurrentWindow().close();
+  };
+
   const flushRef = useRef(flush);
   flushRef.current = flush;
   useEffect(() => {
@@ -220,6 +230,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     if (size.width === 0 || r.width === 0) return;
     const pad = 24;
     const zoom = Math.min((size.width - pad * 2) / r.width, (size.height - pad * 2) / r.height, 1);
+    autoFit.current = true;
     setView({
       zoom,
       x: Math.round((size.width - r.width * zoom) / 2 - r.x * zoom),
@@ -234,11 +245,28 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     }
   });
 
+  // On a window resize, refit an automatic view; keep a zoomed or panned one centred on the same spot.
+  useEffect(() => {
+    const prev = lastSize.current;
+    if (prev.width === size.width && prev.height === size.height) return;
+    lastSize.current = size;
+    if (prev.width === 0 || !image || fitPending.current) return;
+    if (autoFit.current) return fitTo(cropDraft ? fullRect : bounds);
+    const dx = Math.round((size.width - prev.width) / 2);
+    const dy = Math.round((size.height - prev.height) / 2);
+    setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+  }, [size]);
+
+  const userView = (next: (prev: View) => View) => {
+    autoFit.current = false;
+    setView(next);
+  };
+
   const zoom = (kind: "in" | "out" | "fit" | "actual") => {
     if (kind === "fit") return fitTo(bounds);
     const cx = size.width / 2;
     const cy = size.height / 2;
-    setView((v) => zoomAround(v, cx, cy, kind === "actual" ? 1 / v.zoom : kind === "in" ? 1.25 : 0.8));
+    userView((v) => zoomAround(v, cx, cy, kind === "actual" ? 1 / v.zoom : kind === "in" ? 1.25 : 0.8));
   };
 
   const copy = async () => {
@@ -376,6 +404,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         onRedo={hist.redo}
         onCopy={() => void copy()}
         onReveal={() => cap && void api.reveal(cap.path)}
+        onLibrary={() => void backToLibrary()}
         onZoom={zoom}
         onCropApply={applyCrop}
         onCropCancel={cancelCrop}
@@ -397,11 +426,11 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
             contentRef={contentRef}
             onSelect={setSelectedId}
             onCommit={hist.commit}
-            onView={setView}
+            onView={userView}
             onCropDraft={setCropDraft}
           />
         ) : (
-          <div className="placeholder">{loadError ?? (path ? "Loading…" : "No image selected")}</div>
+          <div className="placeholder">{loadError ?? (path ? "Loading" : "No image selected")}</div>
         )}
         {toast && <div className="toast">{toast}</div>}
       </div>

@@ -1,5 +1,6 @@
 mod capture;
 mod commands;
+mod convert;
 mod flow;
 mod hotkeys;
 mod library;
@@ -7,6 +8,7 @@ mod protocol;
 mod settings;
 mod state;
 mod tray;
+mod window_state;
 mod windows;
 
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -33,6 +35,7 @@ pub fn run() {
             let paths = app.path();
             let default_root = paths.picture_dir()?.join("mscreen");
             let settings_path = paths.app_config_dir()?.join("settings.json");
+            let window_state_path = paths.app_config_dir()?.join("window-state.json");
             let thumbs_dir = paths.app_local_data_dir()?.join("thumbs");
 
             let settings = settings::load(&settings_path, &default_root);
@@ -44,7 +47,9 @@ pub fn run() {
             std::thread::spawn(move || {
                 library::prune_thumbnails(&cache, THUMBNAIL_MAX_AGE, std::time::SystemTime::now());
             });
-            app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir));
+            let theme = settings.theme;
+            app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir, window_state_path));
+            windows::apply_theme(&handle, theme);
 
             tray::create(&handle)?;
             hotkeys::apply(&handle);
@@ -54,6 +59,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Resized(_) = event {
+                windows::remember_maximized(window);
+            }
             // Closing the library keeps mscreen running in the tray; Quit is in the tray menu.
             if window.label() == windows::LIBRARY {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -68,6 +76,7 @@ pub fn run() {
             commands::save_png,
             commands::copy_png,
             commands::copy_file_image,
+            commands::copy_files,
             commands::list_library,
             commands::create_ticket,
             commands::move_item,
@@ -79,6 +88,10 @@ pub fn run() {
             commands::set_active_ticket,
             commands::start_capture,
             commands::open_editor,
+            commands::show_library,
+            commands::export_images,
+            commands::list_exports,
+            commands::compress_images,
             commands::overlay_info,
             commands::overlay_finish,
         ])
