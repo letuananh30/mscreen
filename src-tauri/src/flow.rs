@@ -220,7 +220,16 @@ fn save_capture(
         return Ok(());
     }
     if s.open_editor_after_capture {
-        windows::open_editor(app, &path).map_err(|e| format!("Could not open the editor: {e}"))?;
+        if restore_library {
+            // The library was hidden for this capture: it comes back when the editor closes.
+            app.state::<AppState>().library_after_viewer.store(true, Ordering::SeqCst);
+        }
+        windows::open_editor(app, &path).map_err(|e| {
+            if restore_library {
+                windows::show_library(app);
+            }
+            format!("Could not open the editor: {e}")
+        })?;
     } else if restore_library {
         windows::show_library(app);
     }
@@ -374,7 +383,13 @@ pub fn stop_recording(app: &AppHandle) {
             Ok(path) => {
                 let _ = app.emit("library-changed", ());
                 if app.state::<AppState>().settings().open_editor_after_capture {
+                    if restore {
+                        app.state::<AppState>().library_after_viewer.store(true, Ordering::SeqCst);
+                    }
                     if let Err(e) = windows::open_video(&app, &path) {
+                        if restore {
+                            windows::show_library(&app);
+                        }
                         notify(&app, &format!("The recording was saved, but could not be opened: {e}"));
                     }
                 } else if restore {

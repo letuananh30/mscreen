@@ -26,8 +26,6 @@ pub enum ExportFormat {
     Bmp,
     Tiff,
     Mp4,
-    /// MP4 re-encoded at the bitrate that fits the tracker's attachment limit, in bytes.
-    Mp4Fit(u64),
     Webm,
     Mkv,
     Mov,
@@ -68,8 +66,6 @@ impl ExportFormat {
             "bmp" => Self::Bmp,
             "tiff" => Self::Tiff,
             "mp4" => Self::Mp4,
-            // The limit is filled in from the settings by the caller.
-            "mp4-fit" => Self::Mp4Fit(0),
             "webm" => Self::Webm,
             "mkv" => Self::Mkv,
             "mov" => Self::Mov,
@@ -86,7 +82,7 @@ impl ExportFormat {
             Self::Avif => "avif",
             Self::Bmp => "bmp",
             Self::Tiff => "tiff",
-            Self::Mp4 | Self::Mp4Fit(_) => "mp4",
+            Self::Mp4 => "mp4",
             Self::Webm => "webm",
             Self::Mkv => "mkv",
             Self::Mov => "mov",
@@ -95,7 +91,7 @@ impl ExportFormat {
     }
 
     pub fn is_video(self) -> bool {
-        matches!(self, Self::Mp4 | Self::Mp4Fit(_) | Self::Webm | Self::Mkv | Self::Mov | Self::Gif)
+        matches!(self, Self::Mp4 | Self::Webm | Self::Mkv | Self::Mov | Self::Gif)
     }
 
     /// Encoder settings at `quality` percent (only lossy formats use it). Tuned for screenshots:
@@ -163,7 +159,7 @@ impl ExportFormat {
             Self::Bmp => &["-update", "1", "-c:v", "bmp"],
             Self::Tiff => &["-update", "1", "-c:v", "tiff", "-compression_algo", "deflate"],
             // Recordings are MP4 (H.264 + AAC) already: MKV and MOV only change the container.
-            Self::Mp4 | Self::Mp4Fit(_) => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
+            Self::Mp4 => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
             Self::Mkv => &["-map", "0", "-c", "copy"],
             Self::Mov => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
             // One pass: the palette is built from the whole clip, then applied.
@@ -176,34 +172,42 @@ impl ExportFormat {
     }
 }
 
-/// Audio bitrate of a fitted MP4, in kbit/s.
-const FIT_AUDIO_KBPS: f64 = 96.0;
-/// Below this the picture is too blurry to read; the clip should be trimmed instead.
-const FIT_MIN_VIDEO_KBPS: f64 = 150.0;
+/// Bitrate of a video's picture in kbit/s, from FFmpeg's summary of the input.
+pub fn probe_video_kbps(ffmpeg: &Path, input: &Path) -> Result<u64> {
+    let out = command(ffmpeg)
+        .args(["-nostdin", "-i"])
+        .arg(input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    parse_video_kbps(&String::from_utf8_lossy(&out.stderr))
+        .ok_or_else(|| format!("Could not read the bitrate of {}", input.display()))
+}
 
-/// FFmpeg arguments for an MP4 of a `duration_ms` recording that stays under `limit_bytes`: the
-/// bitrate is spread over the length, with a margin for the container.
-pub fn fit_args(limit_bytes: u64, duration_ms: u64) -> Result<Vec<String>> {
-    let secs = (duration_ms as f64 / 1000.0).max(0.5);
-    let video_kbps = (limit_bytes as f64 * 8.0 * 0.9 / secs / 1000.0 - FIT_AUDIO_KBPS).floor();
-    if video_kbps < FIT_MIN_VIDEO_KBPS {
-        let mb = limit_bytes as f64 / (1024.0 * 1024.0);
-        return Err(format!("{:.0} s is too long to fit in {mb:.0} MB; trim it first", secs.ceil()));
+/// The "N kb/s" of the first video stream, or else the whole file's bitrate.
+fn parse_video_kbps(text: &str) -> Option<u64> {
+    let kbps = |part: &str| part.trim().strip_suffix(" kb/s").and_then(|n| n.trim().parse::<u64>().ok());
+    let stream = text.lines().find(|l| l.contains(" Video: ")).and_then(|l| l.split(", ").find_map(kbps));
+    stream.or_else(|| text.split("bitrate: ").nth(1)?.lines().next().and_then(kbps)).filter(|k| *k > 0)
+}
+
+/// H.264 at `quality` percent of the recording's own bitrate, so 85 % gives a file about 85 % the
+/// size, at the same size and frame rate. The encoder's VBR mode tracks the target closely at these
+/// rates (measured on screen recordings: 80 % gave 72 %, 50 % gave 49 %).
+pub fn h264_share(source_kbps: u64, quality: u8) -> Vec<String> {
+    let kbps = (source_kbps * u64::from(quality.clamp(1, 100)) / 100).max(100);
+    let mut args: Vec<String> = H264.iter().map(|s| s.to_string()).collect();
+    if let Some(i) = args.iter().position(|a| a == "-quality") {
+        args.drain(i..i + 2);
     }
-    let mut h264: Vec<String> = H264.iter().map(|s| s.to_string()).collect();
-    if let Some(i) = h264.iter().position(|a| a == "-quality") {
-        h264.drain(i..i + 2);
+    if let Some(i) = args.iter().position(|a| a == "-rate_control") {
+        args[i + 1] = "u_vbr".into();
     }
-    if let Some(i) = h264.iter().position(|a| a == "-rate_control") {
-        h264[i + 1] = "u_vbr".into();
-    }
-    let mut args: Vec<String> = ["-map", "0:v", "-map", "0:a?"].map(String::from).to_vec();
-    args.extend(h264);
-    args.extend(["-b:v".into(), format!("{video_kbps}k"), "-maxrate".into(), format!("{video_kbps}k")]);
-    args.extend(["-bufsize".into(), format!("{}k", video_kbps * 2.0)]);
-    args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{FIT_AUDIO_KBPS}k")]);
-    args.extend(["-movflags", "+faststart"].map(String::from));
-    Ok(args)
+    args.extend(["-b:v".into(), format!("{kbps}k"), "-maxrate".into(), format!("{kbps}k")]);
+    args.extend(["-bufsize".into(), format!("{}k", kbps * 2)]);
+    args
 }
 
 /// MJPEG's -q:v runs from 2 (best) to 31.
@@ -454,14 +458,26 @@ fn export_one(
     let target = unique_target(&dest, &stem, format.extension(), reserved);
     let copy = || fs::copy(image, &target).map(|_| ()).map_err(|e| format!("Could not copy: {e}"));
     let reencode = format.reencodes_at(quality);
+    // Below 100 % a recording keeps that share of its own bitrate; quality mode is the fallback when
+    // FFmpeg cannot tell the bitrate.
+    let share: Option<Vec<String>> = reencode.then(|| probe_video_kbps(ffmpeg, image).ok()).flatten().map(|kbps| {
+        let mut a: Vec<String> = ["-map", "0:v", "-map", "0:a?"].map(String::from).to_vec();
+        a.extend(h264_share(kbps, quality));
+        a.extend(["-c:a", "copy"].map(String::from));
+        if format != ExportFormat::Mkv {
+            a.extend(["-movflags", "+faststart"].map(String::from));
+        }
+        a
+    });
+    let share_refs: Vec<&str>;
+    let args = match &share {
+        Some(v) => {
+            share_refs = v.iter().map(String::as_str).collect();
+            &share_refs[..]
+        }
+        None => args,
+    };
     let done = match format {
-        // Small enough already: the recording itself, untouched.
-        ExportFormat::Mp4Fit(limit) if fs::metadata(image).is_ok_and(|m| m.len() <= limit) => copy(),
-        ExportFormat::Mp4Fit(limit) => probe_duration_ms(ffmpeg, image).and_then(|ms| {
-            let fit = fit_args(limit, ms)?;
-            let fit: Vec<&str> = fit.iter().map(String::as_str).collect();
-            run_ffmpeg_reporting(ffmpeg, image, &target, &fit, on_share)
-        }),
         // Already in that format: copy it byte for byte rather than re-encoding.
         ExportFormat::Png => copy(),
         ExportFormat::Mp4 if !reencode => copy(),
@@ -671,6 +687,17 @@ mod tests {
     }
 
     #[test]
+    fn a_lower_percent_keeps_that_share_of_the_recording_bitrate() {
+        let summary = "  Duration: 00:02:36.37, start: 0.000000, bitrate: 4009 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709/bt709/iec61966-2-1, progressive), 1918x1078, 3837 kb/s, SAR 1:1 DAR 137:77, 58.97 fps, 60 tbr, 16k tbn (default)";
+        assert_eq!(parse_video_kbps(summary), Some(3837));
+        assert_eq!(parse_video_kbps("  Duration: 00:00:03.00, start: 0.000000, bitrate: 512 kb/s"), Some(512));
+        let args = h264_share(3837, 85).join(" ");
+        assert!(args.contains("-rate_control u_vbr") && args.contains("-b:v 3261k") && !args.contains("-quality"), "{args}");
+        assert!(!args.contains("scale") && !args.contains("fps="), "same size and frame rate: {args}");
+    }
+
+    #[test]
     fn formats_parse_and_unknown_ones_are_rejected() {
         assert_eq!(ExportFormat::parse("webp-lossless").unwrap(), ExportFormat::WebpLossless);
         assert_eq!(ExportFormat::parse("jpeg").unwrap().extension(), "jpg");
@@ -702,14 +729,6 @@ mod tests {
             let ms = probe_duration_ms(&ffmpeg, Path::new(&report.written[0])).unwrap();
             assert!((2800..3300).contains(&ms), "{id}: {ms} ms");
         }
-        // Fitted to a limit: under it, or refused when even a low bitrate would not fit.
-        let fitted = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Mp4Fit(120_000), 80, |_| out.clone());
-        assert!(fitted.failed.is_empty(), "{:?}", fitted.failed);
-        let len = fs::metadata(&fitted.written[0]).unwrap().len();
-        assert!(len <= 120_000, "fitted to {len} bytes");
-        let tight = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Mp4Fit(20_000), 80, |_| out.clone());
-        assert_eq!(tight.failed.len(), 1);
-
         // Image formats refuse recordings, and the other way round.
         let wrong = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Png, 80, |_| out.clone());
         assert_eq!(wrong.failed.len(), 1);

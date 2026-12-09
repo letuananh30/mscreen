@@ -30,12 +30,14 @@ import {
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
+import { fold } from "../lib/fold";
 import { useNotices } from "../lib/notices";
 import { sanitizeTicket } from "../lib/ticket";
 import { clock } from "../recorder/RecorderBar";
 import type { BoardItem, ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { prettyHotkey, SettingsPanel } from "./SettingsPanel";
+import { TicketPicker } from "./TicketPicker";
 import "./library.css";
 
 const ALL = "*";
@@ -138,11 +140,10 @@ const VIDEO_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
   { id: "gif", label: "GIF", hint: "no sound" },
 ];
 
-/** "MP4 under 10 MB" first when an attachment limit is set: the one to attach to a ticket. */
-function videoFormats(limitMb: number) {
-  return limitMb > 0
-    ? [{ id: "mp4-fit" as ExportFormat, label: `MP4 under ${limitMb} MB`, hint: "fits the tracker" }, ...VIDEO_FORMATS]
-    : VIDEO_FORMATS;
+/** MP4 says what it will do: keep the recording as it is, or keep that share of its bitrate. */
+function videoFormats(quality: number) {
+  const mp4 = { ...VIDEO_FORMATS[0], hint: quality >= 100 ? "as recorded" : `about ${quality}% of the size` };
+  return [mp4, ...VIDEO_FORMATS.slice(1)];
 }
 
 const EXPORT_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
@@ -165,10 +166,6 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-/** Lowercase, accent-free form so "nguyen" matches "Nguyễn". */
-function fold(s: string): string {
-  return s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
-}
 
 function dayLabel(ms: number): string {
   const d = new Date(ms);
@@ -232,7 +229,7 @@ export function Library() {
   /** The capture or exported file being renamed: its name without the extension, which stays. */
   const [renaming, setRenaming] = useState<{ path: string; original: string; name: string; ext: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [newTicket, setNewTicket] = useState<string | null>(null);
+  const pickerRef = useRef<HTMLInputElement>(null);
   /** The name typed for a new board while its dialog is open. */
   const [newBoard, setNewBoard] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -391,9 +388,8 @@ export function Library() {
     }
   };
 
-  const createTicket = async () => {
-    const name = sanitizeTicket(newTicket ?? "");
-    setNewTicket(null);
+  const createTicket = async (typed: string) => {
+    const name = sanitizeTicket(typed);
     if (!name) return;
     try {
       const created = await api.createTicket(name);
@@ -527,7 +523,7 @@ export function Library() {
   const ticketMenuEntries = (name: string): MenuEntry[] => [
     { label: "Open", icon: Ticket, onSelect: () => setScope(name) },
     {
-      label: "Capture into this ticket",
+      label: "Send new captures here",
       icon: Pin,
       disabled: settings?.activeTicket === name,
       hint: settings?.activeTicket === name ? "current" : undefined,
@@ -550,7 +546,7 @@ export function Library() {
 
   const exportAs = async (paths: string[], format: ExportFormat) => {
     if (paths.length === 0 || busy) return;
-    const label = [...EXPORT_FORMATS, ...videoFormats(limitMb)].find((f) => f.id === format)?.label ?? format;
+    const label = [...EXPORT_FORMATS, ...videoFormats(settings?.exportQuality ?? 80)].find((f) => f.id === format)?.label ?? format;
     await runBusy(`Exporting ${plural(paths.length, "capture")} as ${label}`, async () => {
       setProgress(0);
       try {
@@ -560,8 +556,6 @@ export function Library() {
         const where = folders.length === 1 ? `Exports › ${folderLabel(folders[0])}` : "Exports";
         if (report.failed.length) {
           showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
-        } else if (format === "mp4-fit") {
-          showToast(`Exported ${plural(report.written.length, "recording")} under ${limitMb} MB to ${where}: drag it into the ticket`);
         } else {
           showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
         }
@@ -647,7 +641,7 @@ export function Library() {
     const chosen = visible.filter((i) => paths.includes(i.path));
     const videos = chosen.filter((i) => i.kind === "video").length;
     const mixed = videos > 0 && videos < chosen.length;
-    const formats = videos > 0 ? videoFormats(limitMb) : EXPORT_FORMATS;
+    const formats = videos > 0 ? videoFormats(settings?.exportQuality ?? 80) : EXPORT_FORMATS;
     return [
       {
         label: current?.kind === "video" ? "Open in player" : "Open in editor",
@@ -715,6 +709,11 @@ export function Library() {
         return startRename(selectedPaths[0]);
       }
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        pickerRef.current?.focus();
+        return;
+      }
       if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
         setSelection(shown.map((i) => i.path));
@@ -761,7 +760,7 @@ export function Library() {
       key: it.path,
       path: it.path,
       title,
-      tooltip: [it.caption, it.name, it.windowTitle, over && `${over}: export as “MP4 under ${limitMb} MB” for the tracker`]
+      tooltip: [it.caption, it.name, it.windowTitle, over && `${over}: lower the quality in Settings and export as MP4`]
         .filter(Boolean)
         .join(" · "),
       thumb: api.thumbUrl(it),
@@ -923,7 +922,6 @@ export function Library() {
   return (
     <div className="library">
       <header className="lib-header">
-        <div className="brand">mscreen</div>
         <button
           className="btn primary"
           onClick={() => api.startCapture("region").catch(fail("Capture"))}
@@ -976,15 +974,19 @@ export function Library() {
       <div className="lib-body">
         <aside className="sidebar">
           <div className="active-ticket">
-            <div className="label">New captures go to</div>
-            <select value={settings?.activeTicket ?? INBOX} onChange={(e) => void setActive(e.target.value || null)}>
-              <option value={INBOX}>Inbox (no ticket)</option>
-              {tickets.map((t) => (
-                <option key={t.name} value={t.name}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            <div className="label">
+              New captures go to <kbd title="Type a ticket from anywhere in the library">Ctrl+T</kbd>
+            </div>
+            <TicketPicker
+              ref={pickerRef}
+              active={settings?.activeTicket ?? null}
+              tickets={tickets}
+              onPick={(t) => void setActive(t)}
+              onCreate={(name) => void createTicket(name)}
+            />
+            {settings && !settings.activeTicket && (
+              <div className="hint">Not tied to a ticket. Type one, e.g. AX-1234, and press Enter.</div>
+            )}
           </div>
           <nav>
             <button className="nav-item" aria-current={scope === ALL} onClick={() => setScope(ALL)}>
@@ -1022,31 +1024,7 @@ export function Library() {
             >
               <PenTool size={16} /> Boards <span className="count">{boards.length}</span>
             </button>
-            <div className="nav-heading">
-              Tickets
-              <button className="icon-btn small" title="New ticket" onClick={() => setNewTicket("")}>
-                <Plus size={14} />
-              </button>
-            </div>
-            {newTicket !== null && (
-              <form
-                className="new-ticket"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void createTicket();
-                }}
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="e.g. AX-1234"
-                  value={newTicket}
-                  onChange={(e) => setNewTicket(e.target.value)}
-                  onKeyDown={(e) => e.key === "Escape" && setNewTicket(null)}
-                  onBlur={() => (newTicket.trim() ? void createTicket() : setNewTicket(null))}
-                />
-              </form>
-            )}
+            <div className="nav-heading">Tickets</div>
             {tickets.map((t) => (
               <button
                 key={t.name}
@@ -1139,7 +1117,13 @@ export function Library() {
                     : "Nothing matches."
                 : items.length === 0
                   ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
-                  : "Nothing matches."}
+                  : query.trim()
+                    ? "Nothing matches."
+                    : scope === INBOX
+                      ? "The Inbox is empty."
+                      : settings?.activeTicket === scope
+                        ? `No captures in ${scope} yet. New captures go here: press ${prettyHotkey(settings.hotkeyRegion)}.`
+                        : `No captures in ${scope} yet.`}
             </div>
           ) : view === "thumbs" || view === "small" ? (
             <div className={view === "small" ? "grid small" : "grid"} onClick={deselectOnBlank}>

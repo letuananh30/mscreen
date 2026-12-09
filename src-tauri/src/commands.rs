@@ -307,14 +307,7 @@ pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
 /// Writes copies of the captures in another format into the library's exports folder, by ticket.
 #[tauri::command(async)]
 pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, format: String) -> CmdResult<ExportReport> {
-    let mut format = ExportFormat::parse(&format)?;
-    if let ExportFormat::Mp4Fit(_) = format {
-        let mb = state.settings().attachment_limit_mb;
-        if mb == 0 {
-            return Err("Set the attachment limit in Settings first".into());
-        }
-        format = ExportFormat::Mp4Fit(u64::from(mb) * 1024 * 1024);
-    }
+    let format = ExportFormat::parse(&format)?;
     let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
     let root = state.root();
     let quality = state.settings().export_quality;

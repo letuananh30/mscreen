@@ -75,6 +75,18 @@ pub fn run() {
             if let WindowEvent::Resized(_) = event {
                 windows::remember_maximized(window);
             }
+            // A capture started from the library hid it; closing the editor or player it opened brings it back.
+            let label = window.label();
+            if (label == windows::EDITOR || label == windows::PLAYER) && matches!(event, WindowEvent::Destroyed) {
+                let app = window.app_handle();
+                let other = if label == windows::EDITOR { windows::PLAYER } else { windows::EDITOR };
+                let state = app.state::<AppState>();
+                if app.get_webview_window(other).is_none()
+                    && state.library_after_viewer.swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    windows::show_library(app);
+                }
+            }
             // Closing the library keeps mscreen running in the tray; Quit is in the tray menu.
             if window.label() == windows::LIBRARY {
                 if let WindowEvent::CloseRequested { api, .. } = event {

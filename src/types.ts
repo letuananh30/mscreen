@@ -145,8 +145,7 @@ export interface BoardItem {
 }
 
 export type ImageExportFormat = "png" | "jpeg" | "webp" | "webp-lossless" | "avif" | "bmp" | "tiff";
-/** "mp4-fit": MP4 re-encoded to stay under the attachment limit set in Settings. */
-export type VideoExportFormat = "mp4" | "mp4-fit" | "webm" | "mkv" | "mov" | "gif";
+export type VideoExportFormat = "mp4" | "webm" | "mkv" | "mov" | "gif";
 export type ExportFormat = ImageExportFormat | VideoExportFormat;
 
 export interface RecordingStatus {

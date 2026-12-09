@@ -348,8 +348,9 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                   </span>
                 </label>
                 <p className="hint">
-                  For JPEG, WebP, AVIF, WebM, MP4, MKV and MOV. Lower makes smaller files. PNG, BMP, TIFF and WebP
-                  lossless always keep every pixel; at 100% MP4, MKV and MOV keep the recording as it is.
+                  For JPEG, WebP, AVIF and WebM it is the encoder's quality. MP4, MKV and MOV keep about that share of
+                  the recording's size (85% gives a file about 85% as big), at the same size and frame rate; at 100%
+                  they keep the recording as it is. PNG, BMP, TIFF and WebP lossless always keep every pixel.
                 </p>
                 <label className="field">
                   <span>Attachment limit of the tracker</span>
@@ -365,8 +366,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                   </span>
                 </label>
                 <p className="hint">
-                  Captures and exports bigger than this are marked, and recordings get an export that fits under it.
-                  0 turns it off.
+                  Captures and exports bigger than this are marked on their cards. 0 turns it off.
                 </p>
               </section>
             )}
