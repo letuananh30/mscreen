@@ -1,7 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type Konva from "konva";
 import { useEffect, useRef, useState } from "react";
-import { api, isTauri } from "../lib/api";
+import { api, isTauri, type Renamed } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
 import { useRevealWhen } from "../lib/reveal";
 import type { LoadedCapture, Rect, Shape, ToolId } from "../types";
@@ -186,6 +186,18 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     let unlisten: (() => void) | undefined;
     let gone = false;
     void api.on<string>("editor-open", (p) => void openRef.current(p)).then((u) => (gone ? u() : (unlisten = u)));
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // The library renamed the open capture: save to its new name from now on, rather than bring back the old file.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    const onRenamed = ({ from, to }: Renamed) => setCap((c) => (c && c.path === from ? { ...c, path: to } : c));
+    void api.on<Renamed>("capture-renamed", onRenamed).then((u) => (gone ? u() : (unlisten = u)));
     return () => {
       gone = true;
       unlisten?.();

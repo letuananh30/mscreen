@@ -8,7 +8,9 @@ edition = "2024"
 [lib]
 # The `_lib` suffix keeps the lib name distinct from the bin name (cargo issue 8519 on Windows).
 name = "mscreen_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only: staticlib/cdylib are for mobile targets, and on windows-gnu a debug cdylib
+# exceeds the 65535 exported-symbol limit of a DLL.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

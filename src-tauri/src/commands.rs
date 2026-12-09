@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -253,6 +254,15 @@ pub fn set_active_ticket(app: AppHandle, state: State<'_, AppState>, ticket: Opt
     Ok(())
 }
 
+/// "Don't ask again" in the delete confirmation, and its switch in Settings.
+#[tauri::command]
+pub fn set_confirm_delete(app: AppHandle, state: State<'_, AppState>, on: bool) -> CmdResult<()> {
+    let mut next = state.settings();
+    next.confirm_delete = on;
+    commit_settings(&app, &state, next)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
     let mode = match kind.as_str() {
@@ -273,10 +283,48 @@ pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<Stri
     let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
     let root = state.root();
     let quality = state.settings().export_quality;
-    let report =
-        convert::export(&convert::locate_ffmpeg()?, &images, format, quality, |image| library::export_dir_for(&root, image));
+    // "export-progress" carries the whole percent done, sent each time it goes up.
+    let sent = AtomicU8::new(0);
+    let report = convert::export_with_progress(
+        &convert::locate_ffmpeg()?,
+        &images,
+        format,
+        quality,
+        |image| library::export_dir_for(&root, image),
+        |share| {
+            let percent = (share * 100.0).floor().clamp(0.0, 100.0) as u8;
+            if sent.fetch_max(percent, Ordering::SeqCst) < percent {
+                let _ = app.emit("export-progress", percent);
+            }
+        },
+    );
     changed(&app);
     Ok(report)
+}
+
+#[derive(Clone, Serialize)]
+struct Renamed {
+    from: String,
+    to: String,
+}
+
+/// Renames a capture (with its original and JSON) or a file of the exports folder. Returns the new path.
+/// "capture-renamed" lets an editor or player showing the file follow it to its new name.
+#[tauri::command(async)]
+pub fn rename_item(app: AppHandle, state: State<'_, AppState>, path: String, name: String) -> CmdResult<String> {
+    let file = checked(&state, &path)?;
+    let exports = state.root().join(library::EXPORTS_DIR);
+    let renamed = if library::ensure_within(&exports, &file).is_ok() {
+        library::rename_export(&file, &name)?
+    } else {
+        library::rename_capture(&file, &name)?
+    };
+    let to = renamed.to_string_lossy().to_string();
+    if to != path {
+        let _ = app.emit("capture-renamed", Renamed { from: path, to: to.clone() });
+        changed(&app);
+    }
+    Ok(to)
 }
 
 #[tauri::command(async)]

@@ -112,6 +112,12 @@
   color: var(--muted);
   font-size: 12px;
 }
+/* A sub-folder of Exports, indented under it. */
+.nav-item.sub {
+  height: 28px;
+  padding-left: 30px;
+  font-size: 13px;
+}
 
 .nav-heading {
   display: flex;
@@ -156,6 +162,22 @@
 .lib-main-head .btn {
   margin-left: auto;
   align-self: center;
+}
+.lib-main-head .crumb {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.lib-main-head .crumb:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.lib-main-head .crumb-sep {
+  margin: 0 6px;
+  color: var(--muted);
 }
 
 .empty {
@@ -248,6 +270,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.folder-card .folder-thumb {
+  background: var(--panel-2);
+  color: var(--accent);
+}
+.folder-card .title {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.rename-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.rename-field input {
+  flex: 1;
+  min-width: 0;
+}
 
 
 .modal-backdrop {
@@ -317,6 +358,62 @@
 }
 .hint.error {
   color: var(--danger-text);
+}
+
+/* Settings: a tab list on the left, one short page at a time; the height stays put between tabs. */
+.modal.settings {
+  width: min(720px, calc(100vw - 32px));
+  height: min(460px, calc(100vh - 32px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 14px;
+}
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--border);
+}
+.settings-tabs {
+  flex: 0 0 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 12px 12px 0;
+  border-right: 1px solid var(--border);
+}
+.settings-tabs .tab-alert {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--danger-text);
+}
+.settings-page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 0 4px 0 20px;
+}
+.settings-page section:first-child {
+  border-top: none;
+}
+.settings .check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.settings .modal-foot {
+  align-items: center;
+}
+.settings .foot-error {
+  margin-right: auto;
+}
+
+.modal.confirm .dont-ask {
+  margin-bottom: 14px;
+  color: var(--muted);
 }
 
 .modal.confirm {

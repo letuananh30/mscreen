@@ -35,8 +35,10 @@ pub struct Settings {
     pub record_fps: u32,
     /// Seconds counted down on screen before a recording starts; 0 starts at once.
     pub record_countdown: u32,
-    /// Percent kept by lossy exports (JPEG, WebP, AVIF, WebM).
+    /// Percent kept by lossy exports (JPEG, WebP, AVIF, WebM; MP4, MKV and MOV below 100).
     pub export_quality: u8,
+    /// Ask before sending captures or exported files to the Recycle Bin.
+    pub confirm_delete: bool,
 }
 
 /// An unknown theme in a hand-edited file resets only the theme, not every other setting.
@@ -63,6 +65,7 @@ impl Default for Settings {
             record_fps: 30,
             record_countdown: 3,
             export_quality: 80,
+            confirm_delete: true,
         }
     }
 }
@@ -153,6 +156,7 @@ mod tests {
         assert_eq!(s.theme, ThemePref::Dark);
         assert_eq!((s.hotkey_record.as_str(), s.record_system_audio, s.record_microphone), ("Shift+PrintScreen", true, false));
         assert_eq!((s.record_fps, s.export_quality, s.record_countdown), (30, 80, 3));
+        assert!(s.confirm_delete, "files from before the setting existed keep asking");
     }
 
     #[test]

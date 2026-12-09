@@ -1,7 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FolderOpen, Images, Pause, Play, RotateCcw, Scissors, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, isTauri } from "../lib/api";
+import { api, isTauri, type Renamed } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
 import { useRevealWhen } from "../lib/reveal";
 import "./video.css";
@@ -93,10 +93,32 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     };
   }, []);
 
+  // The library renamed the open video: follow it. Same recording, so the cuts marked so far stay.
+  const renamed = useRef(false);
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    const onRenamed = ({ from, to }: Renamed) =>
+      setPath((p) => {
+        if (p !== from) return p;
+        renamed.current = true;
+        return to;
+      });
+    void api.on<Renamed>("capture-renamed", onRenamed).then((u) => (gone ? u() : (unlisten = u)));
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
+
   useEffect(() => {
     const title = path ? `${fileName(path)} — mscreen` : "mscreen";
     document.title = title;
     if (isTauri) void getCurrentWindow().setTitle(title);
+    if (renamed.current) {
+      renamed.current = false;
+      return;
+    }
     setDuration(0);
     setTime(0);
     setPlaying(false);

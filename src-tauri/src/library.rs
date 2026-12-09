@@ -91,6 +91,9 @@ pub struct ExportItem {
     pub path: String,
     pub name: String,
     pub ticket: Option<String>,
+    /// The sub-folder of the exports folder it sits in, as named on disk (`_inbox` or a ticket);
+    /// `None` for a file directly in the exports folder.
+    pub folder: Option<String>,
     /// Upper-case extension, e.g. "JPG".
     pub format: String,
     pub size: u64,
@@ -177,14 +180,67 @@ pub fn files_for(image: &Path) -> CaptureFiles {
 /// `base`, or `base-2`, `base-3`… so a new capture never overwrites an existing one.
 /// Unique across screenshots and videos alike, since both use `<stem>.json` for their sidecar.
 fn unique_stem(dir: &Path, base: &str) -> String {
-    let taken = |stem: &str| {
-        let f = files_for(&dir.join(format!("{stem}.png")));
-        f.image.exists() || f.original.exists() || f.doc.exists() || dir.join(format!("{stem}.{VIDEO_EXT}")).exists()
-    };
-    if !taken(base) {
+    if !stem_taken(dir, base) {
         return base.to_string();
     }
-    (2..).map(|n| format!("{base}-{n}")).find(|s| !taken(s)).expect("unbounded range")
+    (2..).map(|n| format!("{base}-{n}")).find(|s| !stem_taken(dir, s)).expect("unbounded range")
+}
+
+/// Whether a screenshot, a video or a sidecar in `dir` already uses `stem`.
+fn stem_taken(dir: &Path, stem: &str) -> bool {
+    let f = files_for(&dir.join(format!("{stem}.png")));
+    f.image.exists() || f.original.exists() || f.doc.exists() || dir.join(format!("{stem}.{VIDEO_EXT}")).exists()
+}
+
+/// The name the user typed, made safe for a file name with the same rules as a ticket folder.
+fn new_stem(raw: &str) -> Result<String> {
+    let stem = sanitize_ticket(raw);
+    if stem.is_empty() { Err("The name is empty".into()) } else { Ok(stem) }
+}
+
+/// Renames a screenshot or video in its folder, with its original and JSON. Returns the new path.
+/// A change of letter case alone is allowed, though Windows sees it as the same name.
+pub fn rename_capture(image: &Path, raw: &str) -> Result<PathBuf> {
+    if !is_capture_file(image) {
+        return Err(format!("{} is not a capture", image.display()));
+    }
+    let stem = new_stem(raw)?;
+    let old = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    if stem == old {
+        return Ok(image.to_path_buf());
+    }
+    let dir = image.parent().ok_or("The capture has no folder")?;
+    if stem.to_lowercase() != old.to_lowercase() && stem_taken(dir, &stem) {
+        return Err(format!("“{stem}” is already used in this folder"));
+    }
+    let ext = image.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "png".into());
+    let (src, dst) = (files_for(image), files_for(&dir.join(format!("{stem}.{ext}"))));
+    move_file(&src.image, &dst.image)?;
+    for (from, to) in [(&src.original, &dst.original), (&src.doc, &dst.doc)] {
+        if from.exists() {
+            move_file(from, to)?;
+        }
+    }
+    Ok(dst.image)
+}
+
+/// Renames a file of the exports folder in place, keeping its extension. Returns the new path.
+pub fn rename_export(file: &Path, raw: &str) -> Result<PathBuf> {
+    if !file.is_file() {
+        return Err(format!("{} does not exist", file.display()));
+    }
+    let stem = new_stem(raw)?;
+    let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let target = file.with_file_name(format!("{stem}{ext}"));
+    if target == file {
+        return Ok(target);
+    }
+    let case_only = target.to_string_lossy().to_lowercase() == file.to_string_lossy().to_lowercase();
+    if !case_only && target.exists() {
+        return Err(format!("“{stem}{ext}” is already used in this folder"));
+    }
+    move_file(file, &target)?;
+    Ok(target)
 }
 
 fn to_ms(t: SystemTime) -> u64 {
@@ -398,7 +454,7 @@ pub fn export_dir_for(root: &Path, image: &Path) -> PathBuf {
     root.join(EXPORTS_DIR).join(folder.unwrap_or_else(|| INBOX_DIR.into()))
 }
 
-fn export_item(path: &Path, ticket: Option<String>) -> Option<ExportItem> {
+fn export_item(path: &Path, folder: Option<&str>) -> Option<ExportItem> {
     let name = path.file_name()?.to_string_lossy().to_string();
     if name.starts_with('.') || name.ends_with(".tmp") {
         return None;
@@ -408,7 +464,8 @@ fn export_item(path: &Path, ticket: Option<String>) -> Option<ExportItem> {
         path: path.to_string_lossy().to_string(),
         format: path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default(),
         name,
-        ticket,
+        ticket: folder.filter(|f| *f != INBOX_DIR).map(String::from),
+        folder: folder.map(String::from),
         size: meta.len(),
         modified_ms: meta.modified().map(to_ms).unwrap_or(0),
     })
@@ -427,9 +484,8 @@ pub fn list_exports(root: &Path) -> Vec<ExportItem> {
             if name.starts_with('.') {
                 continue;
             }
-            let ticket = (name != INBOX_DIR).then_some(name);
             let Ok(files) = fs::read_dir(&path) else { continue };
-            items.extend(files.flatten().filter_map(|f| export_item(&f.path(), ticket.clone())));
+            items.extend(files.flatten().filter_map(|f| export_item(&f.path(), Some(&name))));
         } else if let Some(item) = export_item(&path, None) {
             items.push(item);
         }
@@ -875,7 +931,9 @@ mod tests {
         assert_eq!(exports.len(), 2);
         let jpg = exports.iter().find(|e| e.name == "shot.jpg").unwrap();
         assert_eq!((jpg.ticket.as_deref(), jpg.format.as_str(), jpg.size), (Some("AX-1"), "JPG", 3));
-        assert_eq!(exports.iter().find(|e| e.name == "other.webp").unwrap().ticket, None);
+        assert_eq!(jpg.folder.as_deref(), Some("AX-1"));
+        let other = exports.iter().find(|e| e.name == "other.webp").unwrap();
+        assert_eq!((other.ticket.as_deref(), other.folder.as_deref()), (None, Some(INBOX_DIR)));
 
         move_library(old.path(), new.path()).unwrap();
         assert!(!old.path().join(EXPORTS_DIR).exists());
@@ -883,6 +941,53 @@ mod tests {
         assert_eq!(fs::read(ax.join("shot.jpg")).unwrap(), b"keep");
         assert_eq!(fs::read(ax.join("shot-2.jpg")).unwrap(), b"jpg");
         assert_eq!(list_exports(new.path()).len(), 3);
+    }
+
+    #[test]
+    fn rename_capture_takes_its_sidecars_and_refuses_used_names() {
+        let root = tempfile::tempdir().unwrap();
+        let shot = create_capture(root.path(), Some("AX-1"), &img(4, 4), src("Chrome"), when(1)).unwrap();
+        let other = create_capture(root.path(), Some("AX-1"), &img(4, 4), src("Chrome"), when(2)).unwrap();
+
+        // Unsafe characters are replaced, as in ticket names.
+        let renamed = rename_capture(&shot, "  login: bug?  ").unwrap();
+        assert_eq!(renamed, root.path().join("AX-1").join("login- bug-.png"));
+        let f = files_for(&renamed);
+        assert!(f.image.is_file() && f.original.is_file() && f.doc.is_file());
+        let old = files_for(&shot);
+        assert!(!old.image.exists() && !old.original.exists() && !old.doc.exists());
+
+        let taken = other.file_stem().unwrap().to_string_lossy().to_string();
+        assert!(rename_capture(&renamed, &taken).is_err());
+        assert!(rename_capture(&renamed, "  ").is_err());
+        // Same name: nothing to do. Another case of the same name: allowed.
+        assert_eq!(rename_capture(&renamed, "login- bug-").unwrap(), renamed);
+        let upper = rename_capture(&renamed, "LOGIN- BUG-").unwrap();
+        assert_eq!(upper.file_name().unwrap(), "LOGIN- BUG-.png");
+        assert!(files_for(&upper).doc.is_file());
+        assert_eq!(list(root.path()).unwrap().items.len(), 2);
+
+        // A video keeps its extension.
+        let video_src = root.path().join("rec.mp4");
+        fs::write(&video_src, b"mp4").unwrap();
+        let source = CaptureSource { kind: "video".into(), window_title: None };
+        let video = create_video(root.path(), None, &video_src, source, when(3), 1000).unwrap();
+        let named = rename_capture(&video, "demo").unwrap();
+        assert_eq!(named, root.path().join(INBOX_DIR).join("demo.mp4"));
+        assert!(files_for(&named).doc.is_file());
+    }
+
+    #[test]
+    fn rename_export_keeps_the_extension_and_refuses_used_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shot.jpg");
+        fs::write(&file, b"jpg").unwrap();
+        fs::write(dir.path().join("taken.jpg"), b"x").unwrap();
+        let renamed = rename_export(&file, "for ticket").unwrap();
+        assert_eq!(renamed, dir.path().join("for ticket.jpg"));
+        assert_eq!(fs::read(&renamed).unwrap(), b"jpg");
+        assert!(rename_export(&renamed, "taken").is_err());
+        assert_eq!(rename_export(&renamed, "FOR TICKET").unwrap(), dir.path().join("FOR TICKET.jpg"));
     }
 
     #[test]

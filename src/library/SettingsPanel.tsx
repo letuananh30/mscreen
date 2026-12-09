@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { FileOutput, Keyboard, SlidersHorizontal, Video, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { HotkeyStatus, Settings, ThemePref } from "../types";
@@ -80,6 +80,15 @@ function HotkeyField({ value, onChange }: { value: string; onChange(v: string): 
   );
 }
 
+type Tab = "general" | "hotkeys" | "recording" | "export";
+
+const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
+  { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "hotkeys", label: "Hotkeys", icon: Keyboard },
+  { id: "recording", label: "Recording", icon: Video },
+  { id: "export", label: "Export", icon: FileOutput },
+];
+
 interface Props {
   settings: Settings;
   onClose(): void;
@@ -88,6 +97,7 @@ interface Props {
 
 export function SettingsPanel({ settings, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState(settings);
+  const [tab, setTab] = useState<Tab>("general");
   const [moveExisting, setMoveExisting] = useState(true);
   const rootChanged = draft.libraryRoot.trim() !== settings.libraryRoot;
   const [status, setStatus] = useState<HotkeyStatus | null>(null);
@@ -98,6 +108,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
     api.listMicrophones().then(setMicrophones, () => undefined);
   }, []);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const hotkeyErrors = !!(status?.region || status?.fullscreen || status?.record);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -112,8 +123,10 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
       const saved = await api.saveSettings(draft, rootChanged && moveExisting);
       const st = await api.hotkeyStatus();
       onSaved(saved, st);
-      if (st.region || st.fullscreen || st.record) setStatus(st);
-      else onClose();
+      if (st.region || st.fullscreen || st.record) {
+        setStatus(st);
+        setTab("hotkeys");
+      } else onClose();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -128,7 +141,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Settings">
+      <div className="modal settings" role="dialog" aria-label="Settings">
         <div className="modal-head">
           <h2>Settings</h2>
           <button className="icon-btn" onClick={onClose} title="Close">
@@ -136,178 +149,209 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
           </button>
         </div>
 
-        <section>
-          <h3>Library folder</h3>
-          <div className="row">
-            <input type="text" value={draft.libraryRoot} onChange={(e) => set("libraryRoot", e.target.value)} />
-            <button className="btn" onClick={() => void browse()}>
-              Browse
-            </button>
+        <div className="settings-body">
+          <nav className="settings-tabs" role="tablist" aria-orientation="vertical">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                className="nav-item"
+                aria-selected={tab === t.id}
+                aria-current={tab === t.id}
+                onClick={() => setTab(t.id)}
+              >
+                <t.icon size={16} /> {t.label}
+                {t.id === "hotkeys" && hotkeyErrors && <span className="tab-alert" title="A hotkey could not be set" />}
+              </button>
+            ))}
+          </nav>
+
+          <div className="settings-page" role="tabpanel">
+            {tab === "general" && (
+              <>
+                <section>
+                  <h3>Library folder</h3>
+                  <div className="row">
+                    <input type="text" value={draft.libraryRoot} onChange={(e) => set("libraryRoot", e.target.value)} />
+                    <button className="btn" onClick={() => void browse()}>
+                      Browse
+                    </button>
+                  </div>
+                  {rootChanged ? (
+                    <label className="check">
+                      <input type="checkbox" checked={moveExisting} onChange={(e) => setMoveExisting(e.target.checked)} />
+                      Move my existing captures to the new folder
+                    </label>
+                  ) : (
+                    <p className="hint">Each ticket is a sub-folder. Captures without a ticket go to “_inbox”.</p>
+                  )}
+                </section>
+
+                <section>
+                  <h3>After a capture</h3>
+                  <div className="check-row">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={draft.openEditorAfterCapture}
+                        onChange={(e) => set("openEditorAfterCapture", e.target.checked)}
+                      />
+                      Open it in the editor
+                    </label>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={draft.copyAfterCapture}
+                        onChange={(e) => set("copyAfterCapture", e.target.checked)}
+                      />
+                      Copy it to the clipboard
+                    </label>
+                  </div>
+                </section>
+
+                <section>
+                  <label className="field">
+                    <span>Theme</span>
+                    <select value={draft.theme} onChange={(e) => set("theme", e.target.value as ThemePref)}>
+                      <option value="system">Match Windows</option>
+                      <option value="light">Light</option>
+                      <option value="dark">Dark</option>
+                    </select>
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.launchAtStartup}
+                      onChange={(e) => set("launchAtStartup", e.target.checked)}
+                    />
+                    Start mscreen when I sign in to Windows
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.confirmDelete}
+                      onChange={(e) => set("confirmDelete", e.target.checked)}
+                    />
+                    Ask before deleting captures and exported files
+                  </label>
+                </section>
+              </>
+            )}
+
+            {tab === "hotkeys" && (
+              <section>
+                <label className="field">
+                  <span>Capture an area</span>
+                  <HotkeyField value={draft.hotkeyRegion} onChange={(v) => set("hotkeyRegion", v)} />
+                </label>
+                {status?.region && <p className="hint error">{status.region}</p>}
+                <label className="field">
+                  <span>Capture the whole screen</span>
+                  <HotkeyField value={draft.hotkeyFullscreen} onChange={(v) => set("hotkeyFullscreen", v)} />
+                </label>
+                {status?.fullscreen && <p className="hint error">{status.fullscreen}</p>}
+                <label className="field">
+                  <span>Record an area</span>
+                  <HotkeyField value={draft.hotkeyRecord} onChange={(v) => set("hotkeyRecord", v)} />
+                </label>
+                {status?.record && <p className="hint error">{status.record}</p>}
+                <p className="hint">
+                  If PrtScn does nothing, Windows may be using it for Snipping Tool: Settings → Accessibility → Keyboard
+                  → turn off “Use the Print screen key to open screen capture”.
+                </p>
+              </section>
+            )}
+
+            {tab === "recording" && (
+              <section>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={draft.recordSystemAudio}
+                    onChange={(e) => set("recordSystemAudio", e.target.checked)}
+                  />
+                  Record computer sound
+                </label>
+                <div className="field">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.recordMicrophone}
+                      onChange={(e) => set("recordMicrophone", e.target.checked)}
+                    />
+                    Record the microphone
+                  </label>
+                  <select
+                    value={draft.microphoneName ?? ""}
+                    disabled={!draft.recordMicrophone}
+                    onChange={(e) => set("microphoneName", e.target.value || null)}
+                    title="Which microphone"
+                  >
+                    <option value="">Windows default</option>
+                    {draft.microphoneName && !microphones.includes(draft.microphoneName) && (
+                      <option value={draft.microphoneName}>{draft.microphoneName} (not connected)</option>
+                    )}
+                    {microphones.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="field">
+                  <span>Countdown before recording</span>
+                  <select value={draft.recordCountdown} onChange={(e) => set("recordCountdown", Number(e.target.value))}>
+                    {[0, 1, 2, 3, 5, 10].map((s) => (
+                      <option key={s} value={s}>
+                        {s === 0 ? "Off" : `${s} s`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Frames per second</span>
+                  <select value={draft.recordFps} onChange={(e) => set("recordFps", Number(e.target.value))}>
+                    {[15, 24, 30, 60].map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="hint">
+                  Press the record hotkey again, or Stop on the recording bar, to finish. Recordings are saved as MP4
+                  next to your screenshots.
+                </p>
+              </section>
+            )}
+
+            {tab === "export" && (
+              <section>
+                <label className="field">
+                  <span>Quality</span>
+                  <span className="quality-field">
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={draft.exportQuality}
+                      onChange={(e) => set("exportQuality", Number(e.target.value))}
+                    />
+                    <span className="quality-value">{draft.exportQuality}%</span>
+                  </span>
+                </label>
+                <p className="hint">
+                  For JPEG, WebP, AVIF, WebM, MP4, MKV and MOV. Lower makes smaller files. PNG, BMP, TIFF and WebP
+                  lossless always keep every pixel; at 100% MP4, MKV and MOV keep the recording as it is.
+                </p>
+              </section>
+            )}
           </div>
-          {rootChanged ? (
-            <label className="check">
-              <input type="checkbox" checked={moveExisting} onChange={(e) => setMoveExisting(e.target.checked)} />
-              Move my existing captures to the new folder
-            </label>
-          ) : (
-            <p className="hint">Each ticket is a sub-folder. Captures without a ticket go to “_inbox”.</p>
-          )}
-        </section>
-
-        <section>
-          <h3>Hotkeys</h3>
-          <label className="field">
-            <span>Capture an area</span>
-            <HotkeyField value={draft.hotkeyRegion} onChange={(v) => set("hotkeyRegion", v)} />
-          </label>
-          {status?.region && <p className="hint error">{status.region}</p>}
-          <label className="field">
-            <span>Capture the whole screen</span>
-            <HotkeyField value={draft.hotkeyFullscreen} onChange={(v) => set("hotkeyFullscreen", v)} />
-          </label>
-          {status?.fullscreen && <p className="hint error">{status.fullscreen}</p>}
-          <p className="hint">
-            If PrtScn does nothing, Windows may be using it for Snipping Tool: Settings → Accessibility → Keyboard →
-            turn off “Use the Print screen key to open screen capture”.
-          </p>
-        </section>
-
-        <section>
-          <h3>After a capture</h3>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={draft.openEditorAfterCapture}
-              onChange={(e) => set("openEditorAfterCapture", e.target.checked)}
-            />
-            Open it in the editor
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={draft.copyAfterCapture}
-              onChange={(e) => set("copyAfterCapture", e.target.checked)}
-            />
-            Copy it to the clipboard
-          </label>
-        </section>
-
-        <section>
-          <h3>Recording</h3>
-          <label className="field">
-            <span>Record an area</span>
-            <HotkeyField value={draft.hotkeyRecord} onChange={(v) => set("hotkeyRecord", v)} />
-          </label>
-          {status?.record && <p className="hint error">{status.record}</p>}
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={draft.recordSystemAudio}
-              onChange={(e) => set("recordSystemAudio", e.target.checked)}
-            />
-            Record computer sound
-          </label>
-          <div className="field">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={draft.recordMicrophone}
-                onChange={(e) => set("recordMicrophone", e.target.checked)}
-              />
-              Record the microphone
-            </label>
-            <select
-              value={draft.microphoneName ?? ""}
-              disabled={!draft.recordMicrophone}
-              onChange={(e) => set("microphoneName", e.target.value || null)}
-              title="Which microphone"
-            >
-              <option value="">Windows default</option>
-              {draft.microphoneName && !microphones.includes(draft.microphoneName) && (
-                <option value={draft.microphoneName}>{draft.microphoneName} (not connected)</option>
-              )}
-              {microphones.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </div>
-          <label className="field">
-            <span>Countdown before recording</span>
-            <select value={draft.recordCountdown} onChange={(e) => set("recordCountdown", Number(e.target.value))}>
-              {[0, 1, 2, 3, 5, 10].map((s) => (
-                <option key={s} value={s}>
-                  {s === 0 ? "Off" : `${s} s`}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Frames per second</span>
-            <select value={draft.recordFps} onChange={(e) => set("recordFps", Number(e.target.value))}>
-              {[15, 24, 30, 60].map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="hint">
-            Press the record hotkey again, or Stop on the recording bar, to finish. Recordings are saved as MP4 next to
-            your screenshots.
-          </p>
-        </section>
-
-        <section>
-          <h3>Export</h3>
-          <label className="field">
-            <span>Quality</span>
-            <span className="quality-field">
-              <input
-                type="range"
-                min={10}
-                max={100}
-                step={5}
-                value={draft.exportQuality}
-                onChange={(e) => set("exportQuality", Number(e.target.value))}
-              />
-              <span className="quality-value">{draft.exportQuality}%</span>
-            </span>
-          </label>
-          <p className="hint">
-            For JPEG, WebP, AVIF and WebM. Lower makes smaller files. PNG, BMP, TIFF and WebP lossless always keep every
-            pixel; MP4, MKV and MOV keep the recording as it is.
-          </p>
-        </section>
-
-        <section>
-          <h3>Appearance</h3>
-          <label className="field">
-            <span>Theme</span>
-            <select value={draft.theme} onChange={(e) => set("theme", e.target.value as ThemePref)}>
-              <option value="system">Match Windows</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-        </section>
-
-        <section>
-          <h3>Startup</h3>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={draft.launchAtStartup}
-              onChange={(e) => set("launchAtStartup", e.target.checked)}
-            />
-            Start mscreen when I sign in to Windows
-          </label>
-        </section>
-
-        {error && <p className="hint error">{error}</p>}
+        </div>
 
         <div className="modal-foot">
+          {error && <p className="hint error foot-error">{error}</p>}
           <button className="btn" onClick={onClose}>
             Cancel
           </button>

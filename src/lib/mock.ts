@@ -138,6 +138,7 @@ export function createMockApi(): Api {
     recordFps: 30,
     recordCountdown: 3,
     exportQuality: 80,
+    confirmDelete: true,
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
 
@@ -278,6 +279,30 @@ export function createMockApi(): Api {
       exports.delete(path);
       emit("library-changed");
     },
+    async renameItem(path, name) {
+      const stem = sanitizeTicket(name);
+      if (!stem) throw new Error("The name is empty");
+      const dir = path.slice(0, path.lastIndexOf("\\"));
+      const file = path.slice(dir.length + 1);
+      const ext = file.includes(".") ? file.slice(file.lastIndexOf(".")) : "";
+      const next = `${dir}\\${stem}${ext}`;
+      if (next === path) return path;
+      const sameName = next.toLowerCase() === path.toLowerCase();
+      if (!sameName && (entries.has(next) || exports.has(next))) throw new Error(`“${stem}${ext}” is already used in this folder`);
+      const exp = exports.get(path);
+      if (exp) {
+        exports.delete(path);
+        exports.set(next, { ...exp, item: { ...exp.item, path: next, name: `${stem}${ext}` } });
+      } else {
+        const e = get(path);
+        entries.delete(path);
+        e.item = { ...e.item, path: next, name: stem };
+        entries.set(next, e);
+      }
+      emit("capture-renamed", { from: path, to: next });
+      emit("library-changed");
+      return next;
+    },
     async deleteTicket(name) {
       for (const [path, e] of entries) if (e.item.ticket === name) entries.delete(path);
       emptyTickets.delete(name);
@@ -288,16 +313,20 @@ export function createMockApi(): Api {
       emit("library-changed");
     },
     async exportImages(paths, format) {
-      await new Promise((r) => setTimeout(r, 400));
+      for (let p = 10; p <= 100; p += 10) {
+        await new Promise((r) => setTimeout(r, 120));
+        emit("export-progress", p);
+      }
       const ext = format === "jpeg" ? "jpg" : format === "webp-lossless" ? "webp" : format;
       const written = paths.map((p) => {
         const e = get(p);
-        const dir = [ROOT, "_exports", e.item.ticket ?? "_inbox"].join("\\");
+        const folder = e.item.ticket ?? "_inbox";
+        const dir = [ROOT, "_exports", folder].join("\\");
         let name = `${e.item.name}.${ext}`;
         for (let n = 2; exports.has([dir, name].join("\\")); n++) name = `${e.item.name}-${n}.${ext}`;
         const path = [dir, name].join("\\");
         const size = Math.round(e.width * e.height * (ext === "bmp" ? 4 : 0.12));
-        const item = { path, name, ticket: e.item.ticket, format: ext.toUpperCase(), size, modifiedMs: Date.now() };
+        const item = { path, name, ticket: e.item.ticket, folder, format: ext.toUpperCase(), size, modifiedMs: Date.now() };
         exports.set(path, { item, url: e.flatUrl ?? e.originalUrl });
         return path;
       });
@@ -322,6 +351,10 @@ export function createMockApi(): Api {
     hotkeyStatus: async () => ({ region: null, fullscreen: null, record: null }),
     async setActiveTicket(ticket) {
       settings = { ...settings, activeTicket: ticket };
+      emit("settings-changed", settings);
+    },
+    async setConfirmDelete(on) {
+      settings = { ...settings, confirmDelete: on };
       emit("settings-changed", settings);
     },
     async startCapture() {

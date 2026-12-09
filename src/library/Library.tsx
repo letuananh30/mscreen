@@ -2,11 +2,13 @@ import {
   Copy,
   ExternalLink,
   FileOutput,
+  Folder,
   FolderInput,
   FolderOpen,
   Images,
   Inbox,
   Monitor,
+  Pencil,
   Pin,
   Play,
   Plus,
@@ -33,6 +35,21 @@ const ALL = "*";
 const INBOX = "";
 /** The exports folder in the sidebar; ":" cannot appear in a ticket name. */
 const EXPORTS = ":exports";
+/** One sub-folder of the exports folder, by its name on disk ("_inbox" or a ticket). */
+const exportFolderScope = (folder: string) => `${EXPORTS}/${folder}`;
+const folderLabel = (folder: string) => (folder === "_inbox" ? "Inbox" : folder);
+/** New captures are named after their time stamp; such cards show the window title instead. */
+const DEFAULT_NAME = /^\d{4}-\d{2}-\d{2}_\d{6}(-\d+)?$/;
+
+function fileOf(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** "name.ext" → ["name", ".ext"]; a name without a dot has no extension. */
+function splitExt(file: string): [string, string] {
+  const dot = file.lastIndexOf(".");
+  return dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ""];
+}
 
 const VIDEO_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
   { id: "mp4", label: "MP4" },
@@ -111,7 +128,13 @@ export function Library() {
   const [ticketMenu, setTicketMenu] = useState<{ x: number; y: number; name: string } | null>(null);
   /** The ticket waiting for the user to confirm its deletion. */
   const [confirmTicket, setConfirmTicket] = useState<string | null>(null);
+  /** Captures or exported files waiting for the user to confirm their deletion. */
+  const [pendingDelete, setPendingDelete] = useState<{ paths: string[]; dontAsk: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Percent done of the export under way; null when none is. */
+  const [progress, setProgress] = useState<number | null>(null);
+  /** The capture or exported file being renamed: its name without the extension, which stays. */
+  const [renaming, setRenaming] = useState<{ path: string; original: string; name: string; ext: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [newTicket, setNewTicket] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -165,6 +188,7 @@ export function Library() {
     api.recordingStatus().then((s) => setRecording(s.active), () => undefined);
   }, []);
   useEvent<boolean>("recording-changed", (on) => setRecording(on));
+  useEvent<number>("export-progress", (p) => setProgress((prev) => (prev === null ? null : Math.max(prev, p))));
 
   const { items, tickets } = listing;
   const inboxCount = useMemo(() => items.filter((i) => i.ticket === null).length, [items]);
@@ -178,11 +202,33 @@ export function Library() {
     });
   }, [items, scope, query]);
 
-  const inExports = scope === EXPORTS;
+  const inExports = scope === EXPORTS || scope.startsWith(`${EXPORTS}/`);
+  const exportFolder = scope.startsWith(`${EXPORTS}/`) ? scope.slice(EXPORTS.length + 1) : null;
+  const exportFolders = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; size: number; modifiedMs: number }>();
+    for (const x of exports) {
+      if (x.folder === null) continue;
+      const f = map.get(x.folder) ?? { name: x.folder, count: 0, size: 0, modifiedMs: 0 };
+      f.count += 1;
+      f.size += x.size;
+      f.modifiedMs = Math.max(f.modifiedMs, x.modifiedMs);
+      map.set(x.folder, f);
+    }
+    return [...map.values()].sort((a, b) => b.modifiedMs - a.modifiedMs);
+  }, [exports]);
+  /** The top level of Exports shows its folders; a search there looks inside all of them instead. */
+  const showFolders = scope === EXPORTS && !query.trim();
   const visibleExports = useMemo(() => {
     const q = fold(query.trim());
-    return exports.filter((x) => !q || fold(`${x.name} ${x.ticket ?? "inbox"} ${x.format}`).includes(q));
-  }, [exports, query]);
+    return exports.filter((x) => {
+      if (exportFolder !== null) {
+        if (x.folder !== exportFolder) return false;
+      } else if (!q && x.folder !== null) {
+        return false;
+      }
+      return !q || fold(`${x.name} ${x.folder ? folderLabel(x.folder) : ""} ${x.format}`).includes(q);
+    });
+  }, [exports, query, exportFolder]);
   /** The cards on screen, in order: captures, or the files in the exports folder. */
   const shown: { path: string; modifiedMs: number }[] = inExports ? visibleExports : visible;
 
@@ -258,7 +304,48 @@ export function Library() {
       .then(() => showToast(`Copied ${plural(paths.length, "file")}: paste into a folder, upload box or chat`), fail("Copy"));
   };
   const reveal = (paths: string[]) => api.reveal(paths).catch(fail("Show in folder"));
-  const remove = async (paths: string[]) => {
+
+  const startRename = (path: string) => {
+    const [stem, ext] = splitExt(fileOf(path));
+    // A capture's name is its file name without the extension; the library lists it that way too.
+    const name = inExports ? stem : (items.find((i) => i.path === path)?.name ?? stem);
+    setRenaming({ path, original: name, name, ext });
+  };
+  const commitRename = async () => {
+    const r = renaming;
+    setRenaming(null);
+    const name = r?.name.trim();
+    if (!r || !name || name === r.original) return;
+    try {
+      const next = await api.renameItem(r.path, name);
+      selectOnly(next);
+      showToast(`Renamed to ${fileOf(next)}`);
+      await refresh();
+    } catch (e) {
+      fail("Rename")(e);
+    }
+  };
+  /** Delete asks first unless the user turned that off (here with "Don't ask again", or in Settings). */
+  const remove = (paths: string[]) => {
+    if (paths.length === 0) return;
+    if (settings?.confirmDelete === false) return void removeNow(paths);
+    setPendingDelete({ paths, dontAsk: false });
+  };
+  const confirmRemove = async () => {
+    const p = pendingDelete;
+    setPendingDelete(null);
+    if (!p) return;
+    if (p.dontAsk) {
+      try {
+        await api.setConfirmDelete(false);
+        setSettings((s) => (s ? { ...s, confirmDelete: false } : s));
+      } catch (e) {
+        fail("Saving the setting")(e);
+      }
+    }
+    await removeNow(p.paths);
+  };
+  const removeNow = async (paths: string[]) => {
     let done = 0;
     let error: unknown = null;
     for (const p of paths) {
@@ -315,7 +402,7 @@ export function Library() {
       onSelect: () => void setActive(name),
     },
     "separator",
-    { label: "Delete ticket…", icon: Trash2, danger: true, onSelect: () => setConfirmTicket(name) },
+    { label: "Delete ticket", icon: Trash2, danger: true, onSelect: () => setConfirmTicket(name) },
   ];
 
   /** Runs one long operation at a time, with a message that stays up until it ends. */
@@ -333,16 +420,22 @@ export function Library() {
     if (paths.length === 0 || busy) return;
     const label = [...EXPORT_FORMATS, ...VIDEO_FORMATS].find((f) => f.id === format)?.label ?? format;
     await runBusy(`Exporting ${plural(paths.length, "capture")} as ${label}`, async () => {
+      setProgress(0);
       try {
         const report = await api.exportImages(paths, format);
+        // Copies land in the exports sub-folder named after each capture's own folder.
+        const folders = [...new Set(report.written.map((p) => fileOf(p.slice(0, p.length - fileOf(p).length - 1))))];
+        const where = folders.length === 1 ? `Exports › ${folderLabel(folders[0])}` : "Exports";
         if (report.failed.length) {
           showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
         } else {
-          showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to Exports`);
+          showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
         }
         await refresh();
       } catch (e) {
         fail("Export")(e);
+      } finally {
+        setProgress(null);
       }
     });
   };
@@ -371,10 +464,18 @@ export function Library() {
   const menuEntries = (): MenuEntry[] => {
     const paths = selectedPaths;
     const n = paths.length;
+    const rename: MenuEntry = {
+      label: "Rename",
+      icon: Pencil,
+      hint: n === 1 ? "F2" : "one at a time",
+      disabled: n !== 1,
+      onSelect: () => startRename(paths[0]),
+    };
     if (inExports) {
       return [
         { label: n === 1 ? "Copy file" : `Copy ${n} files`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
         { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
+        rename,
         "separator",
         {
           label: n === 1 ? "Delete" : `Delete ${n} files`,
@@ -406,6 +507,7 @@ export function Library() {
         onSelect: () => void copy(paths),
       },
       { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
+      rename,
       "separator",
       {
         label: n === 1 ? "Export as" : `Export ${n} as`,
@@ -444,11 +546,18 @@ export function Library() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (confirmTicket) {
-        if (e.key === "Escape") setConfirmTicket(null);
+      if (confirmTicket || pendingDelete) {
+        if (e.key === "Escape") {
+          setConfirmTicket(null);
+          setPendingDelete(null);
+        }
         return;
       }
-      if (showSettings || menu || ticketMenu || isTextEntry(e.target)) return;
+      if (showSettings || menu || ticketMenu || renaming || isTextEntry(e.target)) return;
+      if (e.key === "F2" && selectedPaths.length === 1) {
+        e.preventDefault();
+        return startRename(selectedPaths[0]);
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
@@ -474,6 +583,14 @@ export function Library() {
   const hotkeyErrors = [hotkeys?.region, hotkeys?.fullscreen].filter(Boolean) as string[];
   const scopeTitle = scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
   const noun = (n: number) => (inExports ? (n === 1 ? "file" : "files") : n === 1 ? "capture" : "captures");
+  const folderCards = showFolders ? exportFolders : [];
+  const countLabel =
+    folderCards.length > 0
+      ? [plural(folderCards.length, "folder"), shown.length > 0 && plural(shown.length, "file")].filter(Boolean).join(" · ")
+      : `${shown.length} ${noun(shown.length)}`;
+  const exportsDir = settings ? `${settings.libraryRoot}\\_exports${exportFolder ? `\\${exportFolder}` : ""}` : null;
+  /** A renamed capture shows its name; one still named after its time stamp shows the window it came from. */
+  const cardTitle = (it: LibraryItem) => (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
 
   return (
     <div className="library">
@@ -550,12 +667,25 @@ export function Library() {
             </button>
             <button
               className="nav-item"
-              aria-current={inExports}
+              aria-current={scope === EXPORTS}
               onClick={() => setScope(EXPORTS)}
-              title="Copies made with Export as, by ticket"
+              title="Copies made with Export as, in a folder per ticket"
             >
               <FileOutput size={16} /> Exports <span className="count">{exports.length}</span>
             </button>
+            {inExports &&
+              exportFolders.map((f) => (
+                <button
+                  key={f.name}
+                  className="nav-item sub"
+                  aria-current={exportFolder === f.name}
+                  onClick={() => setScope(exportFolderScope(f.name))}
+                >
+                  <Folder size={14} />
+                  <span className="name">{folderLabel(f.name)}</span>
+                  <span className="count">{f.count}</span>
+                </button>
+              ))}
             <div className="nav-heading">
               Tickets
               <button className="icon-btn small" title="New ticket" onClick={() => setNewTicket("")}>
@@ -607,15 +737,22 @@ export function Library() {
 
         <main className="lib-main">
           <div className="lib-main-head">
-            <h1>{scopeTitle}</h1>
-            <span className="muted">
-              {shown.length} {noun(shown.length)}
-            </span>
-            {inExports && exports.length > 0 && settings && (
-              <button
-                className="btn"
-                onClick={() => api.reveal(`${settings.libraryRoot}\\_exports`).catch(fail("Show in folder"))}
-              >
+            <h1>
+              {exportFolder !== null ? (
+                <>
+                  <button className="crumb" onClick={() => setScope(EXPORTS)} title="Back to all exports">
+                    Exports
+                  </button>
+                  <span className="crumb-sep">›</span>
+                  {folderLabel(exportFolder)}
+                </>
+              ) : (
+                scopeTitle
+              )}
+            </h1>
+            <span className="muted">{countLabel}</span>
+            {inExports && exports.length > 0 && exportsDir && (
+              <button className="btn" onClick={() => api.reveal(exportsDir).catch(fail("Show in folder"))}>
                 <FolderOpen size={14} /> Show in Explorer
               </button>
             )}
@@ -626,21 +763,42 @@ export function Library() {
             )}
           </div>
 
-          {shown.length === 0 ? (
+          {shown.length === 0 && folderCards.length === 0 ? (
             <div className="empty">
               {inExports
                 ? exports.length === 0
-                  ? "No exports yet. Right-click captures and choose Export as: the copies land here, by ticket."
-                  : "Nothing matches."
+                  ? "No exports yet. Right-click captures and choose Export as: the copies land here, in a folder per ticket."
+                  : exportFolder !== null && !query.trim()
+                    ? "This folder is empty."
+                    : "Nothing matches."
                 : items.length === 0
                   ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
                   : "Nothing matches."}
             </div>
           ) : inExports ? (
             <div className="grid" onClick={(e) => e.target === e.currentTarget && selectOnly(null)}>
+              {folderCards.length > 0 && shown.length > 0 && <div className="day">Folders</div>}
+              {folderCards.map((f) => (
+                <button
+                  key={f.name}
+                  className="card folder-card"
+                  onClick={() => setScope(exportFolderScope(f.name))}
+                  title={`Open ${folderLabel(f.name)}`}
+                >
+                  <div className="thumb folder-thumb">
+                    <Folder size={48} strokeWidth={1.25} />
+                  </div>
+                  <div className="meta">
+                    <span>{plural(f.count, "file")}</span>
+                    <span className="muted">{formatBytes(f.size)}</span>
+                  </div>
+                  <div className="title">{folderLabel(f.name)}</div>
+                </button>
+              ))}
               {visibleExports.map((it, i) => {
                 const day = dayLabel(it.modifiedMs);
                 const showDay = i === 0 || dayLabel(visibleExports[i - 1].modifiedMs) !== day;
+                const where = it.folder ? folderLabel(it.folder) : "Exports";
                 return (
                   <Fragment key={it.path}>
                     {showDay && <div className="day">{day}</div>}
@@ -650,7 +808,7 @@ export function Library() {
                       onClick={(e) => clickCard(it.path, e)}
                       onContextMenu={(e) => openMenu(it.path, e)}
                       onDoubleClick={() => void reveal([it.path])}
-                      title={`${it.name} · ${it.ticket ?? "Inbox"}`}
+                      title={`${it.name} · ${where}`}
                     >
                       <div className="thumb">
                         <img src={api.thumbUrl(it)} loading="lazy" decoding="async" alt="" draggable={false} />
@@ -658,9 +816,7 @@ export function Library() {
                       <div className="meta">
                         <span>{timeLabel(it.modifiedMs)}</span>
                         <span className="muted">{formatBytes(it.size)}</span>
-                        <span className="chip">
-                          {it.ticket ?? "Inbox"} · {it.format}
-                        </span>
+                        <span className="chip">{exportFolder !== null ? it.format : `${where} · ${it.format}`}</span>
                       </div>
                       <div className="title">{it.name}</div>
                     </button>
@@ -682,7 +838,7 @@ export function Library() {
                       onClick={(e) => clickCard(it.path, e)}
                       onContextMenu={(e) => openMenu(it.path, e)}
                       onDoubleClick={() => void open(it.path)}
-                      title={it.windowTitle ?? it.name}
+                      title={[it.name, it.windowTitle].filter(Boolean).join(" · ")}
                     >
                       <div className="thumb">
                         <img src={api.thumbUrl(it)} loading="lazy" decoding="async" alt="" draggable={false} />
@@ -697,7 +853,7 @@ export function Library() {
                         <span>{timeLabel(it.modifiedMs)}</span>
                         {scope === ALL && <span className="chip">{it.ticket ?? "Inbox"}</span>}
                       </div>
-                      <div className="title">{it.windowTitle ?? it.name}</div>
+                      <div className="title">{cardTitle(it)}</div>
                     </button>
                   </Fragment>
                 );
@@ -748,7 +904,91 @@ export function Library() {
           </div>
         </div>
       )}
-      {(busy || toast) && <div className="toast">{busy ?? toast}</div>}
+      {pendingDelete && (
+        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setPendingDelete(null)}>
+          <div className="modal confirm" role="alertdialog" aria-label="Delete">
+            <div className="modal-head">
+              <h2>
+                {pendingDelete.paths.length === 1
+                  ? `Delete ${fileOf(pendingDelete.paths[0])}?`
+                  : `Delete ${plural(pendingDelete.paths.length, inExports ? "file" : "capture")}?`}
+              </h2>
+            </div>
+            <p>
+              {pendingDelete.paths.length === 1 ? "It goes" : "They go"} to the Recycle Bin
+              {inExports
+                ? "; captures in the library are not touched."
+                : " with the original and annotations. Exported copies stay under Exports."}
+            </p>
+            <label className="check dont-ask">
+              <input
+                type="checkbox"
+                checked={pendingDelete.dontAsk}
+                onChange={(e) => setPendingDelete({ ...pendingDelete, dontAsk: e.target.checked })}
+              />
+              Don't ask me again (turn it back on in Settings)
+            </label>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setPendingDelete(null)}>
+                Cancel
+              </button>
+              <button className="btn danger" autoFocus onClick={() => void confirmRemove()}>
+                <Trash2 size={14} /> Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {renaming && (
+        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setRenaming(null)}>
+          <form
+            className="modal confirm"
+            role="dialog"
+            aria-label="Rename"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void commitRename();
+            }}
+          >
+            <div className="modal-head">
+              <h2>Rename</h2>
+            </div>
+            <div className="rename-field">
+              <input
+                type="text"
+                autoFocus
+                aria-label="New name"
+                value={renaming.name}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
+                onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}
+              />
+              {renaming.ext && <span className="muted">{renaming.ext}</span>}
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn" onClick={() => setRenaming(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary" disabled={!renaming.name.trim()}>
+                Rename
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {(busy || toast) && (
+        <div className="toast">
+          {busy ?? toast}
+          {busy && progress !== null && (
+            <>
+              <span className="toast-pct">{progress}%</span>
+              <div className="toast-bar" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+                <div style={{ width: `${progress}%` }} />
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

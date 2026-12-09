@@ -26,7 +26,15 @@ export type AppEvent =
   | "video-open"
   | "open-settings"
   | "settings-changed"
-  | "recording-changed";
+  | "recording-changed"
+  | "export-progress"
+  | "capture-renamed";
+
+/** Payload of "capture-renamed": an open editor or player follows its file to the new name. */
+export interface Renamed {
+  from: string;
+  to: string;
+}
 
 export type CaptureKind = "region" | "fullscreen" | "record-region" | "record-fullscreen";
 
@@ -54,6 +62,8 @@ export interface Api {
   createTicket(name: string): Promise<string>;
   moveItem(path: string, ticket: string | null): Promise<string>;
   deleteItem(path: string): Promise<void>;
+  /** Renames a capture (with its sidecars) or an exported file, keeping the extension; resolves to the new path. */
+  renameItem(path: string, name: string): Promise<string>;
   /** Sends a ticket folder and its captures to the Recycle Bin; the active ticket falls back to the Inbox. */
   deleteTicket(name: string): Promise<void>;
   /** Writes copies into the library's exports folder, in a sub-folder per ticket. */
@@ -65,6 +75,8 @@ export interface Api {
   setHotkeysPaused(paused: boolean): Promise<void>;
   hotkeyStatus(): Promise<HotkeyStatus>;
   setActiveTicket(ticket: string | null): Promise<void>;
+  /** Whether deleting captures or exported files asks first. */
+  setConfirmDelete(on: boolean): Promise<void>;
   startCapture(kind: CaptureKind): Promise<void>;
   /** Screenshots open in the editor, recordings in the video window. */
   openEditor(path: string): Promise<void>;
@@ -132,6 +144,7 @@ function createTauriApi(): Api {
     createTicket: (name) => invoke<string>("create_ticket", { name }),
     moveItem: (path, ticket) => invoke<string>("move_item", { path, ticket }),
     deleteItem: (path) => invoke("delete_item", { path }),
+    renameItem: (path, name) => invoke<string>("rename_item", { path, name }),
     deleteTicket: (name) => invoke("delete_ticket", { name }),
     exportImages: (paths, format) => invoke<ExportReport>("export_images", { paths, format }),
     listExports: () => invoke<ExportItem[]>("list_exports"),
@@ -141,6 +154,7 @@ function createTauriApi(): Api {
     setHotkeysPaused: (paused) => invoke("set_hotkeys_paused", { paused }),
     hotkeyStatus: () => invoke<HotkeyStatus>("hotkey_status"),
     setActiveTicket: (ticket) => invoke("set_active_ticket", { ticket }),
+    setConfirmDelete: (on) => invoke("set_confirm_delete", { on }),
     startCapture: (kind) => invoke("start_capture", { kind }),
     openEditor: (path) => invoke("open_editor", { path }),
     stopRecording: () => invoke("stop_recording"),

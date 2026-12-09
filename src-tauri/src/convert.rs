@@ -2,6 +2,7 @@
 //! videos, through the bundled FFmpeg.
 
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,6 +41,15 @@ pub const H264: &[&str] = &[
     "display_remoting", "-profile:v", "100", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc",
     "bt709", "-color_range", "tv",
 ];
+
+/// [`H264`] at another quality (1-100), for exports that trade quality for a smaller file.
+pub fn h264_at(quality: u8) -> Vec<String> {
+    let mut args: Vec<String> = H264.iter().map(|s| s.to_string()).collect();
+    if let Some(i) = args.iter().position(|a| a == "-quality") {
+        args[i + 1] = quality.clamp(1, 100).to_string();
+    }
+    args
+}
 
 /// Screen pixels (RGB) to the BT.709 4:2:0 the encoder takes, with accurate rounding and chroma.
 pub const SCREEN_TO_BT709: &str =
@@ -120,12 +130,27 @@ impl ExportFormat {
                 .chain([vp9_crf(q).to_string()])
                 .collect(),
             ),
+            // Below 100 % the picture is re-encoded at that quality; the sound is already compact AAC.
+            Self::Mp4 | Self::Mkv | Self::Mov if self.reencodes_at(q) => Some(
+                ["-map", "0:v", "-map", "0:a?"]
+                    .map(String::from)
+                    .into_iter()
+                    .chain(h264_at(q))
+                    .chain(["-c:a", "copy"].map(String::from))
+                    .chain(if self == Self::Mkv { vec![] } else { vec!["-movflags".into(), "+faststart".into()] })
+                    .collect(),
+            ),
             _ => None,
         };
         lossy.unwrap_or_else(|| self.fixed_args().iter().map(|s| s.to_string()).collect())
     }
 
-    /// Lossless formats and container changes: quality does not apply.
+    /// Recordings are H.264 already: at 100 % MP4, MKV and MOV keep that stream, below it they re-encode.
+    fn reencodes_at(self, quality: u8) -> bool {
+        matches!(self, Self::Mp4 | Self::Mkv | Self::Mov) && quality < 100
+    }
+
+    /// Lossless formats and container changes (MP4, MKV and MOV at 100 %): quality does not apply.
     fn fixed_args(self) -> &'static [&'static str] {
         match self {
             Self::Png => &["-update", "1", "-c:v", "png", "-pred", "mixed", "-compression_level", "9"],
@@ -250,6 +275,47 @@ fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str]) -> Resu
     Err(format!("FFmpeg could not convert {}: {}", input.display(), last_line(&out.stderr)))
 }
 
+/// `run_ffmpeg`, telling `on_share` how far into a video FFmpeg is (0.0-1.0). Images, and videos whose
+/// length cannot be read, run without reports.
+fn run_ffmpeg_reporting(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str], on_share: &dyn Fn(f64)) -> Result<()> {
+    let total_ms = if is_video(input) { probe_duration_ms(ffmpeg, input).ok().filter(|ms| *ms > 0) } else { None };
+    let Some(total_ms) = total_ms else {
+        return run_ffmpeg(ffmpeg, input, output, args);
+    };
+    let mut child = ffmpeg_command(ffmpeg, input)
+        .args(args)
+        .args(["-progress", "pipe:1", "-nostats"])
+        .arg(output)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    // Drained on its own thread so a full stderr pipe can never stall FFmpeg while stdout is read.
+    let mut stderr_pipe = child.stderr.take();
+    let stderr = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines().map_while(std::io::Result::ok) {
+            // "out_time_us=12345678"; FFmpeg's "out_time_ms" is in microseconds too.
+            let us = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="));
+            if let Some(us) = us.and_then(|v| v.trim().parse::<u64>().ok()) {
+                on_share((us as f64 / 1000.0 / total_ms as f64).clamp(0.0, 1.0));
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| format!("FFmpeg did not finish: {e}"))?;
+    let stderr = stderr.join().unwrap_or_default();
+    if status.success() && output.is_file() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(output);
+    Err(format!("FFmpeg could not convert {}: {}", input.display(), last_line(&stderr)))
+}
+
 /// Runs `job` over `items` on a few threads; FFmpeg's still-image encoders mostly use one core each.
 fn for_each_parallel<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
@@ -279,6 +345,7 @@ fn unique_target(dir: &Path, stem: &str, ext: &str, reserved: &Mutex<Vec<PathBuf
 
 /// Writes each capture (as it looks with its annotations) in the chosen format, into the folder
 /// `dest_for` names for it.
+#[cfg(test)]
 pub fn export(
     ffmpeg: &Path,
     images: &[PathBuf],
@@ -286,31 +353,36 @@ pub fn export(
     quality: u8,
     dest_for: impl Fn(&Path) -> PathBuf + Sync,
 ) -> ExportReport {
+    export_with_progress(ffmpeg, images, format, quality, dest_for, |_| {})
+}
+
+/// `export`, telling `progress` the share of the work done so far (0.0-1.0): every file counts the
+/// same, and a video being encoded counts for as far as FFmpeg has got into it.
+pub fn export_with_progress(
+    ffmpeg: &Path,
+    images: &[PathBuf],
+    format: ExportFormat,
+    quality: u8,
+    dest_for: impl Fn(&Path) -> PathBuf + Sync,
+    progress: impl Fn(f64) + Sync,
+) -> ExportReport {
     let args = format.ffmpeg_args(quality);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reserved = Mutex::new(Vec::new());
-    let results = for_each_parallel(images, |image| {
-        let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
-        let dest = dest_for(image);
-        if let Err(e) = fs::create_dir_all(&dest) {
-            return Err(Failure { path: image.to_string_lossy().to_string(), error: format!("Could not create {}: {e}", dest.display()) });
-        }
-        let fail = |error: String| Failure { path: image.to_string_lossy().to_string(), error };
-        match (format.is_video(), is_video(image)) {
-            (true, false) => return Err(fail("Video formats are for recordings, not screenshots".into())),
-            (false, true) => return Err(fail("Image formats are for screenshots, not recordings".into())),
-            _ => {}
-        }
-        let target = unique_target(&dest, &stem, format.extension(), &reserved);
-        let done = match format {
-            // Already in that format: copy it byte for byte rather than re-encoding.
-            ExportFormat::Png | ExportFormat::Mp4 => {
-                fs::copy(image, &target).map(|_| ()).map_err(|e| format!("Could not copy: {e}"))
-            }
-            _ => run_ffmpeg(ffmpeg, image, &target, &args),
+    let shares = Mutex::new(vec![0.0f64; images.len()]);
+    let report_share = |i: usize, share: f64| {
+        let done: f64 = {
+            let mut s = shares.lock().unwrap_or_else(|e| e.into_inner());
+            s[i] = share;
+            s.iter().sum()
         };
-        done.map(|()| target.to_string_lossy().to_string())
-            .map_err(|error| Failure { path: image.to_string_lossy().to_string(), error })
+        progress(done / images.len().max(1) as f64);
+    };
+    let indexed: Vec<(usize, &PathBuf)> = images.iter().enumerate().collect();
+    let results = for_each_parallel(&indexed, |&(i, image)| {
+        let result = export_one(ffmpeg, image, format, quality, &args, &dest_for, &reserved, &|share| report_share(i, share));
+        report_share(i, 1.0);
+        result
     });
     let mut report = ExportReport::default();
     for r in results {
@@ -320,6 +392,48 @@ pub fn export(
         }
     }
     report
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_one(
+    ffmpeg: &Path,
+    image: &Path,
+    format: ExportFormat,
+    quality: u8,
+    args: &[&str],
+    dest_for: &(impl Fn(&Path) -> PathBuf + Sync),
+    reserved: &Mutex<Vec<PathBuf>>,
+    on_share: &dyn Fn(f64),
+) -> std::result::Result<String, Failure> {
+    let fail = |error: String| Failure { path: image.to_string_lossy().to_string(), error };
+    let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let dest = dest_for(image);
+    if let Err(e) = fs::create_dir_all(&dest) {
+        return Err(fail(format!("Could not create {}: {e}", dest.display())));
+    }
+    match (format.is_video(), is_video(image)) {
+        (true, false) => return Err(fail("Video formats are for recordings, not screenshots".into())),
+        (false, true) => return Err(fail("Image formats are for screenshots, not recordings".into())),
+        _ => {}
+    }
+    let target = unique_target(&dest, &stem, format.extension(), reserved);
+    let copy = || fs::copy(image, &target).map(|_| ()).map_err(|e| format!("Could not copy: {e}"));
+    let reencode = format.reencodes_at(quality);
+    let done = match format {
+        // Already in that format: copy it byte for byte rather than re-encoding.
+        ExportFormat::Png => copy(),
+        ExportFormat::Mp4 if !reencode => copy(),
+        _ => run_ffmpeg_reporting(ffmpeg, image, &target, args, on_share).and_then(|()| {
+            // A recording that is already compact can come out bigger: keep its own stream then.
+            let len = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
+            match format {
+                _ if !reencode || len(&target) < len(image) => Ok(()),
+                ExportFormat::Mp4 => copy(),
+                _ => run_ffmpeg(ffmpeg, image, &target, format.fixed_args()),
+            }
+        }),
+    };
+    done.map(|()| target.to_string_lossy().to_string()).map_err(fail)
 }
 
 fn decode_rgba(bytes: &[u8]) -> Result<image::RgbaImage> {
@@ -573,6 +687,51 @@ mod tests {
         let webp = ExportFormat::Webp.ffmpeg_args(80).join(" ");
         assert!(webp.ends_with("-quality 80"), "{webp}");
         assert_eq!(ExportFormat::Png.ffmpeg_args(10), ExportFormat::Png.ffmpeg_args(100), "lossless ignores quality");
+        let mp4 = ExportFormat::Mp4.ffmpeg_args(55).join(" ");
+        assert!(mp4.contains("-c:v h264_mf") && mp4.contains("-quality 55 ") && mp4.contains("-c:a copy"), "{mp4}");
+        assert!(mp4.ends_with("-movflags +faststart"), "{mp4}");
+        assert!(!ExportFormat::Mkv.ffmpeg_args(55).join(" ").contains("faststart"));
+        assert_eq!(ExportFormat::Mp4.ffmpeg_args(100), ["-map", "0", "-c", "copy", "-movflags", "+faststart"], "100 % keeps the stream");
+        assert_eq!(h264_at(95), H264, "the recorder's own quality");
+    }
+
+    #[test]
+    fn lower_quality_gives_smaller_videos_and_never_bigger_ones() {
+        let Some(ffmpeg) = test_ffmpeg() else { return };
+        let tmp = tempfile::tempdir().unwrap();
+        let record = |name: &str, quality: u8| {
+            let path = tmp.path().join(name);
+            let ok = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=3"])
+                .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"])
+                .args(h264_at(quality))
+                .args(["-c:a", "aac", "-shortest"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            path
+        };
+        let export_one = |video: &Path, format: ExportFormat, q: u8| {
+            let dir = tmp.path().join(format!("{format:?}-{q}"));
+            let r = export(&ffmpeg, &[video.to_path_buf()], format, q, |_| dir.clone());
+            assert!(r.failed.is_empty(), "{format:?} {q}: {:?}", r.failed);
+            PathBuf::from(&r.written[0])
+        };
+        let size = |p: &Path| fs::metadata(p).unwrap().len();
+
+        let rec = record("rec.mp4", 95);
+        // 100 % keeps the recording byte for byte; lower re-encodes the picture smaller and keeps the sound.
+        assert_eq!(fs::read(export_one(&rec, ExportFormat::Mp4, 100)).unwrap(), fs::read(&rec).unwrap());
+        for format in [ExportFormat::Mp4, ExportFormat::Mkv, ExportFormat::Mov] {
+            let out = export_one(&rec, format, 40);
+            assert!(size(&out) < size(&rec), "{format:?}: 40% = {} B, recording = {} B", size(&out), size(&rec));
+            assert!(has_audio(&ffmpeg, &out), "{format:?}");
+        }
+        // A recording already smaller than the re-encode is exported as it is, never bigger.
+        let tiny = record("tiny.mp4", 10);
+        let out = export_one(&tiny, ExportFormat::Mp4, 90);
+        assert!(size(&out) <= size(&tiny), "{} B from a {} B recording", size(&out), size(&tiny));
     }
 
     #[test]
@@ -596,6 +755,30 @@ mod tests {
             let (high, low) = (size(95), size(40));
             assert!(low < high, "{format:?}: 40% = {low} B, 95% = {high} B");
         }
+    }
+
+    #[test]
+    fn export_reports_progress_through_each_video() {
+        let Some(ffmpeg) = test_ffmpeg() else { return };
+        let tmp = tempfile::tempdir().unwrap();
+        let video = tmp.path().join("rec.mp4");
+        let ok = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=4"])
+            .args(H264)
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let seen = Mutex::new(Vec::new());
+        let out = tmp.path().join("out");
+        let report = export_with_progress(&ffmpeg, &[video.clone(), video.clone()], ExportFormat::Mp4, 40, |_| out.clone(), |s| {
+            seen.lock().unwrap().push(s)
+        });
+        assert!(report.failed.is_empty() && report.written.len() == 2, "{report:?}");
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.iter().any(|s| *s > 0.0 && *s < 1.0), "no report from inside a video: {seen:?}");
+        assert!(seen.iter().all(|s| (0.0..=1.0).contains(s)));
+        assert_eq!(seen.iter().cloned().fold(0.0, f64::max), 1.0);
     }
 
     #[test]

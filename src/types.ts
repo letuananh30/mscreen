@@ -140,6 +140,8 @@ export interface ExportItem {
   path: string;
   name: string;
   ticket: string | null;
+  /** Sub-folder of the exports folder as named on disk ("_inbox" or a ticket); null directly in it. */
+  folder: string | null;
   /** Upper-case extension, e.g. "JPG". */
   format: string;
   size: number;
@@ -182,8 +184,10 @@ export interface Settings {
   recordFps: number;
   /** Seconds counted down before a recording starts; 0 starts at once. */
   recordCountdown: number;
-  /** Percent kept by lossy exports (JPEG, WebP, AVIF, WebM). */
+  /** Percent kept by lossy exports (JPEG, WebP, AVIF, WebM; MP4, MKV and MOV below 100). */
   exportQuality: number;
+  /** Ask before sending captures or exported files to the Recycle Bin. */
+  confirmDelete: boolean;
 }
 
 export type ThemePref = "system" | "light" | "dark";
