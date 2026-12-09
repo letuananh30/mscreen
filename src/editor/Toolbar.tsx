@@ -4,17 +4,16 @@ import {
   Copy,
   Crop,
   EyeOff,
-  FolderOpen,
   Grid3x3,
   Highlighter,
   Images,
-  Maximize,
   Minus,
   MousePointer2,
   MoveUpRight,
   Pencil,
   Redo2,
   Square,
+  TriangleAlert,
   Type,
   Undo2,
   X,
@@ -47,6 +46,15 @@ export const TOOLS: ToolDef[] = [
   { id: "crop", label: "Crop", key: "C", icon: Crop },
 ];
 
+/** The five families the eye should see: select · marks · words · privacy · crop. */
+const TOOL_GROUPS: ToolId[][] = [
+  ["select"],
+  ["arrow", "line", "rect", "ellipse", "pen"],
+  ["text", "step", "highlight"],
+  ["redact", "pixelate"],
+  ["crop"],
+];
+
 export type ToolStyleKind = "stroke" | "text" | "step" | "highlight" | "none";
 
 interface Props {
@@ -57,10 +65,11 @@ interface Props {
   canRedo: boolean;
   onTool(t: ToolId): void;
   onStyle(changed: Partial<StyleState>): void;
+  /** The current zoom, rounded percent, shown on the fit button. */
+  zoomPct: number;
   onUndo(): void;
   onRedo(): void;
   onCopy(): void;
-  onReveal(): void;
   onLibrary(): void;
   onZoom(kind: "in" | "out" | "fit"): void;
   onCropApply(): void;
@@ -83,16 +92,24 @@ export function Toolbar(p: Props) {
       <div className="sep" />
 
       <div className="tool-group" role="toolbar" aria-label="Tools">
-        {TOOLS.map(({ id, label, key, icon: Icon }) => (
-          <button
-            key={id}
-            className="icon-btn"
-            aria-pressed={p.tool === id}
-            title={`${label} (${key})`}
-            onClick={() => p.onTool(id)}
-          >
-            {Icon ? <Icon size={18} /> : <span className="step-icon">1</span>}
-          </button>
+        {TOOL_GROUPS.map((group, i) => (
+          <div className="tool-family" key={group[0]}>
+            {i > 0 && <div className="sep soft" />}
+            {group.map((toolId) => {
+              const { id, label, key, icon: Icon } = TOOLS.find((t) => t.id === toolId)!;
+              return (
+                <button
+                  key={id}
+                  className="icon-btn"
+                  aria-pressed={p.tool === id}
+                  title={`${label} (${key})`}
+                  onClick={() => p.onTool(id)}
+                >
+                  {Icon ? <Icon size={18} /> : <span className="step-icon">1</span>}
+                </button>
+              );
+            })}
+          </div>
         ))}
       </div>
 
@@ -110,8 +127,17 @@ export function Toolbar(p: Props) {
             Reset
           </button>
         </div>
+      ) : p.styleKind === "none" ? (
+        // The empty style area teaches the privacy tools at the moment they are picked up.
+        p.tool === "pixelate" ? (
+          <div className="tool-hint warn">
+            <TriangleAlert size={14} /> Pixelate blurs, and blur can be undone: for secrets use Redact
+          </div>
+        ) : p.tool === "redact" ? (
+          <div className="tool-hint">Redact covers for good: solid black in every saved copy</div>
+        ) : null
       ) : (
-        p.styleKind !== "none" && (
+        (
           <div className="tool-group">
             {colors.map((c) => (
               <button
@@ -171,18 +197,17 @@ export function Toolbar(p: Props) {
         <button className="icon-btn" disabled={!p.canRedo} onClick={p.onRedo} title="Redo (Ctrl+Y)">
           <Redo2 size={18} />
         </button>
+        <div className="sep soft" />
         <button className="icon-btn wide-only" onClick={() => p.onZoom("out")} title="Zoom out (Ctrl+-)">
           <ZoomOut size={18} />
+        </button>
+        <button className="zoom-pct" onClick={() => p.onZoom("fit")} title="Fit to window (Ctrl+0)">
+          {p.zoomPct}%
         </button>
         <button className="icon-btn wide-only" onClick={() => p.onZoom("in")} title="Zoom in (Ctrl+=)">
           <ZoomIn size={18} />
         </button>
-        <button className="icon-btn" onClick={() => p.onZoom("fit")} title="Fit to window (Ctrl+0)">
-          <Maximize size={18} />
-        </button>
-        <button className="icon-btn wide-only" onClick={p.onReveal} title="Show in folder">
-          <FolderOpen size={18} />
-        </button>
+        <div className="sep soft" />
         <button className="btn primary" onClick={p.onCopy} title="Copy screenshot (Ctrl+C)">
           <Copy size={16} />
           <span className="label">Copy</span>

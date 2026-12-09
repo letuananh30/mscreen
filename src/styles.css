@@ -197,6 +197,11 @@ select:focus {
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
 }
+/* The toast itself ignores the mouse; its Cancel button must not. */
+.toast-cancel {
+  margin-left: 10px;
+  pointer-events: auto;
+}
 .toast-bar {
   width: 260px;
   max-width: 100%;

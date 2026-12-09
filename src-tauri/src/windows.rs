@@ -190,7 +190,7 @@ fn exclude_from_capture(w: &tauri::WebviewWindow) {
 pub fn open_recorder(app: &AppHandle, region: Region, screen: Region, scale: f32) -> tauri::Result<()> {
     close_recorder(app);
     let px = |v: f64| (v * scale as f64).round() as i32;
-    let (bar_w, bar_h, gap) = (px(400.0), px(44.0), px(8.0));
+    let (bar_w, bar_h, gap) = (px(470.0), px(44.0), px(8.0));
     let screen_right = screen.x + screen.width as i32;
     let screen_bottom = screen.y + screen.height as i32;
     let region_bottom = region.y + region.height as i32;

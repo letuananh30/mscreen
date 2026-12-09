@@ -142,6 +142,8 @@ export function createMockApi(): Api {
     hotkeyRegionCopy: "Ctrl+Shift+PrintScreen",
     attachmentLimitMb: 10,
     takeOverWinShiftS: false,
+    seenCaptureHint: true,
+    windowTagsStripped: true,
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
 
@@ -346,6 +348,7 @@ export function createMockApi(): Api {
       const before = paths.length * 300_000;
       return { compressed: paths.length, unchanged: 0, bytesBefore: before, bytesAfter: Math.round(before * 0.68), failed: [] };
     },
+    cancelJob: async () => {},
     getSettings: async () => ({ ...settings }),
     async setHotkeysPaused(paused) {
       console.info("[mock] hotkeys paused:", paused);
@@ -392,6 +395,8 @@ export function createMockApi(): Api {
       systemAudio: settings.recordSystemAudio,
       warnings: [],
       ticket: settings.activeTicket,
+      bytes: 13_400_000,
+      limitMb: settings.attachmentLimitMb,
     }),
     listMicrophones: async () => ["Microphone Array (Realtek Audio)", "Headset Microphone (USB Audio)"],
     async cutVideo(path, keep) {

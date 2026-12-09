@@ -23,7 +23,6 @@ import {
   Ticket,
   Trash2,
   TriangleAlert,
-  Video,
 } from "lucide-react";
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
@@ -128,7 +127,15 @@ function splitExt(file: string): [string, string] {
   return dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ""];
 }
 
-const VIDEO_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
+interface FormatOption {
+  id: ExportFormat;
+  label: string;
+  hint?: string;
+  /** Listed below a separator: formats almost nobody attaches to a ticket. */
+  rare?: boolean;
+}
+
+const VIDEO_FORMATS: FormatOption[] = [
   { id: "mp4", label: "MP4" },
   { id: "webm", label: "WebM", hint: "VP9" },
   { id: "mkv", label: "MKV" },
@@ -142,14 +149,15 @@ function videoFormats(quality: number) {
   return [mp4, ...VIDEO_FORMATS.slice(1)];
 }
 
-const EXPORT_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
-  { id: "png", label: "PNG" },
-  { id: "jpeg", label: "JPEG" },
-  { id: "webp", label: "WebP" },
+/* Every row states its trade-off, so picking a format needs no codec knowledge. */
+const EXPORT_FORMATS: FormatOption[] = [
+  { id: "png", label: "PNG", hint: "exact, large" },
+  { id: "jpeg", label: "JPEG", hint: "small, photos" },
+  { id: "webp", label: "WebP", hint: "smaller than JPEG" },
   { id: "webp-lossless", label: "WebP lossless", hint: "smallest, exact" },
-  { id: "avif", label: "AVIF" },
-  { id: "bmp", label: "BMP" },
-  { id: "tiff", label: "TIFF" },
+  { id: "avif", label: "AVIF", hint: "small, newer apps", rare: true },
+  { id: "bmp", label: "BMP", hint: "huge, uncompressed", rare: true },
+  { id: "tiff", label: "TIFF", hint: "for print tools", rare: true },
 ];
 
 function formatBytes(n: number): string {
@@ -219,6 +227,8 @@ export function Library() {
   /** Captures or exported files waiting for the user to confirm their deletion. */
   const [pendingDelete, setPendingDelete] = useState<{ paths: string[]; dontAsk: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** The job the busy toast's Cancel button stops, when it can be stopped. */
+  const [busyKind, setBusyKind] = useState<"export" | "compress" | null>(null);
   /** Percent done of the export under way; null when none is. */
   const [progress, setProgress] = useState<number | null>(null);
   /** The capture or exported file being renamed: its name without the extension, which stays. */
@@ -498,59 +508,74 @@ export function Library() {
   ];
 
   /** Runs one long operation at a time, with a message that stays up until it ends. */
-  const runBusy = async (message: string, job: () => Promise<void>) => {
+  const runBusy = async (message: string, job: () => Promise<void>, cancelKind: "export" | "compress" | null = null) => {
     if (busy) return;
     setBusy(message);
+    setBusyKind(cancelKind);
     try {
       await job();
     } finally {
       setBusy(null);
+      setBusyKind(null);
     }
   };
 
   const exportAs = async (paths: string[], format: ExportFormat) => {
     if (paths.length === 0 || busy) return;
     const label = [...EXPORT_FORMATS, ...videoFormats(settings?.exportQuality ?? 80)].find((f) => f.id === format)?.label ?? format;
-    await runBusy(`Exporting ${plural(paths.length, "capture")} as ${label}`, async () => {
-      setProgress(0);
-      try {
-        const report = await api.exportImages(paths, format);
-        // Copies land in the exports sub-folder named after each capture's own folder.
-        const folders = [...new Set(report.written.map((p) => fileOf(p.slice(0, p.length - fileOf(p).length - 1))))];
-        const where = folders.length === 1 ? `Exports › ${folderLabel(folders[0])}` : "Exports";
-        if (report.failed.length) {
-          showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
-        } else {
-          showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
+    await runBusy(
+      `Exporting ${plural(paths.length, "capture")} as ${label}`,
+      async () => {
+        setProgress(0);
+        try {
+          const report = await api.exportImages(paths, format);
+          // Copies land in the exports sub-folder named after each capture's own folder.
+          const folders = [...new Set(report.written.map((p) => fileOf(p.slice(0, p.length - fileOf(p).length - 1))))];
+          const where = folders.length === 1 ? `Exports › ${folderLabel(folders[0])}` : "Exports";
+          const stopped = report.failed.some((f) => f.error === "Cancelled");
+          if (stopped) {
+            showToast(`Export stopped: ${plural(report.written.length, "capture")} written`);
+          } else if (report.failed.length) {
+            showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
+          } else {
+            showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
+          }
+          await refresh();
+        } catch (e) {
+          fail("Export")(e);
+        } finally {
+          setProgress(null);
         }
-        await refresh();
-      } catch (e) {
-        fail("Export")(e);
-      } finally {
-        setProgress(null);
-      }
-    });
+      },
+      "export",
+    );
   };
 
   const compress = async (paths: string[]) => {
     if (paths.length === 0) return;
-    await runBusy(`Compressing ${plural(paths.length, "capture")}`, async () => {
-      try {
-        const r = await api.compressImages(paths);
-        const saved = r.bytesBefore - r.bytesAfter;
-        const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
-        if (saved > 0) {
-          const pct = Math.round((saved / r.bytesBefore) * 100);
-          showToast(`Saved ${formatBytes(saved)} (${pct}%) on ${plural(r.compressed, "capture")}, pixels unchanged${failed}`);
-        } else if (!r.failed.length) {
-          showToast(paths.length === 1 ? "Already as small as it gets" : "Already as small as they get");
-        } else {
-          showToast(`Compress failed: ${r.failed[0].error}`);
+    await runBusy(
+      `Compressing ${plural(paths.length, "capture")}`,
+      async () => {
+        try {
+          const r = await api.compressImages(paths);
+          const saved = r.bytesBefore - r.bytesAfter;
+          const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
+          if (r.failed.some((f) => f.error === "Cancelled")) {
+            showToast(`Compress stopped: ${plural(r.compressed + r.unchanged, "capture")} done`);
+          } else if (saved > 0) {
+            const pct = Math.round((saved / r.bytesBefore) * 100);
+            showToast(`Saved ${formatBytes(saved)} (${pct}%) on ${plural(r.compressed, "capture")}, pixels unchanged${failed}`);
+          } else if (!r.failed.length) {
+            showToast(paths.length === 1 ? "Already as small as it gets" : "Already as small as they get");
+          } else {
+            showToast(`Compress failed: ${r.failed[0].error}`);
+          }
+        } catch (e) {
+          fail("Compress")(e);
         }
-      } catch (e) {
-        fail("Compress")(e);
-      }
-    });
+      },
+      "compress",
+    );
   };
 
   const menuEntries = (): MenuEntry[] => {
@@ -606,7 +631,10 @@ export function Library() {
         icon: FileOutput,
         hint: mixed ? "screenshots or recordings, not both" : undefined,
         disabled: mixed,
-        submenu: formats.map((f) => ({ label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) })),
+        submenu: formats.flatMap((f, i): MenuEntry[] => [
+          ...(f.rare && !formats[i - 1]?.rare ? (["separator"] as const) : []),
+          { label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) },
+        ]),
       },
       {
         label: "Compress (no quality loss)",
@@ -827,7 +855,11 @@ export function Library() {
         <e.icon size={iconSize} strokeWidth={1.25} />
       )}
       {/* Lists and details show the length in words; the badge would cover their small pictures. */}
-      {e.overLimit && (view === "thumbs" || view === "small") && <span className="limit-badge">{e.overLimit}</span>}
+      {e.overLimit && (view === "thumbs" || view === "small") && (
+        <span className="limit-badge" title="Bigger than the tracker takes — right-click: Compress, or Export as JPEG">
+          {e.overLimit}
+        </span>
+      )}
       {e.videoMs !== undefined && (view === "thumbs" || view === "small") && (
         <span className="video-badge">
           <Play size={12} fill="currentColor" />
@@ -843,16 +875,18 @@ export function Library() {
         <button
           className="btn primary"
           onClick={() => api.startCapture("region").catch(fail("Capture"))}
-          title={settings ? `Capture an area (${prettyHotkey(settings.hotkeyRegion)})` : "Capture an area"}
+          title="Capture an area"
         >
           <Scan size={16} /> Capture area
+          {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyRegion)}</kbd>}
         </button>
         <button
           className="btn"
           onClick={() => api.startCapture("fullscreen").catch(fail("Capture"))}
-          title={settings ? `Capture the screen under the mouse (${prettyHotkey(settings.hotkeyFullscreen)})` : undefined}
+          title="Capture the whole screen under the mouse"
         >
-          <Monitor size={16} /> Full screen
+          <Monitor size={16} /> Capture screen
+          {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyFullscreen)}</kbd>}
         </button>
         {recording ? (
           <button className="btn rec-stop-btn" onClick={() => api.stopRecording().catch(fail("Stop"))} title="Stop and save the recording">
@@ -862,9 +896,10 @@ export function Library() {
           <button
             className="btn"
             onClick={() => api.startCapture("record-region").catch(fail("Record"))}
-            title={settings ? `Record an area of the screen (${prettyHotkey(settings.hotkeyRecord)})` : "Record an area"}
+            title="Record an area of the screen"
           >
-            <Video size={16} /> Record
+            <span className="rec-dot-mark" aria-hidden /> Record area
+            {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyRecord)}</kbd>}
           </button>
         )}
         <input
@@ -935,6 +970,7 @@ export function Library() {
                 </button>
               ))}
             <div className="nav-heading">Tickets</div>
+            {tickets.length === 0 && <div className="nav-hint">Type a ticket above to create one</div>}
             {tickets.map((t) => (
               <button
                 key={t.name}
@@ -1203,6 +1239,15 @@ export function Library() {
       {(busy || toast) && (
         <div className="toast">
           {busy ?? toast}
+          {busy && busyKind && (
+            <button
+              className="btn toast-cancel"
+              onClick={() => void api.cancelJob(busyKind)}
+              title="Stop here; files already written stay"
+            >
+              Cancel
+            </button>
+          )}
           {busy && progress !== null && (
             <>
               <span className="toast-pct">{progress}%</span>

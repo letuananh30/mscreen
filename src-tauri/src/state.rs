@@ -39,6 +39,8 @@ pub struct AppState {
     /// The library was hidden for a capture that then opened the editor or the player: closing that
     /// window brings the library back, as if the capture had happened on top of it.
     pub library_after_viewer: AtomicBool,
+    /// One cancellation flag per long job kind ("export", "compress", "cut"); a new job replaces it.
+    pub cancels: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -67,6 +69,7 @@ impl AppState {
             next_session: AtomicU64::new(1),
             notices: Mutex::new(Vec::new()),
             library_after_viewer: AtomicBool::new(false),
+            cancels: Mutex::new(std::collections::HashMap::new()),
         }
     }
 

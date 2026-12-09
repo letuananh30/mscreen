@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Arc;
 
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -25,6 +26,22 @@ fn checked(state: &AppState, path: &str) -> CmdResult<PathBuf> {
     let path = PathBuf::from(path);
     library::ensure_within(&state.root(), &path)?;
     Ok(path)
+}
+
+/// A fresh cancellation flag for this job kind; it replaces the previous job's flag.
+fn fresh_cancel(state: &AppState, kind: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    lock(&state.cancels).insert(kind.to_string(), flag.clone());
+    flag
+}
+
+/// Asks the running job of this kind ("export", "compress" or "cut") to stop. Work already written
+/// stays; the step underway is thrown away.
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>, kind: String) {
+    if let Some(flag) = lock(&state.cancels).get(&kind) {
+        flag.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The target of a raw-body upload, sent percent-encoded in the `x-path` header.
@@ -297,6 +314,7 @@ pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<Stri
     let quality = state.settings().export_quality;
     // "export-progress" carries the whole percent done, sent each time it goes up.
     let sent = AtomicU8::new(0);
+    let cancel = fresh_cancel(&state, "export");
     let report = convert::export_with_progress(
         &convert::locate_ffmpeg()?,
         &images,
@@ -309,6 +327,7 @@ pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<Stri
                 let _ = app.emit("export-progress", percent);
             }
         },
+        &cancel,
     );
     changed(&app);
     Ok(report)
@@ -348,7 +367,8 @@ pub fn list_exports(state: State<'_, AppState>) -> Vec<library::ExportItem> {
 #[tauri::command(async)]
 pub fn compress_images(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<CompressReport> {
     let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
-    Ok(convert::compress(&convert::locate_ffmpeg()?, &images))
+    let cancel = fresh_cancel(&state, "compress");
+    Ok(convert::compress(&convert::locate_ffmpeg()?, &images, &cancel))
 }
 
 #[tauri::command]
@@ -408,7 +428,8 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
     let ffmpeg = convert::locate_ffmpeg()?;
     let n = state.next_session.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let tmp = std::env::temp_dir().join(format!("mscreen-trim-{}-{n}.mp4", std::process::id()));
-    convert::keep_segments(&ffmpeg, &video, &keep, &tmp)?;
+    let cancel = fresh_cancel(&state, "cut");
+    convert::keep_segments(&ffmpeg, &video, &keep, &tmp, &cancel)?;
     let kept: u64 = convert::normalize_segments(&keep).iter().map(|(a, b)| b - a).sum();
     let duration = convert::probe_duration_ms(&ffmpeg, &tmp).unwrap_or(kept);
     let saved = library::add_video_variant(&video, &tmp, "edit", duration);

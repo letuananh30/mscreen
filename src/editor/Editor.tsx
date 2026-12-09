@@ -439,8 +439,8 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         onStyle={applyStyle}
         onUndo={hist.undo}
         onRedo={hist.redo}
+        zoomPct={Math.round(view.zoom * 100)}
         onCopy={() => void copy()}
-        onReveal={() => cap && void api.reveal(cap.path)}
         onLibrary={() => void backToLibrary()}
         onZoom={zoom}
         onCropApply={applyCrop}
@@ -508,14 +508,17 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         <span className="ticket-chip" title="The ticket this screenshot belongs to">
           {cap ? cap.ticket ?? "Inbox" : ""}
         </span>
-        <span className="muted">{cap ? fileName(cap.path) : ""}</span>
+        {cap && (
+          <button className="file-link" title="Show in folder" onClick={() => void api.reveal(cap.path)}>
+            {fileName(cap.path)}
+          </button>
+        )}
         <span className="spacer" />
         {image && (
           <span className="muted">
             {Math.round(bounds.width)} × {Math.round(bounds.height)}
           </span>
         )}
-        <span className="muted">{Math.round(view.zoom * 100)}%</span>
         <span className={`save-state ${saveState}`}>{SAVE_LABEL[saveState]}</span>
       </div>
     </div>

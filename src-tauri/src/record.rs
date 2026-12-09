@@ -228,6 +228,11 @@ fn spawn_grabber(
 }
 
 impl Recording {
+    /// Size of the video written so far; the saved file adds the sound on top at stop.
+    pub fn video_bytes(&self) -> u64 {
+        fs::metadata(&self.video).map_or(0, |m| m.len())
+    }
+
     /// Starts the audio first, so it surely covers the first video frame, then FFmpeg; returns once the
     /// first frame has been grabbed, or with FFmpeg's reason for failing.
     pub fn start(ffmpeg: &Path, options: &Options, work: PathBuf) -> Result<Self> {

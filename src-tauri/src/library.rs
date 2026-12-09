@@ -260,12 +260,12 @@ fn retag_stem(stem: &str, from: Option<&str>, to: Option<&str>) -> String {
     }
 }
 
-/// Writes the capture's ticket, time, window, app and caption into its PNG.
+/// Writes the capture's ticket, time and caption into its PNG. The source window and app stay in the
+/// sidecar only: window titles name documents and mail subjects, and the PNG is what leaves the
+/// machine. The empty values scrub the fields that older versions wrote.
 fn tag_png(image: &Path, png: &[u8], doc: &CaptureDoc) -> Vec<u8> {
     let ticket = ticket_of(image).unwrap_or_default();
     let caption = doc.extra.get("caption").and_then(Value::as_str).unwrap_or_default();
-    let window = doc.source.window_title.as_deref().unwrap_or_default();
-    let app = doc.source.app_name.as_deref().unwrap_or_default();
     crate::pngtext::write(
         png,
         &[
@@ -273,10 +273,39 @@ fn tag_png(image: &Path, png: &[u8], doc: &CaptureDoc) -> Vec<u8> {
             ("Creation Time", &doc.captured_at),
             ("Description", caption),
             ("Software", "mscreen"),
-            ("mscreen:window", window),
-            ("mscreen:app", app),
+            ("mscreen:window", ""),
+            ("mscreen:app", ""),
         ],
     )
+}
+
+/// PNG text keys older versions wrote; no longer written, and scrubbed from existing files once.
+const WINDOW_TAG_KEYS: [&str; 2] = ["mscreen:window", "mscreen:app"];
+
+/// Removes the source-window fields from every PNG under `root` (captures, originals and exports):
+/// they named window titles invisibly in files that get attached to tickets. Returns how many
+/// files were rewritten.
+pub fn strip_window_tags(root: &Path) -> usize {
+    fn walk(dir: &Path, hits: &mut usize) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, hits);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+                let Ok(png) = fs::read(&path) else { continue };
+                if crate::pngtext::read(&png).iter().any(|(k, _)| WINDOW_TAG_KEYS.contains(&k.as_str())) {
+                    let scrub: Vec<(&str, &str)> = WINDOW_TAG_KEYS.iter().map(|k| (*k, "")).collect();
+                    if write_atomic(&path, &crate::pngtext::write(&png, &scrub)).is_ok() {
+                        *hits += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut hits = 0;
+    walk(root, &mut hits);
+    hits
 }
 
 /// Rewrites the text fields of a capture's PNG from its sidecar, after a move or a rename.
@@ -870,6 +899,23 @@ mod tests {
     }
 
     #[test]
+    fn strip_window_tags_scrubs_older_pngs_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = create_capture(tmp.path(), Some("AX-1"), &img(8, 8), src("Chrome"), when(9)).unwrap();
+        // An older version's file: the window fields written back in.
+        let old = crate::pngtext::write(
+            &fs::read(&path).unwrap(),
+            &[("mscreen:window", "Salary review - Outlook"), ("mscreen:app", "Outlook")],
+        );
+        fs::write(&path, old).unwrap();
+        assert_eq!(strip_window_tags(tmp.path()), 1);
+        assert_eq!(strip_window_tags(tmp.path()), 0, "a clean library is left alone");
+        let fields = crate::pngtext::read(&fs::read(&path).unwrap());
+        assert!(fields.iter().all(|(k, _)| k != "mscreen:window" && k != "mscreen:app"));
+        assert!(fields.contains(&("Title".into(), "AX-1".into())), "the ticket stays");
+    }
+
+    #[test]
     fn sanitize_ticket_makes_safe_folder_names() {
         assert_eq!(sanitize_ticket("  AX-1234 "), "AX-1234");
         assert_eq!(sanitize_ticket("a/b:c*d"), "a-b-c-d");
@@ -894,7 +940,7 @@ mod tests {
         assert!(!f.original.starts_with(tmp.path().join("AX-1")), "the original stays out of the ticket folder");
         let fields = crate::pngtext::read(&fs::read(&path).unwrap());
         assert!(fields.contains(&("Title".into(), "AX-1".into())));
-        assert!(fields.contains(&("mscreen:window".into(), "Chrome".into())));
+        assert!(fields.iter().all(|(k, _)| k != "mscreen:window" && k != "mscreen:app"), "window stays out of the PNG");
         let loaded = load(&path).unwrap();
         assert_eq!((loaded.width, loaded.height), (40, 30));
         assert_eq!(loaded.doc.source.window_title.as_deref(), Some("Chrome"));

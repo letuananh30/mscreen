@@ -23,7 +23,12 @@ export function RecorderBar() {
   useEffect(() => {
     void api.recordingStatus().then(setStatus);
     const t = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(t);
+    // The size grows as FFmpeg writes; once a second is fresh enough to act on.
+    const s = window.setInterval(() => void api.recordingStatus().then(setStatus), 1000);
+    return () => {
+      window.clearInterval(t);
+      window.clearInterval(s);
+    };
   }, []);
 
   const stop = () => {
@@ -44,6 +49,7 @@ export function RecorderBar() {
 
   const elapsed = status?.active ? Math.max(0, now - status.startedMs) : 0;
   const warnings = status?.warnings ?? [];
+  const overLimit = !!status && status.limitMb > 0 && status.bytes > status.limitMb * 1024 * 1024;
 
   return (
     <div className="rec-bar" data-tauri-drag-region>
@@ -51,6 +57,19 @@ export function RecorderBar() {
       <span className="rec-time" data-tauri-drag-region>
         {clock(elapsed)}
       </span>
+      {!!status?.bytes && (
+        <span
+          className={`rec-size${overLimit ? " over" : ""}`}
+          title={
+            overLimit
+              ? `Bigger than the tracker takes (${status.limitMb} MB)`
+              : "Video size so far; the sound is added at stop"
+          }
+          data-tauri-drag-region
+        >
+          {(status.bytes / 1048576).toFixed(1)} MB
+        </span>
+      )}
       <span
         className={`rec-src${status?.microphone ? " on" : ""}`}
         title={status?.microphone ? "Recording the microphone" : "Microphone off"}

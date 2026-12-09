@@ -15,6 +15,35 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* The hotkey printed on the button teaches the faster path at every glance. */
+.btn-kbd {
+  margin-left: 2px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.btn.primary .btn-kbd {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--on-accent);
+}
+/* The recording convention: a red dot says it before the words do. */
+.rec-dot-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+/* A narrow window drops the hints, never the buttons. */
+@media (max-width: 880px) {
+  .lib-header .btn-kbd {
+    display: none;
+  }
+}
+
 .search {
   flex: 1;
   max-width: 420px;
@@ -185,6 +214,12 @@
   font-size: 13px;
 }
 
+/* Teaches where tickets come from, only while there are none. */
+.nav-hint {
+  padding: 2px 8px 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
 .nav-heading {
   display: flex;
   align-items: center;

@@ -74,7 +74,7 @@ function HotkeyField({ value, onChange }: { value: string; onChange(v: string): 
         onKeyDown={recording ? record : undefined}
         onKeyUp={recording ? (e) => e.code === "PrintScreen" && record(e) : undefined}
       >
-        {recording ? "Press the keys" : "Record"}
+        {recording ? "Press the keys" : "Set key"}
       </button>
     </div>
   );

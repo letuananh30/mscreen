@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
@@ -15,6 +15,9 @@ use crate::library::{files_for, is_video, write_atomic, Result};
 
 const FFMPEG_EXE: &str = "ffmpeg.exe";
 const MAX_WORKERS: usize = 4;
+
+/// The error a job stopped by [`cancel`] reports; the UI tells it apart from a real failure.
+pub const CANCELLED: &str = "Cancelled";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -314,8 +317,15 @@ fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str]) -> Resu
 }
 
 /// `run_ffmpeg`, telling `on_share` how far into a video FFmpeg is (0.0-1.0). Images, and videos whose
-/// length cannot be read, run without reports.
-fn run_ffmpeg_reporting(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str], on_share: &dyn Fn(f64)) -> Result<()> {
+/// length cannot be read, run without reports. `cancel` kills FFmpeg mid-encode and cleans up.
+fn run_ffmpeg_reporting(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    args: &[&str],
+    on_share: &dyn Fn(f64),
+    cancel: &AtomicBool,
+) -> Result<()> {
     let total_ms = if is_video(input) { probe_duration_ms(ffmpeg, input).ok().filter(|ms| *ms > 0) } else { None };
     let Some(total_ms) = total_ms else {
         return run_ffmpeg(ffmpeg, input, output, args);
@@ -339,6 +349,11 @@ fn run_ffmpeg_reporting(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str
     });
     if let Some(stdout) = child.stdout.take() {
         for line in BufReader::new(stdout).lines().map_while(std::io::Result::ok) {
+            // FFmpeg writes progress every few hundred milliseconds, so this also polls the flag.
+            if cancel.load(Ordering::SeqCst) {
+                let _ = child.kill();
+                break;
+            }
             // "out_time_us=12345678"; FFmpeg's "out_time_ms" is in microseconds too.
             let us = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="));
             if let Some(us) = us.and_then(|v| v.trim().parse::<u64>().ok()) {
@@ -348,6 +363,10 @@ fn run_ffmpeg_reporting(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str
     }
     let status = child.wait().map_err(|e| format!("FFmpeg did not finish: {e}"))?;
     let stderr = stderr.join().unwrap_or_default();
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(output);
+        return Err(CANCELLED.into());
+    }
     if status.success() && output.is_file() {
         return Ok(());
     }
@@ -392,7 +411,7 @@ pub fn export(
     quality: u8,
     dest_for: impl Fn(&Path) -> PathBuf + Sync,
 ) -> ExportReport {
-    export_with_progress(ffmpeg, images, format, quality, dest_for, |_| {})
+    export_with_progress(ffmpeg, images, format, quality, dest_for, |_| {}, &AtomicBool::new(false))
 }
 
 /// `export`, telling `progress` the share of the work done so far (0.0-1.0): every file counts the
@@ -404,6 +423,7 @@ pub fn export_with_progress(
     quality: u8,
     dest_for: impl Fn(&Path) -> PathBuf + Sync,
     progress: impl Fn(f64) + Sync,
+    cancel: &AtomicBool,
 ) -> ExportReport {
     let args = format.ffmpeg_args(quality);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -419,7 +439,11 @@ pub fn export_with_progress(
     };
     let indexed: Vec<(usize, &PathBuf)> = images.iter().enumerate().collect();
     let results = for_each_parallel(&indexed, |&(i, image)| {
-        let result = export_one(ffmpeg, image, format, quality, &args, &dest_for, &reserved, &|share| report_share(i, share));
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Failure { path: image.to_string_lossy().to_string(), error: CANCELLED.into() });
+        }
+        let result =
+            export_one(ffmpeg, image, format, quality, &args, &dest_for, &reserved, &|share| report_share(i, share), cancel);
         report_share(i, 1.0);
         result
     });
@@ -443,6 +467,7 @@ fn export_one(
     dest_for: &(impl Fn(&Path) -> PathBuf + Sync),
     reserved: &Mutex<Vec<PathBuf>>,
     on_share: &dyn Fn(f64),
+    cancel: &AtomicBool,
 ) -> std::result::Result<String, Failure> {
     let fail = |error: String| Failure { path: image.to_string_lossy().to_string(), error };
     let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -481,7 +506,7 @@ fn export_one(
         // Already in that format: copy it byte for byte rather than re-encoding.
         ExportFormat::Png => copy(),
         ExportFormat::Mp4 if !reencode => copy(),
-        _ => run_ffmpeg_reporting(ffmpeg, image, &target, args, on_share).and_then(|()| {
+        _ => run_ffmpeg_reporting(ffmpeg, image, &target, args, on_share, cancel).and_then(|()| {
             // A recording that is already compact can come out bigger: keep its own stream then.
             let len = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
             match format {
@@ -515,9 +540,14 @@ fn compress_png(ffmpeg: &Path, file: &Path, scratch: &Path) -> Result<(u64, u64)
     if decode_rgba(&before)? != decode_rgba(&after)? {
         return Err(format!("FFmpeg changed the pixels of {}; left it untouched", file.display()));
     }
-    // FFmpeg drops the text fields (ticket, time, window, caption): put them back.
+    // FFmpeg drops the text fields (ticket, time, caption): put them back. The window fields older
+    // versions wrote stay dropped.
     let fields = crate::pngtext::read(&before);
-    let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let fields: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .filter(|(k, _)| *k != "mscreen:window" && *k != "mscreen:app")
+        .collect();
     let after = if fields.is_empty() { after } else { crate::pngtext::write(&after, &fields) };
     if after.len() >= before.len() {
         return Ok((size(&before), size(&before)));
@@ -530,10 +560,13 @@ fn compress_png(ffmpeg: &Path, file: &Path, scratch: &Path) -> Result<(u64, u64)
 }
 
 /// Losslessly shrinks each capture's image and its untouched original.
-pub fn compress(ffmpeg: &Path, images: &[PathBuf]) -> CompressReport {
+pub fn compress(ffmpeg: &Path, images: &[PathBuf], cancel: &AtomicBool) -> CompressReport {
     let scratch_dir = std::env::temp_dir();
     let counter = AtomicUsize::new(0);
     let results = for_each_parallel(images, |image| {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Failure { path: image.to_string_lossy().to_string(), error: CANCELLED.into() });
+        }
         let f = files_for(image);
         let mut sizes = (0u64, 0u64);
         // Lossless PNG optimisation only: a recording is already compressed video.
@@ -640,7 +673,7 @@ pub fn segments_graph(segments: &[(u64, u64)], audio: bool) -> String {
 
 /// Keeps the given parts of a video, in order, and drops the rest. Re-encoded, so every cut lands on
 /// the exact frame rather than the nearest keyframe.
-pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], output: &Path) -> Result<()> {
+pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], output: &Path, cancel: &AtomicBool) -> Result<()> {
     let segments = normalize_segments(segments);
     if segments.is_empty() {
         return Err("Nothing would be left of the video".into());
@@ -657,12 +690,39 @@ pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], outpu
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let out = cmd.output().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
-    if out.status.success() && output.is_file() {
+    let mut child = cmd.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    crate::jobs::tie_to_app(&child);
+    // Drained on its own thread so a full stderr pipe can never stall FFmpeg.
+    let mut stderr_pipe = child.stderr.take();
+    let stderr = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let bail = |mut child: std::process::Child, error: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_file(output);
+        Err(error)
+    };
+    let status = loop {
+        if cancel.load(Ordering::SeqCst) {
+            return bail(child, CANCELLED.into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(std::time::Duration::from_millis(150)),
+            Err(e) => return bail(child, format!("FFmpeg did not finish: {e}")),
+        }
+    };
+    let stderr = stderr.join().unwrap_or_default();
+    if status.success() && output.is_file() {
         return Ok(());
     }
     let _ = fs::remove_file(output);
-    Err(format!("FFmpeg could not cut {}: {}", input.display(), last_line(&out.stderr)))
+    Err(format!("FFmpeg could not cut {}: {}", input.display(), last_line(&stderr)))
 }
 
 #[cfg(test)]
@@ -735,11 +795,11 @@ mod tests {
 
         // Keep 0-0.5 s and 1.5-3 s: the middle second is cut out.
         let cut = tmp.path().join("cut.mp4");
-        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], &cut).unwrap();
+        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], &cut, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1900..2150).contains(&ms), "cut to {ms} ms");
         assert!(has_audio(&ffmpeg, &cut));
-        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], &cut).is_err());
+        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], &cut, &AtomicBool::new(false)).is_err());
 
         // A silent video is cut without an audio branch in the graph.
         let silent = tmp.path().join("silent.mp4");
@@ -750,7 +810,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(ok.success() && !has_audio(&ffmpeg, &silent));
-        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], &cut).unwrap();
+        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], &cut, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1100..1300).contains(&ms), "silent cut to {ms} ms");
     }
@@ -847,9 +907,15 @@ mod tests {
         assert!(ok.success());
         let seen = Mutex::new(Vec::new());
         let out = tmp.path().join("out");
-        let report = export_with_progress(&ffmpeg, &[video.clone(), video.clone()], ExportFormat::Mp4, 40, |_| out.clone(), |s| {
-            seen.lock().unwrap().push(s)
-        });
+        let report = export_with_progress(
+            &ffmpeg,
+            &[video.clone(), video.clone()],
+            ExportFormat::Mp4,
+            40,
+            |_| out.clone(),
+            |s| seen.lock().unwrap().push(s),
+            &AtomicBool::new(false),
+        );
         assert!(report.failed.is_empty() && report.written.len() == 2, "{report:?}");
         let seen = seen.into_inner().unwrap();
         assert!(seen.iter().any(|s| *s > 0.0 && *s < 1.0), "no report from inside a video: {seen:?}");
@@ -883,7 +949,7 @@ mod tests {
         let original_pixels = decode_rgba(&fs::read(&image).unwrap()).unwrap();
         let modified = fs::metadata(&image).unwrap().modified().unwrap();
 
-        let report = compress(&ffmpeg, std::slice::from_ref(&image));
+        let report = compress(&ffmpeg, std::slice::from_ref(&image), &AtomicBool::new(false));
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         assert_eq!(report.compressed, 1);
         assert!(report.bytes_after < report.bytes_before);
@@ -891,7 +957,7 @@ mod tests {
         assert_eq!(fs::metadata(&image).unwrap().modified().unwrap(), modified);
 
         // A second pass finds nothing more to gain and leaves the file alone.
-        let again = compress(&ffmpeg, std::slice::from_ref(&image));
+        let again = compress(&ffmpeg, std::slice::from_ref(&image), &AtomicBool::new(false));
         assert_eq!((again.compressed, again.unchanged), (0, 1));
     }
 

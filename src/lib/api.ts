@@ -71,6 +71,8 @@ export interface Api {
   exportImages(paths: string[], format: ExportFormat): Promise<ExportReport>;
   listExports(): Promise<ExportItem[]>;
   compressImages(paths: string[]): Promise<CompressReport>;
+  /** Stops the running job of this kind; what is already written stays. */
+  cancelJob(kind: "export" | "compress" | "cut"): Promise<void>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings, moveExisting?: boolean): Promise<Settings>;
   setHotkeysPaused(paused: boolean): Promise<void>;
@@ -154,6 +156,7 @@ function createTauriApi(): Api {
     exportImages: (paths, format) => invoke<ExportReport>("export_images", { paths, format }),
     listExports: () => invoke<ExportItem[]>("list_exports"),
     compressImages: (paths) => invoke<CompressReport>("compress_images", { paths }),
+    cancelJob: (kind) => invoke("cancel_job", { kind }),
     getSettings: () => invoke<Settings>("get_settings"),
     saveSettings: (settings, moveExisting = false) => invoke<Settings>("save_settings", { settings, moveExisting }),
     setHotkeysPaused: (paused) => invoke("set_hotkeys_paused", { paused }),

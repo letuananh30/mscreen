@@ -10,7 +10,7 @@ export interface MenuItem {
   /** Shown greyed out, e.g. an action that needs exactly one capture. */
   disabled?: boolean;
   onSelect?(): void;
-  submenu?: MenuItem[];
+  submenu?: MenuEntry[];
 }
 
 export type MenuEntry = MenuItem | "separator";

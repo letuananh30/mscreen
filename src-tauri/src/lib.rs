@@ -60,6 +60,9 @@ pub fn run() {
             }
             let theme = settings.theme;
             let take_over_win_shift_s = settings.take_over_win_shift_s;
+            let show_capture_hint = !settings.seen_capture_hint;
+            let strip_window_tags = !settings.window_tags_stripped;
+            let capture_key = settings.hotkey_region.replace("PrintScreen", "PrtScn");
             app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir, window_state_path));
             windows::apply_theme(&handle, theme);
 
@@ -68,6 +71,32 @@ pub fn run() {
             snip_key::set(&handle, take_over_win_shift_s);
             let recover = handle.clone();
             std::thread::spawn(move || flow::recover_recordings(&recover));
+            // The first launch says how to start; after that the hint never comes back.
+            if show_capture_hint {
+                flow::notify(&handle, &format!("Press {capture_key} to capture an area · Right-click the tray icon for settings"));
+                let state = handle.state::<AppState>();
+                let mut next = state.settings();
+                next.seen_capture_hint = true;
+                if settings::save(&state.settings_path, &next).is_ok() {
+                    *state::lock(&state.settings) = next;
+                }
+            }
+            // Older versions wrote the source window title into every PNG; scrub them once.
+            if strip_window_tags {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    let state = h.state::<AppState>();
+                    let n = library::strip_window_tags(&state.root());
+                    if n > 0 {
+                        eprintln!("mscreen: removed source-window names from {n} PNGs");
+                    }
+                    let mut next = state.settings();
+                    next.window_tags_stripped = true;
+                    if settings::save(&state.settings_path, &next).is_ok() {
+                        *state::lock(&state.settings) = next;
+                    }
+                });
+            }
             if !std::env::args().any(|a| a == MINIMIZED_ARG) {
                 windows::show_library(&handle);
             }
@@ -129,6 +158,7 @@ pub fn run() {
             commands::list_microphones,
             commands::cut_video,
             commands::compress_images,
+            commands::cancel_job,
             commands::overlay_info,
             commands::overlay_finish,
             commands::take_notices,

@@ -147,6 +147,10 @@ export interface RecordingStatus {
   warnings: string[];
   /** Where the recording will be saved; null is the Inbox. */
   ticket: string | null;
+  /** Video written so far, in bytes. */
+  bytes: number;
+  /** The tracker's attachment limit from settings; 0 is off. */
+  limitMb: number;
 }
 
 export interface Failure {
@@ -213,6 +217,10 @@ export interface Settings {
   attachmentLimitMb: number;
   /** Win+Shift+S opens mscreen's area capture instead of Snipping Tool. */
   takeOverWinShiftS: boolean;
+  /** The first-run hint ("press X to capture") was shown; it never comes back. */
+  seenCaptureHint: boolean;
+  /** Older versions wrote the source window into every PNG; the one-time cleanup ran. */
+  windowTagsStripped: boolean;
 }
 
 export type ThemePref = "system" | "light" | "dark";

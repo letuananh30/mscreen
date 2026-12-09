@@ -73,6 +73,10 @@ pub struct RecordingStatus {
     pub warnings: Vec<String>,
     /// Where the recording will be saved; None is the Inbox.
     pub ticket: Option<String>,
+    /// Video written so far, in bytes; the bar turns it into the number the user acts on.
+    pub bytes: u64,
+    /// The tracker's attachment limit from settings, so the bar can warn; 0 is off.
+    pub limit_mb: u32,
 }
 
 /// Where a capture was started from; menus and our own window need a moment to disappear.
@@ -350,6 +354,8 @@ pub fn recording_status(app: &AppHandle) -> RecordingStatus {
             system_audio: a.system_audio,
             warnings: a.recording.warnings.clone(),
             ticket: a.ticket.clone(),
+            bytes: a.recording.video_bytes(),
+            limit_mb: state.settings().attachment_limit_mb,
         },
         None => RecordingStatus::default(),
     }

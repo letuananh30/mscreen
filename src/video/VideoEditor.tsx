@@ -246,7 +246,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
       showToast(`Saved ${fileName(next)}; the original is kept`);
       setPath(next);
     } catch (e) {
-      showToast(`Saving failed: ${e}`);
+      showToast(String(e).includes("Cancelled") ? "Save stopped; the original is untouched" : `Saving failed: ${e}`);
     } finally {
       setSaving(false);
     }
@@ -367,11 +367,16 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           onClick={() => setActualSize((a) => !a)}
           title={actualSize ? "Fit the recording to the window (0)" : "Show at 100%: one recorded pixel per screen pixel (0)"}
         >
-          {actualSize ? "Fit" : "100%"}
+          {actualSize ? "100%" : "Fit"}
         </button>
         <button className="icon-btn" onClick={() => void api.reveal(path)} title="Show in folder">
           <FolderOpen size={18} />
         </button>
+        {saving && (
+          <button className="btn" onClick={() => void api.cancelJob("cut")} title="Stop saving; the original is untouched">
+            Cancel
+          </button>
+        )}
         <button
           className="btn primary"
           disabled={removed.length === 0 || saving}
@@ -439,7 +444,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           <span className="video-keep muted">
             {removed.length
               ? `Keeping ${stamp(keptLength)} of ${stamp(duration)} · ${removed.length} ${removed.length === 1 ? "cut" : "cuts"}`
-              : "Drag on the timeline to select a part to cut"}
+              : "Drag on the timeline to select a part to cut · ←/→ steps a frame · I and O set the edges"}
           </span>
         </div>
 

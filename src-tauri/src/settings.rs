@@ -45,6 +45,10 @@ pub struct Settings {
     pub attachment_limit_mb: u32,
     /// Win+Shift+S opens mscreen's area capture instead of Snipping Tool.
     pub take_over_win_shift_s: bool,
+    /// The first-run hint ("press X to capture") was shown; it never comes back.
+    pub seen_capture_hint: bool,
+    /// Older versions wrote the source window into every PNG; the one-time cleanup ran.
+    pub window_tags_stripped: bool,
 }
 
 /// An unknown theme in a hand-edited file resets only the theme, not every other setting.
@@ -75,6 +79,8 @@ impl Default for Settings {
             hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
             attachment_limit_mb: 10,
             take_over_win_shift_s: false,
+            seen_capture_hint: false,
+            window_tags_stripped: false,
         }
     }
 }
