@@ -261,9 +261,18 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                   <HotkeyField value={draft.hotkeyRecord} onChange={(v) => set("hotkeyRecord", v)} />
                 </label>
                 {status?.record && <p className="hint error">{status.record}</p>}
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={draft.takeOverWinShiftS}
+                    onChange={(e) => set("takeOverWinShiftS", e.target.checked)}
+                  />
+                  Win+Shift+S captures an area with mscreen instead of Snipping Tool
+                </label>
                 <p className="hint">
-                  If PrtScn does nothing, Windows may be using it for Snipping Tool: Settings → Accessibility → Keyboard
-                  → turn off “Use the Print screen key to open screen capture”.
+                  Turn this on when the screenshot key opens Snipping Tool anyway: keyboard software such as Logi
+                  Options+ turns that key into Win+Shift+S. If PrtScn does nothing, Windows may be using it for Snipping
+                  Tool: Settings → Accessibility → Keyboard → turn off “Use the Print screen key to open screen capture”.
                 </p>
               </section>
             )}

@@ -43,6 +43,8 @@ pub struct Settings {
     pub hotkey_region_copy: String,
     /// The largest attachment the ticket tracker takes, in MB; larger files are flagged. 0 turns it off.
     pub attachment_limit_mb: u32,
+    /// Win+Shift+S opens mscreen's area capture instead of Snipping Tool.
+    pub take_over_win_shift_s: bool,
 }
 
 /// An unknown theme in a hand-edited file resets only the theme, not every other setting.
@@ -72,6 +74,7 @@ impl Default for Settings {
             confirm_delete: true,
             hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
             attachment_limit_mb: 10,
+            take_over_win_shift_s: false,
         }
     }
 }

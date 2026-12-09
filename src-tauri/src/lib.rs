@@ -5,6 +5,7 @@ mod convert;
 mod dragout;
 mod flow;
 mod hotkeys;
+mod snip_key;
 mod jobs;
 mod library;
 mod pngtext;
@@ -58,11 +59,13 @@ pub fn run() {
                 eprintln!("mscreen: moved {moved} originals out of the ticket folders");
             }
             let theme = settings.theme;
+            let take_over_win_shift_s = settings.take_over_win_shift_s;
             app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir, window_state_path));
             windows::apply_theme(&handle, theme);
 
             tray::create(&handle)?;
             hotkeys::apply(&handle);
+            snip_key::set(&handle, take_over_win_shift_s);
             let recover = handle.clone();
             std::thread::spawn(move || flow::recover_recordings(&recover));
             if !std::env::args().any(|a| a == MINIMIZED_ARG) {

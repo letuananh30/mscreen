@@ -234,6 +234,9 @@ pub fn save_settings(
     if hotkeys_changed {
         hotkeys::apply(&app);
     }
+    if saved.take_over_win_shift_s != prev.take_over_win_shift_s {
+        crate::snip_key::set(&app, saved.take_over_win_shift_s);
+    }
     if saved.library_root != prev.library_root {
         changed(&app);
     }

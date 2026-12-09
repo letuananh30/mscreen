@@ -211,6 +211,8 @@ export interface Settings {
   hotkeyRegionCopy: string;
   /** Largest attachment the ticket tracker takes, in MB; 0 turns the warning off. */
   attachmentLimitMb: number;
+  /** Win+Shift+S opens mscreen's area capture instead of Snipping Tool. */
+  takeOverWinShiftS: boolean;
 }
 
 export type ThemePref = "system" | "light" | "dark";

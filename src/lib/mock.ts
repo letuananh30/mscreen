@@ -141,6 +141,7 @@ export function createMockApi(): Api {
     confirmDelete: true,
     hotkeyRegionCopy: "Ctrl+Shift+PrintScreen",
     attachmentLimitMb: 10,
+    takeOverWinShiftS: false,
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
 
