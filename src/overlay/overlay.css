@@ -70,6 +70,14 @@
   color: #fff;
   pointer-events: none;
 }
+.overlay-target {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+}
+.overlay-target b {
+  color: #93c5fd;
+}
 .overlay-hint.error {
   top: auto;
   bottom: 16px;

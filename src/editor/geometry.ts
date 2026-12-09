@@ -67,6 +67,7 @@ export function isTooSmall(s: Shape): boolean {
     case "ellipse":
     case "highlight":
     case "pixelate":
+    case "redact":
       return s.width < 3 || s.height < 3;
     default:
       return false;

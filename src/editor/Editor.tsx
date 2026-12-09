@@ -3,10 +3,11 @@ import type Konva from "konva";
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
+import { useNotices } from "../lib/notices";
 import { useRevealWhen } from "../lib/reveal";
 import type { LoadedCapture, Rect, Shape, ToolId } from "../types";
 import { EditorStage, zoomAround, type DocState, type View } from "./EditorStage";
-import { canvasToPng, renderLayer } from "./exportPng";
+import { CAPTION_FONT, canvasToPng, captionLayout, renderLayer, withCaption } from "./exportPng";
 import { intersect, roundRect, translateShape } from "./geometry";
 import { useHistory } from "./history";
 import { loadStyle, restyle, saveStyle, type StyleState } from "./style";
@@ -52,7 +53,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const [cap, setCap] = useState<LoadedCapture | null>(null);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const hist = useHistory<DocState>({ shapes: [], crop: null });
+  const hist = useHistory<DocState>({ shapes: [], crop: null, caption: "", captionOnImage: false });
   const doc = hist.present;
   const [tool, setTool] = useState<ToolId>("arrow");
   const [style, setStyle] = useState<StyleState>(loadStyle);
@@ -63,6 +64,8 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const [spaceDown, setSpaceDown] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [toast, setToast] = useState<string | null>(null);
+  /** The caption as typed; it goes into the history (and the file) when the field loses focus. */
+  const [captionDraft, setCaptionDraft] = useState("");
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
@@ -91,14 +94,17 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const showToast = (msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2000);
+    toastTimer.current = window.setTimeout(() => setToast(null), msg.length > 60 ? 5000 : 2000);
   };
+  useNotices(showToast);
 
   const exportCurrent = async () => {
     const stage = stageRef.current;
     const layer = contentRef.current;
     if (!stage || !layer) throw new Error("Editor is not ready");
-    return canvasToPng(renderLayer(stage, layer, roundRect(latest.current.bounds)));
+    const { doc: d, bounds: b } = latest.current;
+    const canvas = renderLayer(stage, layer, roundRect(b));
+    return canvasToPng(d.captionOnImage ? withCaption(canvas, d.caption) : canvas);
   };
 
   const doSave = () => {
@@ -109,7 +115,8 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
       setSaveState("saving");
       try {
         const png = await exportCurrent();
-        await api.saveCapture(c.path, { ...c.doc, shapes: d.shapes, crop: d.crop }, png);
+        const doc = { ...c.doc, shapes: d.shapes, crop: d.crop, caption: d.caption, captionOnImage: d.captionOnImage };
+        await api.saveCapture(c.path, doc, png);
         saveFailing.current = false;
         setSaveState(dirty.current ? "dirty" : "saved");
       } catch (e) {
@@ -145,7 +152,13 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         if (cancelled) return;
         setCap(c);
         setImage(img);
-        hist.reset({ shapes: c.doc.shapes, crop: c.doc.crop });
+        hist.reset({
+          shapes: c.doc.shapes,
+          crop: c.doc.crop,
+          caption: c.doc.caption ?? "",
+          captionOnImage: c.doc.captionOnImage ?? false,
+        });
+        setCaptionDraft(c.doc.caption ?? "");
         setSelectedId(null);
         setCropDraft(null);
         setTool((t) => (t === "crop" ? "arrow" : t));
@@ -343,6 +356,14 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     setSelectedId(null);
   };
 
+  const commitCaption = () => {
+    const caption = captionDraft.trim();
+    hist.commit((d) => (d.caption === caption ? d : { ...d, caption }));
+  };
+
+  // Undo and redo can change the caption under the field.
+  useEffect(() => setCaptionDraft(doc.caption), [doc.caption]);
+
   const nudge = (dx: number, dy: number) => {
     if (!selectedId) return;
     hist.commit((d) => ({ ...d, shapes: d.shapes.map((s) => (s.id === selectedId ? translateShape(s, dx, dy) : s)) }));
@@ -448,10 +469,45 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         ) : (
           <div className="placeholder">{loadError ?? (path ? "Loading" : "No image selected")}</div>
         )}
+        {image && cap && doc.captionOnImage && doc.caption && !cropDraft && (
+          <CaptionPreview caption={doc.caption} bounds={bounds} view={view} />
+        )}
         {toast && <div className="toast">{toast}</div>}
       </div>
+      {cap && (
+        <div className="caption-bar">
+          <input
+            className="caption-input"
+            value={captionDraft}
+            placeholder="Caption: what this screenshot shows (saved in the file)"
+            onChange={(e) => setCaptionDraft(e.target.value)}
+            onBlur={commitCaption}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") {
+                setCaptionDraft(doc.caption);
+                e.currentTarget.blur();
+              }
+            }}
+          />
+          <label className="check" title="Draw the caption in a strip under the screenshot when it is saved or copied">
+            <input
+              type="checkbox"
+              checked={doc.captionOnImage}
+              onChange={(e) => {
+                const on = e.target.checked;
+                const caption = captionDraft.trim();
+                hist.commit((d) => ({ ...d, caption, captionOnImage: on }));
+              }}
+            />
+            <span>Show under the screenshot</span>
+          </label>
+        </div>
+      )}
       <div className="statusbar">
-        <span className="ticket-chip">{cap ? cap.ticket ?? "Inbox" : ""}</span>
+        <span className="ticket-chip" title="The ticket this screenshot belongs to">
+          {cap ? cap.ticket ?? "Inbox" : ""}
+        </span>
         <span className="muted">{cap ? fileName(cap.path) : ""}</span>
         <span className="spacer" />
         {image && (
@@ -462,6 +518,28 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         <span className="muted">{Math.round(view.zoom * 100)}%</span>
         <span className={`save-state ${saveState}`}>{SAVE_LABEL[saveState]}</span>
       </div>
+    </div>
+  );
+}
+
+/** What the caption strip will look like, drawn under the image at the current zoom. */
+function CaptionPreview({ caption, bounds, view }: { caption: string; bounds: Rect; view: View }) {
+  const { fontSize, pad, lineHeight } = captionLayout(Math.round(bounds.width));
+  const z = view.zoom;
+  return (
+    <div
+      className="caption-preview"
+      style={{
+        left: view.x + bounds.x * z,
+        top: view.y + (bounds.y + bounds.height) * z,
+        width: bounds.width * z,
+        padding: pad * z,
+        fontSize: fontSize * z,
+        lineHeight: `${lineHeight * z}px`,
+        fontFamily: CAPTION_FONT,
+      }}
+    >
+      {caption}
     </div>
   );
 }

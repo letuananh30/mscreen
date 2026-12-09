@@ -31,7 +31,8 @@ export type AppEvent =
   | "export-progress"
   | "capture-renamed"
   | "board-open"
-  | "board-saved";
+  | "board-saved"
+  | "notice";
 
 /** Payload of "capture-renamed": an open editor or player follows its file to the new name. */
 export interface Renamed {
@@ -39,7 +40,7 @@ export interface Renamed {
   to: string;
 }
 
-export type CaptureKind = "region" | "fullscreen" | "record-region" | "record-fullscreen";
+export type CaptureKind = "region" | "region-copy" | "fullscreen" | "record-region" | "record-fullscreen";
 
 /** Payload of "capture-saved": the editor rewrote one image, so only that card needs refreshing. */
 export interface CaptureSaved {
@@ -106,6 +107,10 @@ export interface Api {
   overlayInfo(monitor: number): Promise<OverlayInfo>;
   overlayFinish(result: OverlayResult | null): Promise<void>;
   pickFolder(current: string): Promise<string | null>;
+  /** Messages that need no answer (a recording saved without sound…), handed out once. */
+  takeNotices(): Promise<string[]>;
+  /** Drags files out of the app like Explorer does; call it from dragstart, while the button is down. */
+  startDrag(paths: string[]): Promise<void>;
   on<T = unknown>(event: AppEvent, cb: (payload: T) => void): Promise<() => void>;
 }
 
@@ -193,6 +198,8 @@ function createTauriApi(): Api {
       const picked = await openDialog({ directory: true, defaultPath: current });
       return typeof picked === "string" ? picked : null;
     },
+    takeNotices: () => invoke<string[]>("take_notices"),
+    startDrag: (paths) => invoke("start_drag", { paths }),
     on: (event, cb) => listen(event, (e) => cb(e.payload as never)),
   };
 }

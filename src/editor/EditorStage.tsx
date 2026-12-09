@@ -5,11 +5,13 @@ import type { LineShape, Rect, Shape, StepShape, TextShape, ToolId } from "../ty
 import { intersect, isTooSmall, normRect, snapAngle, squareCorner, uid } from "./geometry";
 import { finishStroke, stabilize, type Pt } from "./smooth";
 import { ShapeNode, TEXT_FONT, TEXT_LINE_HEIGHT, TEXT_WEIGHT, textPadding } from "./ShapeNode";
-import { PIXEL_BLOCK, stepRadius, textColors, type StyleState } from "./style";
+import { PIXEL_BLOCK, REDACT_FILL, stepRadius, textColors, type StyleState } from "./style";
 
 export interface DocState {
   shapes: Shape[];
   crop: Rect | null;
+  caption: string;
+  captionOnImage: boolean;
 }
 
 export interface View {
@@ -226,6 +228,9 @@ export function EditorStage(props: Props) {
       case "pixelate":
         setDraft({ id, type: "pixelate", x: p.x, y: p.y, width: 0, height: 0, pixelSize: PIXEL_BLOCK });
         break;
+      case "redact":
+        setDraft({ id, type: "redact", x: p.x, y: p.y, width: 0, height: 0, fill: REDACT_FILL });
+        break;
     }
     drawStart.current = p;
   };
@@ -260,7 +265,8 @@ export function EditorStage(props: Props) {
       case "rect":
       case "ellipse":
       case "highlight":
-      case "pixelate": {
+      case "pixelate":
+      case "redact": {
         const [x2, y2] = evt.shiftKey ? squareCorner(start.x, start.y, p.x, p.y) : [p.x, p.y];
         setDraft({ ...d, ...normRect(start.x, start.y, x2, y2) });
         break;

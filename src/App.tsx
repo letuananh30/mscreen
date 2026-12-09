@@ -51,7 +51,14 @@ export function App() {
     case "rec-frame":
       return <RecFrame />;
     case "countdown":
-      return <Countdown seconds={Number(route.params.get("s") ?? 3)} />;
+      return (
+        <Countdown
+          seconds={Number(route.params.get("s") ?? 3)}
+          microphone={route.params.get("mic") === "1"}
+          systemAudio={route.params.get("sys") === "1"}
+          ticket={route.params.get("t") || null}
+        />
+      );
     default:
       return <Library />;
   }

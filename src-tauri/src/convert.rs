@@ -26,6 +26,8 @@ pub enum ExportFormat {
     Bmp,
     Tiff,
     Mp4,
+    /// MP4 re-encoded at the bitrate that fits the tracker's attachment limit, in bytes.
+    Mp4Fit(u64),
     Webm,
     Mkv,
     Mov,
@@ -66,6 +68,8 @@ impl ExportFormat {
             "bmp" => Self::Bmp,
             "tiff" => Self::Tiff,
             "mp4" => Self::Mp4,
+            // The limit is filled in from the settings by the caller.
+            "mp4-fit" => Self::Mp4Fit(0),
             "webm" => Self::Webm,
             "mkv" => Self::Mkv,
             "mov" => Self::Mov,
@@ -82,7 +86,7 @@ impl ExportFormat {
             Self::Avif => "avif",
             Self::Bmp => "bmp",
             Self::Tiff => "tiff",
-            Self::Mp4 => "mp4",
+            Self::Mp4 | Self::Mp4Fit(_) => "mp4",
             Self::Webm => "webm",
             Self::Mkv => "mkv",
             Self::Mov => "mov",
@@ -91,7 +95,7 @@ impl ExportFormat {
     }
 
     pub fn is_video(self) -> bool {
-        matches!(self, Self::Mp4 | Self::Webm | Self::Mkv | Self::Mov | Self::Gif)
+        matches!(self, Self::Mp4 | Self::Mp4Fit(_) | Self::Webm | Self::Mkv | Self::Mov | Self::Gif)
     }
 
     /// Encoder settings at `quality` percent (only lossy formats use it). Tuned for screenshots:
@@ -159,7 +163,7 @@ impl ExportFormat {
             Self::Bmp => &["-update", "1", "-c:v", "bmp"],
             Self::Tiff => &["-update", "1", "-c:v", "tiff", "-compression_algo", "deflate"],
             // Recordings are MP4 (H.264 + AAC) already: MKV and MOV only change the container.
-            Self::Mp4 => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
+            Self::Mp4 | Self::Mp4Fit(_) => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
             Self::Mkv => &["-map", "0", "-c", "copy"],
             Self::Mov => &["-map", "0", "-c", "copy", "-movflags", "+faststart"],
             // One pass: the palette is built from the whole clip, then applied.
@@ -170,6 +174,36 @@ impl ExportFormat {
             ],
         }
     }
+}
+
+/// Audio bitrate of a fitted MP4, in kbit/s.
+const FIT_AUDIO_KBPS: f64 = 96.0;
+/// Below this the picture is too blurry to read; the clip should be trimmed instead.
+const FIT_MIN_VIDEO_KBPS: f64 = 150.0;
+
+/// FFmpeg arguments for an MP4 of a `duration_ms` recording that stays under `limit_bytes`: the
+/// bitrate is spread over the length, with a margin for the container.
+pub fn fit_args(limit_bytes: u64, duration_ms: u64) -> Result<Vec<String>> {
+    let secs = (duration_ms as f64 / 1000.0).max(0.5);
+    let video_kbps = (limit_bytes as f64 * 8.0 * 0.9 / secs / 1000.0 - FIT_AUDIO_KBPS).floor();
+    if video_kbps < FIT_MIN_VIDEO_KBPS {
+        let mb = limit_bytes as f64 / (1024.0 * 1024.0);
+        return Err(format!("{:.0} s is too long to fit in {mb:.0} MB; trim it first", secs.ceil()));
+    }
+    let mut h264: Vec<String> = H264.iter().map(|s| s.to_string()).collect();
+    if let Some(i) = h264.iter().position(|a| a == "-quality") {
+        h264.drain(i..i + 2);
+    }
+    if let Some(i) = h264.iter().position(|a| a == "-rate_control") {
+        h264[i + 1] = "u_vbr".into();
+    }
+    let mut args: Vec<String> = ["-map", "0:v", "-map", "0:a?"].map(String::from).to_vec();
+    args.extend(h264);
+    args.extend(["-b:v".into(), format!("{video_kbps}k"), "-maxrate".into(), format!("{video_kbps}k")]);
+    args.extend(["-bufsize".into(), format!("{}k", video_kbps * 2.0)]);
+    args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{FIT_AUDIO_KBPS}k")]);
+    args.extend(["-movflags", "+faststart"].map(String::from));
+    Ok(args)
 }
 
 /// MJPEG's -q:v runs from 2 (best) to 31.
@@ -289,6 +323,7 @@ fn run_ffmpeg_reporting(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    crate::jobs::tie_to_app(&child);
     // Drained on its own thread so a full stderr pipe can never stall FFmpeg while stdout is read.
     let mut stderr_pipe = child.stderr.take();
     let stderr = thread::spawn(move || {
@@ -420,6 +455,13 @@ fn export_one(
     let copy = || fs::copy(image, &target).map(|_| ()).map_err(|e| format!("Could not copy: {e}"));
     let reencode = format.reencodes_at(quality);
     let done = match format {
+        // Small enough already: the recording itself, untouched.
+        ExportFormat::Mp4Fit(limit) if fs::metadata(image).is_ok_and(|m| m.len() <= limit) => copy(),
+        ExportFormat::Mp4Fit(limit) => probe_duration_ms(ffmpeg, image).and_then(|ms| {
+            let fit = fit_args(limit, ms)?;
+            let fit: Vec<&str> = fit.iter().map(String::as_str).collect();
+            run_ffmpeg_reporting(ffmpeg, image, &target, &fit, on_share)
+        }),
         // Already in that format: copy it byte for byte rather than re-encoding.
         ExportFormat::Png => copy(),
         ExportFormat::Mp4 if !reencode => copy(),
@@ -456,6 +498,13 @@ fn compress_png(ffmpeg: &Path, file: &Path, scratch: &Path) -> Result<(u64, u64)
     }
     if decode_rgba(&before)? != decode_rgba(&after)? {
         return Err(format!("FFmpeg changed the pixels of {}; left it untouched", file.display()));
+    }
+    // FFmpeg drops the text fields (ticket, time, window, caption): put them back.
+    let fields = crate::pngtext::read(&before);
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let after = if fields.is_empty() { after } else { crate::pngtext::write(&after, &fields) };
+    if after.len() >= before.len() {
+        return Ok((size(&before), size(&before)));
     }
     write_atomic(file, &after)?;
     if let Some(t) = modified {
@@ -653,6 +702,14 @@ mod tests {
             let ms = probe_duration_ms(&ffmpeg, Path::new(&report.written[0])).unwrap();
             assert!((2800..3300).contains(&ms), "{id}: {ms} ms");
         }
+        // Fitted to a limit: under it, or refused when even a low bitrate would not fit.
+        let fitted = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Mp4Fit(120_000), 80, |_| out.clone());
+        assert!(fitted.failed.is_empty(), "{:?}", fitted.failed);
+        let len = fs::metadata(&fitted.written[0]).unwrap().len();
+        assert!(len <= 120_000, "fitted to {len} bytes");
+        let tight = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Mp4Fit(20_000), 80, |_| out.clone());
+        assert_eq!(tight.failed.len(), 1);
+
         // Image formats refuse recordings, and the other way round.
         let wrong = export(&ffmpeg, std::slice::from_ref(&video), ExportFormat::Png, 80, |_| out.clone());
         assert_eq!(wrong.failed.len(), 1);

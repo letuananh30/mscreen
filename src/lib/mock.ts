@@ -139,6 +139,8 @@ export function createMockApi(): Api {
     recordCountdown: 3,
     exportQuality: 80,
     confirmDelete: true,
+    hotkeyRegionCopy: "Ctrl+Shift+PrintScreen",
+    attachmentLimitMb: 10,
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
 
@@ -146,7 +148,7 @@ export function createMockApi(): Api {
     bus.dispatchEvent(new CustomEvent(event, { detail: payload }));
 
   const add = (ticket: string | null, originalUrl: string, width: number, height: number, doc: CaptureDoc, when: Date) => {
-    let name = stamp(when);
+    let name = ticket ? `${ticket}_${stamp(when)}` : stamp(when);
     while (entries.has(pathFor(ticket, name))) name += "-1";
     const path = pathFor(ticket, name);
     entries.set(path, {
@@ -160,6 +162,7 @@ export function createMockApi(): Api {
         size: 180_000 + Math.round(Math.random() * 400_000),
         capturedAt: doc.capturedAt,
         windowTitle: doc.source.windowTitle,
+        caption: doc.caption?.trim() || null,
       },
       doc,
       originalUrl,
@@ -194,6 +197,7 @@ export function createMockApi(): Api {
           size: 2_400_000,
           capturedAt: null,
           windowTitle: "Screen recording",
+          caption: null,
         },
         doc: newDoc("video", "Screen recording"),
         originalUrl: drawSample(7, 1280, 720),
@@ -385,7 +389,7 @@ export function createMockApi(): Api {
       emit("settings-changed", settings);
       return { ...settings };
     },
-    hotkeyStatus: async () => ({ region: null, fullscreen: null, record: null }),
+    hotkeyStatus: async () => ({ region: null, regionCopy: null, fullscreen: null, record: null }),
     async setActiveTicket(ticket) {
       settings = { ...settings, activeTicket: ticket };
       emit("settings-changed", settings);
@@ -421,6 +425,7 @@ export function createMockApi(): Api {
       microphone: settings.recordMicrophone,
       systemAudio: settings.recordSystemAudio,
       warnings: [],
+      ticket: settings.activeTicket,
     }),
     listMicrophones: async () => ["Microphone Array (Realtek Audio)", "Headset Microphone (USB Audio)"],
     async cutVideo(path, keep) {
@@ -449,9 +454,11 @@ export function createMockApi(): Api {
         scaleFactor: dpr,
         focused: true,
         record: false,
+        copyOnly: false,
+        ticket: settings.activeTicket,
         windows: [
-          { x: Math.round(270 * dpr), y: Math.round(70 * dpr), width: f.width - Math.round(300 * dpr), height: Math.round(56 * dpr), title: "Error banner" },
-          { x: 0, y: 0, width: f.width, height: f.height, title: "Customer Portal - Google Chrome" },
+          { x: Math.round(270 * dpr), y: Math.round(70 * dpr), width: f.width - Math.round(300 * dpr), height: Math.round(56 * dpr), title: "Error banner", app: "chrome.exe" },
+          { x: 0, y: 0, width: f.width, height: f.height, title: "Customer Portal - Google Chrome", app: "chrome.exe" },
         ],
       };
     },
@@ -473,6 +480,10 @@ export function createMockApi(): Api {
       location.hash = `#/editor?path=${encodeURIComponent(path)}`;
     },
     pickFolder: async (current) => window.prompt("Library folder", current),
+    takeNotices: async () => [],
+    async startDrag(paths) {
+      console.info("[mock] drag out:", paths);
+    },
     async on(event, cb) {
       const handler = (e: Event) => cb((e as CustomEvent).detail);
       bus.addEventListener(event, handler);

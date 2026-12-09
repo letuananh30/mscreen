@@ -14,6 +14,8 @@ export const HIGHLIGHTS = ["#ffeb3b", "#69f0ae", "#40c4ff", "#ff80ab"];
 export const WIDTHS = [2, 4, 6, 10];
 export const FONT_SIZES = [14, 18, 24, 32, 48];
 export const PIXEL_BLOCK = 12;
+/** Redaction is solid black: no colour choice, so it never reads as an ordinary box. */
+export const REDACT_FILL = "#000000";
 
 const DEFAULT_STYLE: StyleState = {
   color: COLORS[0],
@@ -75,6 +77,7 @@ export function restyle(s: Shape, changed: Partial<StyleState>): Shape {
     case "highlight":
       return changed.highlight !== undefined ? { ...s, fill: changed.highlight } : s;
     case "pixelate":
+    case "redact":
       return s;
   }
 }

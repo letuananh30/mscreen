@@ -24,6 +24,8 @@ use crate::windows;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Region,
+    /// An area straight to the clipboard: saved in the library too, but no editor.
+    RegionCopy,
     Fullscreen,
     RecordRegion,
     RecordFullscreen,
@@ -40,12 +42,25 @@ pub struct ActiveRecording {
     recording: Recording,
     ticket: Option<String>,
     title: Option<String>,
+    app_name: Option<String>,
     started_at: DateTime<Local>,
     started_ms: u64,
     microphone: bool,
     system_audio: bool,
     restore_library: bool,
 }
+
+/// Written next to a recording in progress, so a recording cut short by a crash can be saved later.
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordingNote {
+    ticket: Option<String>,
+    title: Option<String>,
+    app_name: Option<String>,
+    started_at: String,
+}
+
+const RECORDING_NOTE: &str = "recording.json";
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +71,8 @@ pub struct RecordingStatus {
     pub microphone: bool,
     pub system_audio: bool,
     pub warnings: Vec<String>,
+    /// Where the recording will be saved; None is the Inbox.
+    pub ticket: Option<String>,
 }
 
 /// Where a capture was started from; menus and our own window need a moment to disappear.
@@ -73,6 +90,8 @@ pub struct OverlayResult {
     pub rect: RectF,
     pub kind: String,
     pub window_title: Option<String>,
+    #[serde(default)]
+    pub app_name: Option<String>,
 }
 
 pub fn begin_capture(app: &AppHandle, mode: Mode, origin: Origin) {
@@ -112,21 +131,22 @@ fn run_capture(app: &AppHandle, mode: Mode, origin: Origin, restore_library: &mu
     match mode {
         Mode::Fullscreen => {
             let img = capture::grab_monitor_at(cursor)?;
-            let source = CaptureSource { kind: "fullscreen".into(), window_title: None };
-            save_capture(app, &img, source, *restore_library)
+            let source = CaptureSource { kind: "fullscreen".into(), window_title: None, app_name: None };
+            save_capture(app, &img, source, *restore_library, false)
         }
         Mode::RecordFullscreen => {
             let (x, y, width, height, scale) = capture::monitor_at(cursor)?;
             let screen = Region { x, y, width, height };
-            start_recording(app, screen, screen, scale, None, *restore_library)
+            start_recording(app, screen, screen, scale, None, None, *restore_library)
         }
-        Mode::Region | Mode::RecordRegion => {
+        Mode::Region | Mode::RegionCopy | Mode::RecordRegion => {
             let (frames, focus) = capture::grab_all(cursor)?;
             let windows = capture::list_windows(std::process::id());
             let state = app.state::<AppState>();
             let id = state.next_session.fetch_add(1, Ordering::SeqCst);
             let record = mode == Mode::RecordRegion;
-            let session = Arc::new(Session::new(id, frames, windows, focus, *restore_library, record));
+            let copy_only = mode == Mode::RegionCopy;
+            let session = Arc::new(Session::new(id, frames, windows, focus, *restore_library, record, copy_only));
             *lock(&state.session) = Some(session.clone());
             windows::open_overlays(app, &session).map_err(|e| {
                 windows::close_overlays(app);
@@ -173,19 +193,31 @@ fn complete_overlay(app: &AppHandle, result: Option<OverlayResult>) -> Result<()
         }
         let region = Region { x: frame.x + rect.x as i32, y: frame.y + rect.y as i32, width: rect.width, height: rect.height };
         let screen = Region { x: frame.x, y: frame.y, width: frame.width, height: frame.height };
-        return start_recording(app, region, screen, frame.scale_factor, r.window_title, session.restore_library);
+        return start_recording(app, region, screen, frame.scale_factor, r.window_title, r.app_name, session.restore_library);
     }
     let img = capture::crop(&frame.image, rect);
-    let source = CaptureSource { kind: r.kind, window_title: r.window_title };
-    save_capture(app, &img, source, session.restore_library)
+    let source = CaptureSource { kind: r.kind, window_title: r.window_title, app_name: r.app_name };
+    save_capture(app, &img, source, session.restore_library, session.copy_only)
 }
 
-fn save_capture(app: &AppHandle, img: &RgbaImage, source: CaptureSource, restore_library: bool) -> Result<(), String> {
+fn save_capture(
+    app: &AppHandle,
+    img: &RgbaImage,
+    source: CaptureSource,
+    restore_library: bool,
+    copy_only: bool,
+) -> Result<(), String> {
     let s = app.state::<AppState>().settings();
     let path = library::create_capture(&s.root(), s.active_ticket.as_deref(), img, source, Local::now())?;
     let _ = app.emit("library-changed", ());
-    if s.copy_after_capture {
+    if s.copy_after_capture || copy_only {
         copy_rgba(app, img)?;
+    }
+    if copy_only {
+        if restore_library {
+            windows::show_library(app);
+        }
+        return Ok(());
     }
     if s.open_editor_after_capture {
         windows::open_editor(app, &path).map_err(|e| format!("Could not open the editor: {e}"))?;
@@ -200,17 +232,24 @@ fn epoch_ms() -> u64 {
 }
 
 /// Starts FFmpeg and the audio, then shows the recording bar. Blocks until the first frame is grabbed.
+#[allow(clippy::too_many_arguments)]
 fn start_recording(
     app: &AppHandle,
     region: Region,
     screen: Region,
     scale: f32,
     title: Option<String>,
+    app_name: Option<String>,
     restore_library: bool,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let s = state.settings();
-    if s.record_countdown > 0 && !count_down(app, region, scale, s.record_countdown) {
+    let what = windows::CountdownInfo {
+        microphone: s.record_microphone,
+        system_audio: s.record_system_audio,
+        ticket: s.active_ticket.clone(),
+    };
+    if s.record_countdown > 0 && !count_down(app, region, scale, s.record_countdown, &what) {
         if restore_library {
             windows::show_library(app);
         }
@@ -219,7 +258,8 @@ fn start_recording(
     let start = || -> Result<Recording, String> {
         let ffmpeg = convert::locate_ffmpeg()?;
         let n = state.next_session.fetch_add(1, Ordering::SeqCst);
-        let work = std::env::temp_dir().join(format!("mscreen-rec-{}-{n}", std::process::id()));
+        // Inside the library rather than the temp folder: a recording cut short is recovered at the next start.
+        let work = recordings_dir(&s.root()).join(format!("rec-{}-{n}", epoch_ms()));
         let options = record::Options {
             region,
             fps: s.record_fps,
@@ -234,6 +274,16 @@ fn start_recording(
             windows::show_library(app);
         }
     })?;
+    let started_at = Local::now();
+    let note = RecordingNote {
+        ticket: s.active_ticket.clone(),
+        title: title.clone(),
+        app_name: app_name.clone(),
+        started_at: started_at.to_rfc3339(),
+    };
+    if let Err(e) = crate::settings::write_json(&recording.work.join(RECORDING_NOTE), &note) {
+        eprintln!("mscreen: could not write the recording note: {e}");
+    }
     let failed = |prefix: &str| recording.warnings.iter().any(|w| w.starts_with(prefix));
     let (microphone, system_audio) =
         (s.record_microphone && !failed("The microphone"), s.record_system_audio && !failed("Computer sound"));
@@ -243,7 +293,8 @@ fn start_recording(
         recording,
         ticket: s.active_ticket.clone(),
         title,
-        started_at: Local::now(),
+        app_name,
+        started_at,
         started_ms: epoch_ms(),
         restore_library,
     };
@@ -257,10 +308,10 @@ fn start_recording(
 }
 
 /// Shows the countdown and waits it out. False when the user pressed Esc.
-fn count_down(app: &AppHandle, region: Region, scale: f32, seconds: u32) -> bool {
+fn count_down(app: &AppHandle, region: Region, scale: f32, seconds: u32, what: &windows::CountdownInfo) -> bool {
     let state = app.state::<AppState>();
     state.countdown_cancelled.store(false, Ordering::SeqCst);
-    if let Err(e) = windows::open_countdown(app, region, scale, seconds) {
+    if let Err(e) = windows::open_countdown(app, region, scale, seconds, what) {
         eprintln!("mscreen: could not show the countdown: {e}");
         return true;
     }
@@ -289,6 +340,7 @@ pub fn recording_status(app: &AppHandle) -> RecordingStatus {
             microphone: a.microphone,
             system_audio: a.system_audio,
             warnings: a.recording.warnings.clone(),
+            ticket: a.ticket.clone(),
         },
         None => RecordingStatus::default(),
     }
@@ -323,7 +375,7 @@ pub fn stop_recording(app: &AppHandle) {
                 let _ = app.emit("library-changed", ());
                 if app.state::<AppState>().settings().open_editor_after_capture {
                     if let Err(e) = windows::open_video(&app, &path) {
-                        report_error(&app, &format!("Could not open the recording: {e}"));
+                        notify(&app, &format!("The recording was saved, but could not be opened: {e}"));
                     }
                 } else if restore {
                     windows::show_library(&app);
@@ -343,21 +395,22 @@ fn save_recording(app: &AppHandle, active: ActiveRecording) -> Result<std::path:
     let ffmpeg = convert::locate_ffmpeg()?;
     let mut finished = active.recording.stop()?;
     let out = finished.work.join("recording.mp4");
-    if let Err(e) = record::mux(&ffmpeg, &finished, &out) {
+    let metadata = video_metadata(active.ticket.as_deref(), active.title.as_deref(), active.app_name.as_deref(), active.started_at);
+    if let Err(e) = record::mux(&ffmpeg, &finished, &metadata, &out) {
         if finished.tracks.is_empty() {
             return Err(e);
         }
         // Keep the picture even if the sound cannot be added.
         finished.tracks.clear();
-        record::mux(&ffmpeg, &finished, &out)?;
-        report_error(app, &format!("The recording was saved without sound: {e}"));
+        record::mux(&ffmpeg, &finished, &metadata, &out)?;
+        notify(app, &format!("The recording was saved without sound: {e}"));
     }
     if !finished.warnings.is_empty() {
-        report_error(app, &format!("The recording was saved, but: {}", finished.warnings.join("; ")));
+        notify(app, &format!("The recording was saved, but: {}", finished.warnings.join("; ")));
     }
     let duration = convert::probe_duration_ms(&ffmpeg, &out).unwrap_or(0);
     let root = app.state::<AppState>().root();
-    let source = CaptureSource { kind: "video".into(), window_title: active.title };
+    let source = CaptureSource { kind: "video".into(), window_title: active.title, app_name: active.app_name };
     let path = library::create_video(&root, active.ticket.as_deref(), &out, source, active.started_at, duration)?;
     let _ = std::fs::remove_dir_all(&finished.work);
     Ok(path)
@@ -380,6 +433,103 @@ pub fn copy_rgba(app: &AppHandle, img: &RgbaImage) -> Result<(), String> {
         .map_err(|e| format!("Could not copy to the clipboard: {e}"))
 }
 
+/// MP4 tags for a recording: the ticket as its title, where it was recorded as its comment.
+fn video_metadata(ticket: Option<&str>, window: Option<&str>, app_name: Option<&str>, at: DateTime<Local>) -> Vec<(&'static str, String)> {
+    let source = [window.map(|w| format!("Window: {w}")), app_name.map(|a| format!("App: {a}"))]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("; ");
+    vec![
+        ("title", ticket.unwrap_or_default().to_string()),
+        ("comment", source),
+        ("creation_time", at.to_rfc3339()),
+        ("encoder", "mscreen".into()),
+    ]
+}
+
+pub fn recordings_dir(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(library::META_DIR).join(library::RECORDINGS_DIR)
+}
+
+/// Saves recordings that a crash or a power cut left unfinished, picture only: the sound is kept as
+/// raw samples whose timing is lost with the process. Runs once at startup.
+pub fn recover_recordings(app: &AppHandle) {
+    let root = app.state::<AppState>().root();
+    let Ok(entries) = std::fs::read_dir(recordings_dir(&root)) else { return };
+    let Ok(ffmpeg) = convert::locate_ffmpeg() else { return };
+    let mut saved = 0;
+    let mut empty = 0;
+    for work in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let video = work.join("video.mkv");
+        if !std::fs::metadata(&video).is_ok_and(|m| m.len() > 0) {
+            empty += 1;
+        } else {
+            match recover_one(&ffmpeg, &root, &work, &video) {
+                Ok(()) => saved += 1,
+                Err(e) => {
+                    notify(app, &format!("A recording cut short could not be recovered: {e}. Its files are in {}", work.display()));
+                    continue;
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    if empty > 0 {
+        notify(app, "A recording cut short when mscreen last closed had no picture saved yet, so there was nothing to recover");
+    }
+    if saved > 0 {
+        let _ = app.emit("library-changed", ());
+        let what = if saved == 1 { "1 recording".to_string() } else { format!("{saved} recordings") };
+        notify(app, &format!("Recovered {what} cut short when mscreen last closed, without sound"));
+    }
+}
+
+fn recover_one(ffmpeg: &std::path::Path, root: &std::path::Path, work: &std::path::Path, video: &std::path::Path) -> Result<(), String> {
+    let note: Option<RecordingNote> =
+        std::fs::read(work.join(RECORDING_NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let started_at = note
+        .as_ref()
+        .and_then(|n| DateTime::parse_from_rfc3339(&n.started_at).ok())
+        .map(|t| t.with_timezone(&Local))
+        .or_else(|| std::fs::metadata(video).and_then(|m| m.created()).ok().map(DateTime::<Local>::from))
+        .unwrap_or_else(Local::now);
+    let (ticket, title, app_name) = note.map(|n| (n.ticket, n.title, n.app_name)).unwrap_or_default();
+    let out = work.join("recovered.mp4");
+    let metadata = video_metadata(ticket.as_deref(), title.as_deref(), app_name.as_deref(), started_at);
+    let mut cmd = convert::command(ffmpeg);
+    cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"]).arg(video).args(["-map", "0:v", "-c:v", "copy"]);
+    for (key, value) in metadata.iter().filter(|(_, v)| !v.is_empty()) {
+        cmd.arg("-metadata").arg(format!("{key}={value}"));
+    }
+    let result = cmd
+        .args(["-movflags", "+faststart"])
+        .arg(&out)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    if !result.status.success() || !out.is_file() {
+        return Err(convert::last_line(&result.stderr));
+    }
+    let duration = convert::probe_duration_ms(ffmpeg, &out).unwrap_or(0);
+    if let Some(t) = &ticket {
+        library::create_ticket(root, t)?;
+    }
+    let source = CaptureSource { kind: "video".into(), window_title: title, app_name };
+    library::create_video(root, ticket.as_deref(), &out, source, started_at, duration)?;
+    Ok(())
+}
+
+/// A message that needs no answer: the next visible window shows it as a toast.
+pub fn notify(app: &AppHandle, message: &str) {
+    eprintln!("mscreen: {message}");
+    lock(&app.state::<AppState>().notices).push(message.to_string());
+    let _ = app.emit("notice", ());
+}
+
+/// Only for failures where nothing was saved: a blocking dialog the user has to dismiss.
 pub fn report_error(app: &AppHandle, message: &str) {
     eprintln!("mscreen: {message}");
     app.dialog()

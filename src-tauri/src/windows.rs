@@ -216,7 +216,7 @@ fn exclude_from_capture(w: &tauri::WebviewWindow) {
 pub fn open_recorder(app: &AppHandle, region: Region, screen: Region, scale: f32) -> tauri::Result<()> {
     close_recorder(app);
     let px = |v: f64| (v * scale as f64).round() as i32;
-    let (bar_w, bar_h, gap) = (px(320.0), px(44.0), px(8.0));
+    let (bar_w, bar_h, gap) = (px(400.0), px(44.0), px(8.0));
     let screen_right = screen.x + screen.width as i32;
     let screen_bottom = screen.y + screen.height as i32;
     let region_bottom = region.y + region.height as i32;
@@ -266,12 +266,20 @@ pub fn open_recorder(app: &AppHandle, region: Region, screen: Region, scale: f32
 
 /// A round "3, 2, 1" in the middle of the area about to be recorded. It takes the focus so Esc cancels,
 /// and is kept out of captures like the recording bar.
-pub fn open_countdown(app: &AppHandle, region: Region, scale: f32, seconds: u32) -> tauri::Result<()> {
+/// It also says, before anything is recorded, whether the microphone and the computer sound will be,
+/// and which ticket the recording goes to.
+pub fn open_countdown(app: &AppHandle, region: Region, scale: f32, seconds: u32, what: &CountdownInfo) -> tauri::Result<()> {
     close_countdown(app);
-    let size = (160.0 * scale as f64).round() as i32;
+    let size = (200.0 * scale as f64).round() as i32;
     let x = region.x + region.width as i32 / 2 - size / 2;
     let y = region.y + region.height as i32 / 2 - size / 2;
-    let w = WebviewWindowBuilder::new(app, COUNTDOWN, WebviewUrl::App(format!("index.html#/countdown?s={seconds}").into()))
+    let ticket = utf8_percent_encode(what.ticket.as_deref().unwrap_or_default(), NON_ALPHANUMERIC).to_string();
+    let url = format!(
+        "index.html#/countdown?s={seconds}&mic={}&sys={}&t={ticket}",
+        u8::from(what.microphone),
+        u8::from(what.system_audio)
+    );
+    let w = WebviewWindowBuilder::new(app, COUNTDOWN, WebviewUrl::App(url.into()))
         .title("mscreen countdown")
         .decorations(false)
         .transparent(true)
@@ -287,6 +295,13 @@ pub fn open_countdown(app: &AppHandle, region: Region, scale: f32, seconds: u32)
     w.show()?;
     w.set_focus()?;
     Ok(())
+}
+
+/// What the countdown shows besides the seconds.
+pub struct CountdownInfo {
+    pub microphone: bool,
+    pub system_audio: bool,
+    pub ticket: Option<String>,
 }
 
 pub fn close_countdown(app: &AppHandle) {

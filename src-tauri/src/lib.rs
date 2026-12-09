@@ -3,9 +3,12 @@ mod boards;
 mod capture;
 mod commands;
 mod convert;
+mod dragout;
 mod flow;
 mod hotkeys;
+mod jobs;
 mod library;
+mod pngtext;
 mod protocol;
 mod record;
 mod settings;
@@ -50,12 +53,19 @@ pub fn run() {
             std::thread::spawn(move || {
                 library::prune_thumbnails(&cache, THUMBNAIL_MAX_AGE, std::time::SystemTime::now());
             });
+            // Originals used to sit inside the ticket folders, where sharing a folder handed them out.
+            let moved = library::migrate_originals(&settings.root());
+            if moved > 0 {
+                eprintln!("mscreen: moved {moved} originals out of the ticket folders");
+            }
             let theme = settings.theme;
             app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir, window_state_path));
             windows::apply_theme(&handle, theme);
 
             tray::create(&handle)?;
             hotkeys::apply(&handle);
+            let recover = handle.clone();
+            std::thread::spawn(move || flow::recover_recordings(&recover));
             if !std::env::args().any(|a| a == MINIMIZED_ARG) {
                 windows::show_library(&handle);
             }
@@ -112,6 +122,8 @@ pub fn run() {
             commands::compress_images,
             commands::overlay_info,
             commands::overlay_finish,
+            commands::take_notices,
+            commands::start_drag,
         ])
         .build(tauri::generate_context!())
         .expect("error while building mscreen")

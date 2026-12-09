@@ -33,6 +33,9 @@ pub struct AppState {
     /// Set by Esc on the countdown before a recording.
     pub countdown_cancelled: AtomicBool,
     pub next_session: AtomicU64,
+    /// Messages for the user that need no answer (a recording saved without sound, one recovered after
+    /// a crash). The next visible window shows them as toasts instead of a blocking dialog.
+    pub notices: Mutex<Vec<String>>,
 }
 
 impl AppState {
@@ -59,6 +62,7 @@ impl AppState {
             capturing: AtomicBool::new(false),
             countdown_cancelled: AtomicBool::new(false),
             next_session: AtomicU64::new(1),
+            notices: Mutex::new(Vec::new()),
         }
     }
 

@@ -8,14 +8,17 @@ use crate::state::{lock, AppState};
 #[derive(Debug, Default)]
 pub struct Registered {
     pub region: Option<Shortcut>,
+    pub region_copy: Option<Shortcut>,
     pub fullscreen: Option<Shortcut>,
     pub record: Option<Shortcut>,
 }
 
 /// Why a hotkey is not active, per action; shown in the library and in Settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HotkeyStatus {
     pub region: Option<String>,
+    pub region_copy: Option<String>,
     pub fullscreen: Option<String>,
     pub record: Option<String>,
 }
@@ -24,7 +27,7 @@ fn parse(text: &str) -> Result<Shortcut, String> {
     text.parse::<Shortcut>().map_err(|e| format!("“{text}” is not a valid key combination ({e})"))
 }
 
-/// Re-registers both hotkeys from the current settings. Must run on the main thread.
+/// Re-registers every hotkey from the current settings. Must run on the main thread.
 pub fn apply(app: &AppHandle) {
     let state = app.state::<AppState>();
     let settings = state.settings();
@@ -61,6 +64,15 @@ pub fn apply(app: &AppHandle) {
             Err(e) => status.record = Some(e),
         }
     }
+    let copy = &settings.hotkey_region_copy;
+    if [&settings.hotkey_region, &settings.hotkey_fullscreen, record].iter().any(|h| copy.eq_ignore_ascii_case(h)) {
+        status.region_copy = Some("The capture-and-copy hotkey is the same as another hotkey".into());
+    } else {
+        match register(copy, "Capture-and-copy") {
+            Ok(s) => registered.region_copy = Some(s),
+            Err(e) => status.region_copy = Some(e),
+        }
+    }
     *lock(&state.hotkeys) = registered;
     *lock(&state.hotkey_status) = status;
 }
@@ -82,6 +94,8 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
             Mode::Region
         } else if reg.fullscreen.as_ref() == Some(shortcut) {
             Mode::Fullscreen
+        } else if reg.region_copy.as_ref() == Some(shortcut) {
+            Mode::RegionCopy
         } else if reg.record.as_ref() == Some(shortcut) {
             Mode::RecordRegion
         } else {

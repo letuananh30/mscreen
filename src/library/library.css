@@ -657,6 +657,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Bigger than the tracker takes: same corner language as the length badge, in the warning colour. */
+.limit-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--warn);
+  color: #111;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .btn.rec-stop-btn {
   background: var(--danger);
   border-color: var(--danger);

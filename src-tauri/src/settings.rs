@@ -39,6 +39,10 @@ pub struct Settings {
     pub export_quality: u8,
     /// Ask before sending captures or exported files to the Recycle Bin.
     pub confirm_delete: bool,
+    /// Captures an area and puts it on the clipboard, without opening the editor.
+    pub hotkey_region_copy: String,
+    /// The largest attachment the ticket tracker takes, in MB; larger files are flagged. 0 turns it off.
+    pub attachment_limit_mb: u32,
 }
 
 /// An unknown theme in a hand-edited file resets only the theme, not every other setting.
@@ -66,6 +70,8 @@ impl Default for Settings {
             record_countdown: 3,
             export_quality: 80,
             confirm_delete: true,
+            hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
+            attachment_limit_mb: 10,
         }
     }
 }
@@ -91,6 +97,11 @@ impl Settings {
         if self.hotkey_record.is_empty() {
             self.hotkey_record = defaults.hotkey_record;
         }
+        self.hotkey_region_copy = self.hotkey_region_copy.trim().to_string();
+        if self.hotkey_region_copy.is_empty() {
+            self.hotkey_region_copy = defaults.hotkey_region_copy;
+        }
+        self.attachment_limit_mb = self.attachment_limit_mb.min(4096);
         self.microphone_name = self.microphone_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         self.record_fps = self.record_fps.clamp(5, 60);
         self.export_quality = self.export_quality.clamp(10, 100);

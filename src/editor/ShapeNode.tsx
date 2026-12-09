@@ -52,7 +52,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
     const sx = node.scaleX();
     const sy = node.scaleY();
     node.scale({ x: 1, y: 1 });
-    if (s.type === "rect" || s.type === "highlight" || s.type === "pixelate") {
+    if (s.type === "rect" || s.type === "highlight" || s.type === "pixelate" || s.type === "redact") {
       onChange({
         ...s,
         x: node.x(),
@@ -151,6 +151,19 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
           fill={s.fill}
           opacity={0.45}
           globalCompositeOperation="multiply"
+          onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
+          onTransformEnd={boxTransformEnd}
+        />
+      );
+    case "redact":
+      return (
+        <Rect
+          {...common}
+          x={s.x}
+          y={s.y}
+          width={s.width}
+          height={s.height}
+          fill={s.fill}
           onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
           onTransformEnd={boxTransformEnd}
         />

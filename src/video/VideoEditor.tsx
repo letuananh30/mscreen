@@ -3,6 +3,7 @@ import { FolderOpen, Images, Pause, Play, RotateCcw, Scissors, Undo2 } from "luc
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
+import { useNotices } from "../lib/notices";
 import { useRevealWhen } from "../lib/reveal";
 import "./video.css";
 
@@ -79,8 +80,9 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const showToast = (msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+    toastTimer.current = window.setTimeout(() => setToast(null), msg.length > 60 ? 6000 : 3000);
   };
+  useNotices(showToast);
 
   // The backend asks an open player to switch videos instead of opening a second window.
   useEffect(() => {
@@ -205,7 +207,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const cutSelection = () => {
     if (!sel || selIsCut || sel[1] - sel[0] < STEP) return;
     const next = mergeRanges([...removed, sel]);
-    if (keptRanges(next, duration).length === 0) return showToast("At least part of the video has to stay");
+    if (keptRanges(next, duration).length === 0) return showToast("At least part of the recording has to stay");
     commit(next);
     setSel(null);
   };
@@ -363,7 +365,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           className="btn"
           aria-pressed={actualSize}
           onClick={() => setActualSize((a) => !a)}
-          title={actualSize ? "Fit the video to the window (0)" : "Show at 100%: one video pixel per screen pixel (0)"}
+          title={actualSize ? "Fit the recording to the window (0)" : "Show at 100%: one recorded pixel per screen pixel (0)"}
         >
           {actualSize ? "Fit" : "100%"}
         </button>
@@ -374,7 +376,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           className="btn primary"
           disabled={removed.length === 0 || saving}
           onClick={() => void save()}
-          title="Save the video without the cut parts, as a new file (Ctrl+S)"
+          title="Save the recording without the cut parts, as a new file (Ctrl+S)"
         >
           <Scissors size={16} />
           <span className="label">{saving ? "Saving" : "Save edited copy"}</span>
@@ -396,7 +398,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           onTimeUpdate={onTime}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
-          onError={() => setError("This video cannot be played here. Use Show in folder to open it.")}
+          onError={() => setError("This recording cannot be played here. Use Show in folder to open it.")}
           onClick={toggle}
           preload="auto"
         />

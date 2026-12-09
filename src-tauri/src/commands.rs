@@ -245,7 +245,10 @@ pub fn save_settings(
         let result = if next.launch_at_startup { autolaunch.enable() } else { autolaunch.disable() };
         result.map_err(|e| format!("Could not change the startup setting: {e}"))?;
     }
-    let hotkeys_changed = next.hotkey_region != prev.hotkey_region || next.hotkey_fullscreen != prev.hotkey_fullscreen;
+    let hotkeys_changed = next.hotkey_region != prev.hotkey_region
+        || next.hotkey_fullscreen != prev.hotkey_fullscreen
+        || next.hotkey_record != prev.hotkey_record
+        || next.hotkey_region_copy != prev.hotkey_region_copy;
     let saved = commit_settings(&app, &state, next)?;
     if hotkeys_changed {
         hotkeys::apply(&app);
@@ -291,6 +294,7 @@ pub fn set_confirm_delete(app: AppHandle, state: State<'_, AppState>, on: bool) 
 pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
     let mode = match kind.as_str() {
         "region" => Mode::Region,
+        "region-copy" => Mode::RegionCopy,
         "fullscreen" => Mode::Fullscreen,
         "record-region" => Mode::RecordRegion,
         "record-fullscreen" => Mode::RecordFullscreen,
@@ -303,7 +307,14 @@ pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
 /// Writes copies of the captures in another format into the library's exports folder, by ticket.
 #[tauri::command(async)]
 pub fn export_images(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>, format: String) -> CmdResult<ExportReport> {
-    let format = ExportFormat::parse(&format)?;
+    let mut format = ExportFormat::parse(&format)?;
+    if let ExportFormat::Mp4Fit(_) = format {
+        let mb = state.settings().attachment_limit_mb;
+        if mb == 0 {
+            return Err("Set the attachment limit in Settings first".into());
+        }
+        format = ExportFormat::Mp4Fit(u64::from(mb) * 1024 * 1024);
+    }
     let images = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
     let root = state.root();
     let quality = state.settings().export_quality;
@@ -485,6 +496,10 @@ pub struct OverlayInfoDto {
     windows: Vec<LocalWindow>,
     /// Picking an area to record rather than to capture.
     record: bool,
+    /// The area goes straight to the clipboard.
+    copy_only: bool,
+    /// Where the capture will be saved; None is the Inbox.
+    ticket: Option<String>,
 }
 
 #[tauri::command]
@@ -500,10 +515,35 @@ pub fn overlay_info(state: State<'_, AppState>, monitor: usize) -> CmdResult<Ove
         focused: monitor == session.focus_monitor,
         windows: session.local_windows(monitor),
         record: session.record,
+        copy_only: session.copy_only,
+        ticket: state.settings().active_ticket,
     })
 }
 
 #[tauri::command]
 pub async fn overlay_finish(app: AppHandle, result: Option<OverlayResult>) {
     flow::finish_overlay(&app, result);
+}
+
+/// The messages waiting for a window to show them; they are handed out once.
+#[tauri::command]
+pub fn take_notices(state: State<'_, AppState>) -> Vec<String> {
+    std::mem::take(&mut *lock(&state.notices))
+}
+
+/// Drags captures or exported files out of the app, as Explorer does, into a browser's upload box,
+/// a chat or a folder. Called from the page's dragstart, while the mouse button is still down.
+#[tauri::command]
+pub fn start_drag(app: AppHandle, state: State<'_, AppState>, window: tauri::WebviewWindow, paths: Vec<String>) -> CmdResult<()> {
+    let files = paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    app.run_on_main_thread(move || {
+        if let Err(e) = crate::dragout::drag_files(hwnd, &files) {
+            eprintln!("mscreen: drag failed: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())
 }

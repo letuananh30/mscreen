@@ -26,6 +26,8 @@ pub struct WinRect {
     pub width: u32,
     pub height: u32,
     pub title: String,
+    /// The program that owns the window, e.g. "chrome.exe"; empty when Windows does not say.
+    pub app: String,
 }
 
 /// A window relative to one monitor's captured image, in that image's pixels.
@@ -37,6 +39,7 @@ pub struct LocalWindow {
     pub width: i64,
     pub height: i64,
     pub title: String,
+    pub app: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -64,6 +67,8 @@ pub struct Session {
     pub restore_library: bool,
     /// The area is for a screen recording rather than a screenshot.
     pub record: bool,
+    /// The screenshot goes on the clipboard instead of into the editor.
+    pub copy_only: bool,
     bmp_cache: Mutex<HashMap<usize, Arc<Vec<u8>>>>,
 }
 
@@ -75,8 +80,18 @@ impl Session {
         focus_monitor: usize,
         restore_library: bool,
         record: bool,
+        copy_only: bool,
     ) -> Self {
-        Self { id, frames, windows, focus_monitor, restore_library, record, bmp_cache: Mutex::new(HashMap::new()) }
+        Self {
+            id,
+            frames,
+            windows,
+            focus_monitor,
+            restore_library,
+            record,
+            copy_only,
+            bmp_cache: Mutex::new(HashMap::new()),
+        }
     }
 
     /// BMP is uncompressed, so the overlay can show the frozen frame without waiting for PNG encoding.
@@ -184,7 +199,8 @@ pub fn list_windows(own_pid: u32) -> Vec<WinRect> {
             if width < 8 || height < 8 {
                 return None;
             }
-            Some(WinRect { x: w.x().ok()?, y: w.y().ok()?, width, height, title })
+            let app = w.app_name().unwrap_or_default();
+            Some(WinRect { x: w.x().ok()?, y: w.y().ok()?, width, height, title, app })
         })
         .collect()
 }
@@ -210,6 +226,7 @@ pub fn to_local(windows: &[WinRect], monitor: (i32, i32, u32, u32), image: (u32,
             width: (w.width as f64 * sx).round() as i64,
             height: (w.height as f64 * sy).round() as i64,
             title: w.title.clone(),
+            app: w.app.clone(),
         })
         .collect()
 }
@@ -245,7 +262,7 @@ mod tests {
     use super::*;
 
     fn win(x: i32, y: i32, w: u32, h: u32) -> WinRect {
-        WinRect { x, y, width: w, height: h, title: format!("{x},{y}") }
+        WinRect { x, y, width: w, height: h, title: format!("{x},{y}"), app: String::new() }
     }
 
     #[test]

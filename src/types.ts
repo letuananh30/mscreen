@@ -16,6 +16,7 @@ export type ToolId =
   | "step"
   | "highlight"
   | "pixelate"
+  | "redact"
   | "crop";
 
 interface ShapeBase {
@@ -71,6 +72,12 @@ export interface PixelateShape extends ShapeBase, Rect {
   pixelSize: number;
 }
 
+/** An opaque box: what it covers is gone from the saved image for good. */
+export interface RedactShape extends ShapeBase, Rect {
+  type: "redact";
+  fill: string;
+}
+
 export type Shape =
   | LineShape
   | BoxShape
@@ -78,13 +85,16 @@ export type Shape =
   | TextShape
   | StepShape
   | HighlightShape
-  | PixelateShape;
+  | PixelateShape
+  | RedactShape;
 
 export type CaptureKind = "region" | "window" | "fullscreen" | "import" | "video";
 
 export interface CaptureSource {
   kind: CaptureKind;
   windowTitle: string | null;
+  /** The program that owned the window, e.g. "chrome.exe". */
+  appName?: string | null;
 }
 
 export interface CaptureDoc {
@@ -93,6 +103,10 @@ export interface CaptureDoc {
   source: CaptureSource;
   crop: Rect | null;
   shapes: Shape[];
+  /** What the capture shows, in the user's words; saved into the PNG too. */
+  caption?: string;
+  /** Draw the caption in a strip under the image, so it shows wherever the image is pasted. */
+  captionOnImage?: boolean;
 }
 
 export interface LoadedCapture {
@@ -116,6 +130,7 @@ export interface LibraryItem {
   size: number;
   capturedAt: string | null;
   windowTitle: string | null;
+  caption: string | null;
 }
 
 /** A whiteboard in the library's boards folder: an Excalidraw drawing, apart from captures and recordings. */
@@ -130,7 +145,8 @@ export interface BoardItem {
 }
 
 export type ImageExportFormat = "png" | "jpeg" | "webp" | "webp-lossless" | "avif" | "bmp" | "tiff";
-export type VideoExportFormat = "mp4" | "webm" | "mkv" | "mov" | "gif";
+/** "mp4-fit": MP4 re-encoded to stay under the attachment limit set in Settings. */
+export type VideoExportFormat = "mp4" | "mp4-fit" | "webm" | "mkv" | "mov" | "gif";
 export type ExportFormat = ImageExportFormat | VideoExportFormat;
 
 export interface RecordingStatus {
@@ -141,6 +157,8 @@ export interface RecordingStatus {
   systemAudio: boolean;
   /** Audio sources that could not be opened; the recording goes on without them. */
   warnings: string[];
+  /** Where the recording will be saved; null is the Inbox. */
+  ticket: string | null;
 }
 
 export interface Failure {
@@ -201,12 +219,17 @@ export interface Settings {
   exportQuality: number;
   /** Ask before sending captures or exported files to the Recycle Bin. */
   confirmDelete: boolean;
+  /** Captures an area straight to the clipboard, without the editor. */
+  hotkeyRegionCopy: string;
+  /** Largest attachment the ticket tracker takes, in MB; 0 turns the warning off. */
+  attachmentLimitMb: number;
 }
 
 export type ThemePref = "system" | "light" | "dark";
 
 export interface HotkeyStatus {
   region: string | null;
+  regionCopy: string | null;
   fullscreen: string | null;
   record: string | null;
 }
@@ -214,6 +237,7 @@ export interface HotkeyStatus {
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */
 export interface OverlayWindow extends Rect {
   title: string;
+  app: string;
 }
 
 export interface OverlayInfo {
@@ -227,6 +251,10 @@ export interface OverlayInfo {
   windows: OverlayWindow[];
   /** Picking an area to record rather than to capture. */
   record: boolean;
+  /** The area goes straight to the clipboard. */
+  copyOnly: boolean;
+  /** Where the capture will be saved; null is the Inbox. */
+  ticket: string | null;
 }
 
 export interface OverlayResult {
@@ -234,4 +262,5 @@ export interface OverlayResult {
   rect: Rect;
   kind: CaptureKind;
   windowTitle: string | null;
+  appName: string | null;
 }

@@ -3,6 +3,7 @@ import {
   Circle,
   Copy,
   Crop,
+  EyeOff,
   FolderOpen,
   Grid3x3,
   Highlighter,
@@ -41,7 +42,8 @@ export const TOOLS: ToolDef[] = [
   { id: "text", label: "Text", key: "T", icon: Type },
   { id: "step", label: "Step number", key: "S", icon: null },
   { id: "highlight", label: "Highlight", key: "H", icon: Highlighter },
-  { id: "pixelate", label: "Pixelate (hide data)", key: "B", icon: Grid3x3 },
+  { id: "redact", label: "Redact: hide for good", key: "X", icon: EyeOff },
+  { id: "pixelate", label: "Pixelate: blurs, not safe for secrets", key: "B", icon: Grid3x3 },
   { id: "crop", label: "Crop", key: "C", icon: Crop },
 ];
 
@@ -181,7 +183,7 @@ export function Toolbar(p: Props) {
         <button className="icon-btn wide-only" onClick={p.onReveal} title="Show in folder">
           <FolderOpen size={18} />
         </button>
-        <button className="btn primary" onClick={p.onCopy} title="Copy image (Ctrl+C)">
+        <button className="btn primary" onClick={p.onCopy} title="Copy screenshot (Ctrl+C)">
           <Copy size={16} />
           <span className="label">Copy</span>
         </button>

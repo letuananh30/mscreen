@@ -102,6 +102,33 @@
   z-index: 10;
 }
 
+.caption-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.caption-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The caption strip as it will be saved, under the image; it follows zoom and pan. */
+.caption-preview {
+  position: absolute;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #111111;
+  border-top: 1px solid #d0d0d0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
 .statusbar {
   display: flex;
   align-items: center;

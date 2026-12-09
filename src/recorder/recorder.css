@@ -47,6 +47,17 @@
   color: var(--text);
   opacity: 1;
 }
+.rec-ticket {
+  max-width: 120px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--accent-weak);
+  color: var(--chip-text);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .rec-warn {
   display: inline-flex;
   color: var(--warn);
@@ -102,6 +113,27 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
   animation: countdown-pop 1s ease-out;
+}
+.countdown-sources {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.countdown-sources > span {
+  display: inline-flex;
+  opacity: 0.45;
+}
+.countdown-sources > span.on {
+  opacity: 1;
+}
+.countdown-sources .countdown-ticket {
+  max-width: 90px;
+  opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .countdown-hint {
   font-size: 11px;

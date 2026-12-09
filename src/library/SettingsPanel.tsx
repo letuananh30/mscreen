@@ -108,7 +108,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
     api.listMicrophones().then(setMicrophones, () => undefined);
   }, []);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const hotkeyErrors = !!(status?.region || status?.fullscreen || status?.record);
+  const hotkeyErrors = !!(status?.region || status?.regionCopy || status?.fullscreen || status?.record);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -123,7 +123,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
       const saved = await api.saveSettings(draft, rootChanged && moveExisting);
       const st = await api.hotkeyStatus();
       onSaved(saved, st);
-      if (st.region || st.fullscreen || st.record) {
+      if (st.region || st.regionCopy || st.fullscreen || st.record) {
         setStatus(st);
         setTab("hotkeys");
       } else onClose();
@@ -246,6 +246,12 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                 </label>
                 {status?.region && <p className="hint error">{status.region}</p>}
                 <label className="field">
+                  <span>Capture an area to the clipboard</span>
+                  <HotkeyField value={draft.hotkeyRegionCopy} onChange={(v) => set("hotkeyRegionCopy", v)} />
+                </label>
+                {status?.regionCopy && <p className="hint error">{status.regionCopy}</p>}
+                <p className="hint">Saves to the library too, but skips the editor: paste it straight into the ticket.</p>
+                <label className="field">
                   <span>Capture the whole screen</span>
                   <HotkeyField value={draft.hotkeyFullscreen} onChange={(v) => set("hotkeyFullscreen", v)} />
                 </label>
@@ -344,6 +350,23 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                 <p className="hint">
                   For JPEG, WebP, AVIF, WebM, MP4, MKV and MOV. Lower makes smaller files. PNG, BMP, TIFF and WebP
                   lossless always keep every pixel; at 100% MP4, MKV and MOV keep the recording as it is.
+                </p>
+                <label className="field">
+                  <span>Attachment limit of the tracker</span>
+                  <span className="quality-field">
+                    <input
+                      type="number"
+                      min={0}
+                      max={4096}
+                      value={draft.attachmentLimitMb}
+                      onChange={(e) => set("attachmentLimitMb", Math.max(0, Math.min(4096, Math.round(Number(e.target.value) || 0))))}
+                    />
+                    <span>MB</span>
+                  </span>
+                </label>
+                <p className="hint">
+                  Captures and exports bigger than this are marked, and recordings get an export that fits under it.
+                  0 turns it off.
                 </p>
               </section>
             )}

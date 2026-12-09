@@ -1,6 +1,10 @@
 //! Captures on disk. The folder tree is the source of truth:
-//! `<root>/<ticket>/<stem>.png` is the annotated image, and `<root>/<ticket>/.mscreen/` holds
-//! `<stem>.orig.png` (never overwritten) and `<stem>.json` (annotations + metadata).
+//! `<root>/<ticket>/<stem>.png` is the annotated image and `<root>/<ticket>/.mscreen/<stem>.json` holds
+//! the annotations and metadata. The untouched original, which still shows what a redaction hides, is
+//! kept outside every ticket folder, in `<root>/.mscreen/originals/<ticket>/<stem>.orig.png`, so
+//! zipping or sharing a ticket folder never hands it out.
+//! New captures are named `<ticket>_<date>_<time>` so the name still says which ticket they belong to
+//! once they are attached somewhere else.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -25,6 +29,10 @@ pub const EXPORTS_DIR: &str = "_exports";
 pub const BOARDS_DIR: &str = "_boards";
 /// Screen recordings live next to screenshots; they share the `.mscreen/<stem>.json` sidecar naming.
 pub const VIDEO_EXT: &str = "mp4";
+/// Under `<root>/.mscreen`: the originals of screenshots, one sub-folder per ticket folder.
+pub const ORIGINALS_DIR: &str = "originals";
+/// Under `<root>/.mscreen`: recordings in progress, so one cut short by a crash can be recovered.
+pub const RECORDINGS_DIR: &str = "recordings";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_TICKET_LEN: usize = 80;
 const RENAME_ATTEMPTS: u64 = 8;
@@ -41,6 +49,9 @@ pub struct CaptureSource {
     pub kind: String,
     #[serde(default)]
     pub window_title: Option<String>,
+    /// The program that owned the window, e.g. "chrome.exe".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
 }
 
 /// Annotation shapes are owned by the UI; Rust stores them as opaque JSON and keeps unknown fields.
@@ -86,6 +97,8 @@ pub struct LibraryItem {
     pub size: u64,
     pub captured_at: Option<String>,
     pub window_title: Option<String>,
+    /// What the capture shows, in the user's words.
+    pub caption: Option<String>,
 }
 
 /// A file in the exports folder: a copy in another format, not a capture (no original, no annotations).
@@ -170,15 +183,108 @@ pub fn ticket_of(image: &Path) -> Option<String> {
     (dir != INBOX_DIR).then_some(dir)
 }
 
+/// `<root>/.mscreen/originals/<ticket folder>` for a ticket folder `<root>/<ticket folder>`.
+fn originals_dir(ticket_dir: &Path) -> PathBuf {
+    let root = ticket_dir.parent().unwrap_or_else(|| Path::new("."));
+    root.join(META_DIR).join(ORIGINALS_DIR).join(ticket_dir.file_name().unwrap_or_default())
+}
+
 pub fn files_for(image: &Path) -> CaptureFiles {
     let dir = image.parent().unwrap_or_else(|| Path::new("."));
     let stem = image.file_stem().unwrap_or_default().to_string_lossy();
-    let meta = dir.join(META_DIR);
     CaptureFiles {
         image: image.to_path_buf(),
-        original: meta.join(format!("{stem}.orig.png")),
-        doc: meta.join(format!("{stem}.json")),
+        original: originals_dir(dir).join(format!("{stem}.orig.png")),
+        doc: dir.join(META_DIR).join(format!("{stem}.json")),
     }
+}
+
+/// Where earlier versions kept the original: inside the ticket folder, next to the sidecar.
+fn legacy_original(image: &Path) -> PathBuf {
+    let dir = image.parent().unwrap_or_else(|| Path::new("."));
+    let stem = image.file_stem().unwrap_or_default().to_string_lossy();
+    dir.join(META_DIR).join(format!("{stem}.orig.png"))
+}
+
+/// Moves this capture's original out of its ticket folder if an earlier version left it there.
+fn adopt_legacy_original(image: &Path) {
+    let (legacy, current) = (legacy_original(image), files_for(image).original);
+    if legacy.exists() && !current.exists() {
+        if let Some(dir) = current.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = move_file(&legacy, &current);
+    }
+}
+
+/// Moves originals still kept inside ticket folders to the originals folder. Returns how many moved.
+pub fn migrate_originals(root: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(root) else { return 0 };
+    let mut moved = 0;
+    for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let Ok(files) = fs::read_dir(dir.join(META_DIR)) else { continue };
+        for file in files.flatten().map(|f| f.path()) {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let Some(stem) = name.strip_suffix(".orig.png") else { continue };
+            let target = originals_dir(&dir).join(&name);
+            if target.exists() || fs::create_dir_all(originals_dir(&dir)).is_err() {
+                continue;
+            }
+            if move_file(&file, &target).is_ok() {
+                moved += 1;
+            } else {
+                eprintln!("mscreen: could not move the original of {stem} out of {}", dir.display());
+            }
+        }
+    }
+    moved
+}
+
+/// `<ticket>_<date>_<time>`, or just the date and time in the Inbox.
+fn capture_stem(ticket: Option<&str>, now: DateTime<Local>) -> String {
+    let time = now.format("%Y-%m-%d_%H%M%S").to_string();
+    match ticket.filter(|t| !t.is_empty()) {
+        Some(t) => format!("{t}_{time}"),
+        None => time,
+    }
+}
+
+/// The name a capture takes when it moves from one ticket to another: the old ticket prefix goes,
+/// the new one is put in front. Other names (typed by the user) get the new prefix too.
+fn retag_stem(stem: &str, from: Option<&str>, to: Option<&str>) -> String {
+    let bare = from.and_then(|t| stem.strip_prefix(&format!("{t}_"))).unwrap_or(stem);
+    match to {
+        Some(t) if !bare.starts_with(&format!("{t}_")) => format!("{t}_{bare}"),
+        _ => bare.to_string(),
+    }
+}
+
+/// Writes the capture's ticket, time, window, app and caption into its PNG.
+fn tag_png(image: &Path, png: &[u8], doc: &CaptureDoc) -> Vec<u8> {
+    let ticket = ticket_of(image).unwrap_or_default();
+    let caption = doc.extra.get("caption").and_then(Value::as_str).unwrap_or_default();
+    let window = doc.source.window_title.as_deref().unwrap_or_default();
+    let app = doc.source.app_name.as_deref().unwrap_or_default();
+    crate::pngtext::write(
+        png,
+        &[
+            ("Title", &ticket),
+            ("Creation Time", &doc.captured_at),
+            ("Description", caption),
+            ("Software", "mscreen"),
+            ("mscreen:window", window),
+            ("mscreen:app", app),
+        ],
+    )
+}
+
+/// Rewrites the text fields of a capture's PNG from its sidecar, after a move or a rename.
+fn retag_png(image: &Path) {
+    if is_video(image) {
+        return;
+    }
+    let (Ok(png), Some(doc)) = (fs::read(image), read_doc(&files_for(image).doc)) else { return };
+    let _ = write_atomic(image, &tag_png(image, &png, &doc));
 }
 
 /// `base`, or `base-2`, `base-3`… so a new capture never overwrites an existing one.
@@ -209,6 +315,7 @@ pub fn rename_capture(image: &Path, raw: &str) -> Result<PathBuf> {
         return Err(format!("{} is not a capture", image.display()));
     }
     let stem = new_stem(raw)?;
+    adopt_legacy_original(image);
     let old = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
     if stem == old {
         return Ok(image.to_path_buf());
@@ -316,12 +423,14 @@ pub fn create_capture(
 ) -> Result<PathBuf> {
     let dir = ticket_dir(root, ticket);
     fs::create_dir_all(dir.join(META_DIR)).map_err(io_err(format!("Could not create {}", dir.display())))?;
-    let stem = unique_stem(&dir, &now.format("%Y-%m-%d_%H%M%S").to_string());
+    fs::create_dir_all(originals_dir(&dir)).map_err(io_err("Could not create the originals folder"))?;
+    let stem = unique_stem(&dir, &capture_stem(ticket, now));
     let files = files_for(&dir.join(format!("{stem}.png")));
     let png = encode_png(img)?;
+    let doc = CaptureDoc::new(source, now);
     write_atomic(&files.original, &png)?;
-    write_atomic(&files.image, &png)?;
-    write_doc(&files.doc, &CaptureDoc::new(source, now))?;
+    write_atomic(&files.image, &tag_png(&files.image, &png, &doc))?;
+    write_doc(&files.doc, &doc)?;
     Ok(files.image)
 }
 
@@ -331,11 +440,19 @@ pub fn load(image: &Path) -> Result<LoadedCapture> {
         return Err(format!("{} does not exist", image.display()));
     }
     let files = files_for(image);
+    if let Some(meta) = files.doc.parent() {
+        fs::create_dir_all(meta).map_err(io_err("Could not create the metadata folder"))?;
+    }
     if !files.original.exists() {
         if let Some(meta) = files.original.parent() {
-            fs::create_dir_all(meta).map_err(io_err("Could not create the metadata folder"))?;
+            fs::create_dir_all(meta).map_err(io_err("Could not create the originals folder"))?;
         }
-        fs::copy(image, &files.original).map_err(io_err("Could not keep a copy of the original"))?;
+        let legacy = legacy_original(image);
+        if legacy.exists() {
+            move_file(&legacy, &files.original)?;
+        } else {
+            fs::copy(image, &files.original).map_err(io_err("Could not keep a copy of the original"))?;
+        }
     }
     let doc = match read_doc(&files.doc) {
         Some(doc) => doc,
@@ -344,7 +461,7 @@ pub fn load(image: &Path) -> Result<LoadedCapture> {
                 .and_then(|m| m.modified())
                 .map(DateTime::<Local>::from)
                 .unwrap_or_else(|_| Local::now());
-            let doc = CaptureDoc::new(CaptureSource { kind: "import".into(), window_title: None }, when);
+            let doc = CaptureDoc::new(CaptureSource { kind: "import".into(), window_title: None, app_name: None }, when);
             write_doc(&files.doc, &doc)?;
             doc
         }
@@ -361,7 +478,10 @@ pub fn save_png(image: &Path, bytes: &[u8]) -> Result<()> {
     if !bytes.starts_with(PNG_SIGNATURE) {
         return Err("The editor sent data that is not a PNG image".into());
     }
-    write_atomic(image, bytes)
+    match read_doc(&files_for(image).doc) {
+        Some(doc) => write_atomic(image, &tag_png(image, bytes, &doc)),
+        None => write_atomic(image, bytes),
+    }
 }
 
 pub fn is_video(path: &Path) -> bool {
@@ -383,7 +503,7 @@ pub fn create_video(
 ) -> Result<PathBuf> {
     let dir = ticket_dir(root, ticket);
     fs::create_dir_all(dir.join(META_DIR)).map_err(io_err(format!("Could not create {}", dir.display())))?;
-    let stem = unique_stem(&dir, &now.format("%Y-%m-%d_%H%M%S").to_string());
+    let stem = unique_stem(&dir, &capture_stem(ticket, now));
     let target = dir.join(format!("{stem}.{VIDEO_EXT}"));
     move_file(video, &target)?;
     let mut doc = CaptureDoc::new(source, now);
@@ -399,7 +519,7 @@ pub fn add_video_variant(source_video: &Path, new_video: &Path, suffix: &str, du
     let target = dir.join(format!("{}.{VIDEO_EXT}", unique_stem(dir, &format!("{stem}-{suffix}"))));
     move_file(new_video, &target)?;
     let mut doc = read_doc(&files_for(source_video).doc)
-        .unwrap_or_else(|| CaptureDoc::new(CaptureSource { kind: "video".into(), window_title: None }, Local::now()));
+        .unwrap_or_else(|| CaptureDoc::new(CaptureSource { kind: "video".into(), window_title: None, app_name: None }, Local::now()));
     doc.extra.insert("durationMs".into(), Value::from(duration_ms));
     write_doc(&files_for(&target).doc, &doc)?;
     Ok(target)
@@ -444,6 +564,12 @@ pub fn list(root: &Path) -> Result<Listing> {
                 modified_ms: modified,
                 size: meta.map(|m| m.len()).unwrap_or(0),
                 captured_at: doc.as_ref().map(|d| d.captured_at.clone()),
+                caption: doc
+                    .as_ref()
+                    .and_then(|d| d.extra.get("caption"))
+                    .and_then(Value::as_str)
+                    .filter(|c| !c.trim().is_empty())
+                    .map(String::from),
                 window_title: doc.and_then(|d| d.source.window_title),
             });
         }
@@ -553,8 +679,13 @@ fn move_capture_to(image: &Path, dest_dir: &Path) -> Result<PathBuf> {
         return Ok(image.to_path_buf());
     }
     fs::create_dir_all(dest_dir.join(META_DIR)).map_err(io_err("Could not create the ticket folder"))?;
+    fs::create_dir_all(originals_dir(dest_dir)).map_err(io_err("Could not create the originals folder"))?;
+    adopt_legacy_original(image);
     let src = files_for(image);
+    let from_ticket = ticket_of(image);
+    let to_ticket = dest_dir.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| n != INBOX_DIR);
     let stem = image.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let stem = retag_stem(&stem, from_ticket.as_deref(), to_ticket.as_deref());
     let ext = image.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "png".into());
     let dst = files_for(&dest_dir.join(format!("{}.{ext}", unique_stem(dest_dir, &stem))));
     move_file(&src.image, &dst.image)?;
@@ -562,6 +693,9 @@ fn move_capture_to(image: &Path, dest_dir: &Path) -> Result<PathBuf> {
         if from.exists() {
             move_file(from, to)?;
         }
+    }
+    if from_ticket != to_ticket {
+        retag_png(&dst.image);
     }
     Ok(dst.image)
 }
@@ -587,6 +721,7 @@ pub fn move_library(old: &Path, new: &Path) -> Result<usize> {
     if new_c.starts_with(&old_c) || old_c.starts_with(&new_c) {
         return Err("The new library folder cannot be inside the old one, or the other way round".into());
     }
+    migrate_originals(old);
     let listing = list(old)?;
     for t in &listing.tickets {
         fs::create_dir_all(new.join(&t.name)).map_err(io_err("Could not create the ticket folder"))?;
@@ -602,14 +737,18 @@ pub fn move_library(old: &Path, new: &Path) -> Result<usize> {
     if let Ok(entries) = fs::read_dir(old) {
         for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             let _ = fs::remove_dir(dir.join(META_DIR));
+            let _ = fs::remove_dir(originals_dir(&dir));
             let _ = fs::remove_dir(&dir);
         }
     }
+    let _ = fs::remove_dir(old.join(META_DIR).join(ORIGINALS_DIR));
+    let _ = fs::remove_dir(old.join(META_DIR));
     Ok(total)
 }
 
 /// Sends the image and its sidecar files to the Recycle Bin.
 pub fn delete_item(image: &Path) -> Result<()> {
+    adopt_legacy_original(image);
     let f = files_for(image);
     let existing: Vec<PathBuf> = [f.image, f.original, f.doc].into_iter().filter(|p| p.exists()).collect();
     trash::delete_all(&existing).map_err(|e| format!("Could not move to the Recycle Bin: {e}"))
@@ -635,7 +774,12 @@ fn ticket_folder(root: &Path, raw: &str) -> Result<PathBuf> {
 /// Sends a ticket folder, with its captures and their sidecars, to the Recycle Bin. Its exports stay.
 pub fn delete_ticket(root: &Path, name: &str) -> Result<()> {
     let dir = ticket_folder(root, name)?;
-    trash::delete(&dir).map_err(|e| format!("Could not move the ticket to the Recycle Bin: {e}"))
+    let originals = originals_dir(&dir);
+    let mut targets = vec![dir];
+    if originals.is_dir() {
+        targets.push(originals);
+    }
+    trash::delete_all(&targets).map_err(|e| format!("Could not move the ticket to the Recycle Bin: {e}"))
 }
 
 /// Rejects paths outside the library, so the UI can only touch files it listed.
@@ -717,7 +861,7 @@ mod tests {
     }
 
     fn src(title: &str) -> CaptureSource {
-        CaptureSource { kind: "region".into(), window_title: Some(title.into()) }
+        CaptureSource { kind: "region".into(), window_title: Some(title.into()), app_name: None }
     }
 
     #[test]
@@ -739,9 +883,13 @@ mod tests {
     fn create_capture_writes_image_original_and_doc() {
         let tmp = tempfile::tempdir().unwrap();
         let path = create_capture(tmp.path(), Some("AX-1"), &img(40, 30), src("Chrome"), when(5)).unwrap();
-        assert_eq!(path, tmp.path().join("AX-1").join("2026-12-08_143005.png"));
+        assert_eq!(path, tmp.path().join("AX-1").join("AX-1_2026-12-08_143005.png"));
         let f = files_for(&path);
         assert!(f.image.exists() && f.original.exists() && f.doc.exists());
+        assert!(!f.original.starts_with(tmp.path().join("AX-1")), "the original stays out of the ticket folder");
+        let fields = crate::pngtext::read(&fs::read(&path).unwrap());
+        assert!(fields.contains(&("Title".into(), "AX-1".into())));
+        assert!(fields.contains(&("mscreen:window".into(), "Chrome".into())));
         let loaded = load(&path).unwrap();
         assert_eq!((loaded.width, loaded.height), (40, 30));
         assert_eq!(loaded.doc.source.window_title.as_deref(), Some("Chrome"));
@@ -809,7 +957,7 @@ mod tests {
         let rec = tmp.path().join("rec.mp4");
         fs::write(&rec, b"mp4").unwrap();
         let video = create_video(root, Some("AX-1"), &rec, src("video"), when(7), 4200).unwrap();
-        assert_eq!(video.file_name().unwrap(), "2026-12-08_143007-2.mp4", "same second as the screenshot");
+        assert_eq!(video.file_name().unwrap(), "AX-1_2026-12-08_143007-2.mp4", "same second as the screenshot");
         assert!(!rec.exists());
 
         let l = list(root).unwrap();
@@ -838,7 +986,9 @@ mod tests {
         let existing = create_capture(root, Some("AX-9"), &img(4, 4), src("b"), when(9)).unwrap();
 
         let moved = move_item(root, &a, Some("AX-9")).unwrap();
-        assert_eq!(moved.file_name().unwrap(), "2026-12-08_143009-2.png");
+        assert_eq!(moved.file_name().unwrap(), "AX-9_2026-12-08_143009-2.png");
+        let fields = crate::pngtext::read(&fs::read(&moved).unwrap());
+        assert!(fields.contains(&("Title".into(), "AX-9".into())), "the PNG names its new ticket");
         let f = files_for(&moved);
         assert!(f.image.exists() && f.original.exists() && f.doc.exists());
         assert!(!files_for(&a).doc.exists());
@@ -847,6 +997,32 @@ mod tests {
 
         let back = move_item(root, &moved, None).unwrap();
         assert_eq!(ticket_of(&back), None);
+    }
+
+    #[test]
+    fn originals_left_in_ticket_folders_move_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let shot = create_capture(root, Some("AX-3"), &img(4, 4), src("a"), when(4)).unwrap();
+        let f = files_for(&shot);
+        let legacy = legacy_original(&shot);
+        move_file(&f.original, &legacy).unwrap();
+        assert_eq!(migrate_originals(root), 1);
+        assert!(f.original.exists() && !legacy.exists());
+
+        // One missed by the migration is adopted when the capture is opened.
+        move_file(&f.original, &legacy).unwrap();
+        load(&shot).unwrap();
+        assert!(f.original.exists() && !legacy.exists());
+    }
+
+    #[test]
+    fn retag_stem_swaps_the_ticket_prefix() {
+        assert_eq!(retag_stem("AX-1_2026-12-08_143001", Some("AX-1"), Some("AX-2")), "AX-2_2026-12-08_143001");
+        assert_eq!(retag_stem("AX-1_2026-12-08_143001", Some("AX-1"), None), "2026-12-08_143001");
+        assert_eq!(retag_stem("2026-12-08_143001", None, Some("AX-2")), "AX-2_2026-12-08_143001");
+        assert_eq!(retag_stem("login bug", Some("AX-1"), Some("AX-2")), "AX-2_login bug");
+        assert_eq!(retag_stem("AX-2_x", Some("AX-1"), Some("AX-2")), "AX-2_x");
     }
 
     #[test]
@@ -913,7 +1089,8 @@ mod tests {
         assert_eq!(l.items.len(), 3);
         assert!(l.tickets.iter().any(|t| t.name == "AX-empty"), "empty tickets come along");
         assert!(clash.exists(), "an existing capture with the same name is kept");
-        assert!(new.path().join("AX-1").join("2026-12-08_143001-2.png").exists());
+        assert!(new.path().join("AX-1").join("AX-1_2026-12-08_143001-2.png").exists());
+        assert!(!old.path().join(META_DIR).exists(), "the old originals folder is cleaned up");
         assert!(list(old.path()).unwrap().items.is_empty());
         assert!(!old.path().join("AX-1").exists(), "emptied ticket folders are removed");
         assert!(old.path().exists(), "the old root itself stays");
@@ -979,7 +1156,7 @@ mod tests {
         // A video keeps its extension.
         let video_src = root.path().join("rec.mp4");
         fs::write(&video_src, b"mp4").unwrap();
-        let source = CaptureSource { kind: "video".into(), window_title: None };
+        let source = CaptureSource { kind: "video".into(), window_title: None, app_name: None };
         let video = create_video(root.path(), None, &video_src, source, when(3), 1000).unwrap();
         let named = rename_capture(&video, "demo").unwrap();
         assert_eq!(named, root.path().join(INBOX_DIR).join("demo.mp4"));

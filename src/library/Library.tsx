@@ -30,6 +30,7 @@ import {
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
+import { useNotices } from "../lib/notices";
 import { sanitizeTicket } from "../lib/ticket";
 import { clock } from "../recorder/RecorderBar";
 import type { BoardItem, ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
@@ -80,6 +81,10 @@ interface Entry {
   thumbClass?: string;
   /** Set for recordings: their length, or null when unknown. */
   videoMs?: number | null;
+  /** Set when the file is bigger than the tracker takes, e.g. "Over 10 MB". */
+  overLimit?: string;
+  /** Can be dragged out of the app, into a browser or a chat. */
+  draggable?: boolean;
   /** The line under a card's picture. */
   meta: ReactNode;
   /** The second line of a list row. */
@@ -112,8 +117,8 @@ const COLUMNS = {
   modified: { id: "modified", label: "Modified", width: "76px" },
 } satisfies Record<string, Column>;
 
-/** New captures are named after their time stamp; such cards show the window title instead. */
-const DEFAULT_NAME = /^\d{4}-\d{2}-\d{2}_\d{6}(-\d+)?$/;
+/** New captures are named after their ticket and time stamp; such cards show the window title instead. */
+const DEFAULT_NAME = /^(.+_)?\d{4}-\d{2}-\d{2}_\d{6}(-\d+)?$/;
 
 function fileOf(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
@@ -132,6 +137,13 @@ const VIDEO_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
   { id: "mov", label: "MOV" },
   { id: "gif", label: "GIF", hint: "no sound" },
 ];
+
+/** "MP4 under 10 MB" first when an attachment limit is set: the one to attach to a ticket. */
+function videoFormats(limitMb: number) {
+  return limitMb > 0
+    ? [{ id: "mp4-fit" as ExportFormat, label: `MP4 under ${limitMb} MB`, hint: "fits the tracker" }, ...VIDEO_FORMATS]
+    : VIDEO_FORMATS;
+}
 
 const EXPORT_FORMATS: { id: ExportFormat; label: string; hint?: string }[] = [
   { id: "png", label: "PNG" },
@@ -233,6 +245,9 @@ export function Library() {
   };
 
   const fail = (what: string) => (e: unknown) => showToast(`${what} failed: ${e}`);
+  useNotices(showToast);
+  const limitMb = settings?.attachmentLimitMb ?? 0;
+  const overLimit = (size: number) => (limitMb > 0 && size > limitMb * 1024 * 1024 ? `Over ${limitMb} MB` : undefined);
 
   const refresh = useCallback(async () => {
     try {
@@ -287,7 +302,7 @@ export function Library() {
     return items.filter((it) => {
       if (scope !== ALL && (scope === INBOX ? it.ticket !== null : it.ticket !== scope)) return false;
       if (!q) return true;
-      return fold(`${it.name} ${it.ticket ?? "inbox"} ${it.windowTitle ?? ""}`).includes(q);
+      return fold(`${it.name} ${it.ticket ?? "inbox"} ${it.windowTitle ?? ""} ${it.caption ?? ""}`).includes(q);
     });
   }, [items, scope, query]);
 
@@ -409,9 +424,9 @@ export function Library() {
       const pictures = boards.filter((b) => paths.includes(b.path)).flatMap((b) => (b.preview ? [b.preview] : []));
       if (pictures.length === 0) return showToast(paths.length === 1 ? "Nothing drawn on this board yet" : "Nothing drawn on these boards yet");
       if (pictures.length === 1) return api.copyFile(pictures[0]).then(() => showToast("Copied to clipboard"), fail("Copy"));
-      return api.copyFiles(pictures).then(() => showToast(`Copied ${plural(pictures.length, "picture")}: paste into a folder, upload box or chat`), fail("Copy"));
+      return api.copyFiles(pictures).then(() => showToast(`Copied ${plural(pictures.length, "board")}: paste into a folder, upload box or chat`), fail("Copy"));
     }
-    // Exports and recordings cannot go on the clipboard as an image: copy the file itself.
+    // Exports and recordings cannot go on the clipboard as a screenshot: copy the file itself.
     const single = paths.length === 1 && !inExports ? items.find((i) => i.path === paths[0]) : undefined;
     if (single?.kind === "image") {
       return api.copyFile(paths[0]).then(() => showToast("Copied to clipboard"), fail("Copy"));
@@ -535,7 +550,7 @@ export function Library() {
 
   const exportAs = async (paths: string[], format: ExportFormat) => {
     if (paths.length === 0 || busy) return;
-    const label = [...EXPORT_FORMATS, ...VIDEO_FORMATS].find((f) => f.id === format)?.label ?? format;
+    const label = [...EXPORT_FORMATS, ...videoFormats(limitMb)].find((f) => f.id === format)?.label ?? format;
     await runBusy(`Exporting ${plural(paths.length, "capture")} as ${label}`, async () => {
       setProgress(0);
       try {
@@ -545,6 +560,8 @@ export function Library() {
         const where = folders.length === 1 ? `Exports › ${folderLabel(folders[0])}` : "Exports";
         if (report.failed.length) {
           showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
+        } else if (format === "mp4-fit") {
+          showToast(`Exported ${plural(report.written.length, "recording")} under ${limitMb} MB to ${where}: drag it into the ticket`);
         } else {
           showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
         }
@@ -597,7 +614,7 @@ export function Library() {
           disabled: !currentBoard,
           onSelect: () => currentBoard && void open(currentBoard.path),
         },
-        { label: n === 1 ? "Copy image" : `Copy ${n} images`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
+        { label: n === 1 ? "Copy board" : `Copy ${n} boards`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
         { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
         rename,
         "separator",
@@ -630,7 +647,7 @@ export function Library() {
     const chosen = visible.filter((i) => paths.includes(i.path));
     const videos = chosen.filter((i) => i.kind === "video").length;
     const mixed = videos > 0 && videos < chosen.length;
-    const formats = videos > 0 ? VIDEO_FORMATS : EXPORT_FORMATS;
+    const formats = videos > 0 ? videoFormats(limitMb) : EXPORT_FORMATS;
     return [
       {
         label: current?.kind === "video" ? "Open in player" : "Open in editor",
@@ -640,7 +657,7 @@ export function Library() {
         onSelect: () => current && void open(current.path),
       },
       {
-        label: n > 1 ? `Copy ${n} files` : current?.kind === "video" ? "Copy file" : "Copy image",
+        label: n > 1 ? `Copy ${n} files` : current?.kind === "video" ? "Copy file" : "Copy screenshot",
         icon: Copy,
         hint: "Ctrl+C",
         onSelect: () => void copy(paths),
@@ -651,7 +668,7 @@ export function Library() {
       {
         label: n === 1 ? "Export as" : `Export ${n} as`,
         icon: FileOutput,
-        hint: mixed ? "screenshots or videos, not both" : undefined,
+        hint: mixed ? "screenshots or recordings, not both" : undefined,
         disabled: mixed,
         submenu: formats.map((f) => ({ label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) })),
       },
@@ -720,7 +737,7 @@ export function Library() {
   const closeTicketMenu = useCallback(() => setTicketMenu(null), []);
   const confirmCount = tickets.find((t) => t.name === confirmTicket)?.count ?? 0;
 
-  const hotkeyErrors = [hotkeys?.region, hotkeys?.fullscreen].filter(Boolean) as string[];
+  const hotkeyErrors = [hotkeys?.region, hotkeys?.regionCopy, hotkeys?.fullscreen, hotkeys?.record].filter(Boolean) as string[];
   const scopeTitle =
     scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : inBoards ? "Boards" : scope;
   const noun = (n: number) => (n === 1 ? itemWord : `${itemWord}s`);
@@ -731,21 +748,27 @@ export function Library() {
       : `${shown.length} ${noun(shown.length)}`;
   const exportsDir = settings ? `${settings.libraryRoot}\\_exports${exportFolder ? `\\${exportFolder}` : ""}` : null;
   const boardsDir = settings ? `${settings.libraryRoot}\\_boards` : null;
-  /** A renamed capture shows its name; one still named after its time stamp shows the window it came from. */
-  const cardTitle = (it: LibraryItem) => (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
+  /** A caption says best what a capture shows; then a name the user gave it; then the window it came from. */
+  const cardTitle = (it: LibraryItem) =>
+    it.caption ?? (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
 
   const captureEntry = (it: LibraryItem): Entry => {
     const title = cardTitle(it);
     const video = it.kind === "video";
-    const type = video ? (it.durationMs != null ? `Video ${clock(it.durationMs)}` : "Video") : "Screenshot";
+    const type = video ? (it.durationMs != null ? `Recording ${clock(it.durationMs)}` : "Recording") : "Screenshot";
+    const over = overLimit(it.size);
     return {
       key: it.path,
       path: it.path,
       title,
-      tooltip: [it.name, it.windowTitle].filter(Boolean).join(" · "),
+      tooltip: [it.caption, it.name, it.windowTitle, over && `${over}: export as “MP4 under ${limitMb} MB” for the tracker`]
+        .filter(Boolean)
+        .join(" · "),
       thumb: api.thumbUrl(it),
       icon: Images,
       videoMs: video ? it.durationMs : undefined,
+      overLimit: over,
+      draggable: true,
       meta: (
         <>
           <span>{timeLabel(it.modifiedMs)}</span>
@@ -753,7 +776,7 @@ export function Library() {
         </>
       ),
       // The card shows the window for a capture still named after its time stamp; the list adds the other one.
-      sub: [title === it.name ? it.windowTitle : it.name, video ? type : null, formatBytes(it.size)].filter(Boolean).join(" · "),
+      sub: [title === it.name ? it.windowTitle : it.name, video ? type : null, formatBytes(it.size), over].filter(Boolean).join(" · "),
       chip: scope === ALL ? (it.ticket ?? "Inbox") : null,
       modifiedMs: it.modifiedMs,
       group: dayLabel(it.modifiedMs),
@@ -768,9 +791,11 @@ export function Library() {
       key: it.path,
       path: it.path,
       title: it.name,
-      tooltip: `${it.name} · ${where}`,
+      tooltip: [it.name, where, overLimit(it.size)].filter(Boolean).join(" · "),
       thumb: api.thumbUrl(it),
       icon: FileOutput,
+      overLimit: overLimit(it.size),
+      draggable: true,
       meta: (
         <>
           <span>{timeLabel(it.modifiedMs)}</span>
@@ -778,7 +803,7 @@ export function Library() {
           <span className="chip">{exportFolder !== null ? it.format : `${where} · ${it.format}`}</span>
         </>
       ),
-      sub: `${it.format} · ${formatBytes(it.size)}`,
+      sub: [it.format, formatBytes(it.size), overLimit(it.size)].filter(Boolean).join(" · "),
       chip: exportFolder === null ? where : null,
       modifiedMs: it.modifiedMs,
       group: dayLabel(it.modifiedMs),
@@ -863,6 +888,14 @@ export function Library() {
     if (path === null) return { onClick: e.open, title: e.tooltip };
     return {
       "aria-pressed": selection.includes(path),
+      draggable: e.draggable,
+      // The shell takes over the drag, so the drop target gets real files, as from Explorer.
+      onDragStart: (ev: React.DragEvent) => {
+        ev.preventDefault();
+        if (!e.draggable) return;
+        const paths = selection.includes(path) ? selection : [path];
+        void api.startDrag(paths).catch(fail("Drag"));
+      },
       onClick: (ev: React.MouseEvent) => clickCard(path, ev),
       onContextMenu: (ev: React.MouseEvent) => openMenu(path, ev),
       onDoubleClick: e.open,
@@ -877,6 +910,7 @@ export function Library() {
         <e.icon size={iconSize} strokeWidth={1.25} />
       )}
       {/* Lists and details show the length in words; the badge would cover their small pictures. */}
+      {e.overLimit && (view === "thumbs" || view === "small") && <span className="limit-badge">{e.overLimit}</span>}
       {e.videoMs !== undefined && (view === "thumbs" || view === "small") && (
         <span className="video-badge">
           <Play size={12} fill="currentColor" />
@@ -920,7 +954,7 @@ export function Library() {
         <input
           type="search"
           className="search"
-          placeholder="Search by name, ticket or window"
+          placeholder="Search by caption, name, ticket or window"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />

@@ -46,7 +46,7 @@ pub struct Options {
 pub struct Recording {
     child: Child,
     stdin: Option<ChildStdin>,
-    work: PathBuf,
+    pub work: PathBuf,
     video: PathBuf,
     /// Wall-clock time (seconds since 1970) of the first video frame.
     video_start: f64,
@@ -188,6 +188,7 @@ fn spawn_grabber(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    crate::jobs::tie_to_app(&child);
     let stdin = child.stdin.take();
 
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -316,7 +317,7 @@ impl Recording {
 
 /// Builds the FFmpeg arguments that put the video and the audio tracks into one MP4, each track shifted
 /// by how far its first sample is from the first video frame.
-pub fn mux_args(video: &Path, video_start: f64, tracks: &[Track], output: &Path) -> Vec<String> {
+pub fn mux_args(video: &Path, video_start: f64, tracks: &[Track], metadata: &[(&str, String)], output: &Path) -> Vec<String> {
     let mut args: Vec<String> = ["-loglevel", "error", "-nostdin", "-y", "-i"].map(String::from).to_vec();
     args.push(video.to_string_lossy().to_string());
     for t in tracks {
@@ -350,14 +351,19 @@ pub fn mux_args(video: &Path, video_start: f64, tracks: &[Track], output: &Path)
         args.extend(["-filter_complex".into(), graph]);
         args.extend(["-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest"].map(String::from));
     }
+    for (key, value) in metadata.iter().filter(|(_, v)| !v.is_empty()) {
+        args.push("-metadata".into());
+        args.push(format!("{key}={value}"));
+    }
     args.extend(["-movflags", "+faststart"].map(String::from));
     args.push(output.to_string_lossy().to_string());
     args
 }
 
-pub fn mux(ffmpeg: &Path, finished: &Finished, output: &Path) -> Result<()> {
+/// `metadata` goes into the MP4 (title, comment, date…), so the file still says where it came from.
+pub fn mux(ffmpeg: &Path, finished: &Finished, metadata: &[(&str, String)], output: &Path) -> Result<()> {
     let out = convert::command(ffmpeg)
-        .args(mux_args(&finished.video, finished.video_start, &finished.tracks, output))
+        .args(mux_args(&finished.video, finished.video_start, &finished.tracks, metadata, output))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -420,12 +426,14 @@ mod tests {
             channels: 2,
             started: UNIX_EPOCH + Duration::from_secs_f64(started_secs),
         };
-        let args = mux_args(Path::new("v.mkv"), 100.25, &[t(100.0), t(100.5)], Path::new("o.mp4"));
+        let meta = [("title", "AX-1".to_string()), ("comment", String::new())];
+        let args = mux_args(Path::new("v.mkv"), 100.25, &[t(100.0), t(100.5)], &meta, Path::new("o.mp4"));
         let joined = args.join(" ");
         assert!(joined.contains("-ss 0.250 -f f32le -ar 48000 -ac 2 -i a.f32"), "{joined}");
         assert!(joined.contains("-itsoffset 0.250 -f f32le"), "{joined}");
         assert!(joined.contains("amix=inputs=2"), "{joined}");
-        let silent = mux_args(Path::new("v.mkv"), 1.0, &[], Path::new("o.mp4")).join(" ");
+        assert!(joined.contains("-metadata title=AX-1") && !joined.contains("comment="), "{joined}");
+        let silent = mux_args(Path::new("v.mkv"), 1.0, &[], &[], Path::new("o.mp4")).join(" ");
         assert!(silent.contains("-map 0:v -c:v copy") && !silent.contains("aac"), "{silent}");
     }
 
@@ -454,7 +462,7 @@ mod tests {
         let track = Track { path: pcm, sample_rate: 48000, channels: 2, started: UNIX_EPOCH + Duration::from_secs(1000) };
         let finished = Finished { work: tmp.path().into(), video, video_start: 1000.5, tracks: vec![track], warnings: vec![] };
         let out = tmp.path().join("out.mp4");
-        mux(&ffmpeg, &finished, &out).unwrap();
+        mux(&ffmpeg, &finished, &[], &out).unwrap();
 
         let info = describe(&ffmpeg, &out);
         assert!(info.contains("Video: h264") && info.contains("Audio: aac"), "{info}");
@@ -480,7 +488,7 @@ mod tests {
         thread::sleep(Duration::from_millis(2000));
         let finished = rec.stop().unwrap();
         let out = tmp.path().join("rec.mp4");
-        mux(&ffmpeg, &finished, &out).unwrap();
+        mux(&ffmpeg, &finished, &[], &out).unwrap();
         let info = describe(&ffmpeg, &out);
         eprintln!("{}", info.lines().filter(|l| l.contains("Stream") || l.contains("Duration")).collect::<Vec<_>>().join("\n"));
         assert!(info.contains("640x480"));

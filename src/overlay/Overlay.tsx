@@ -87,12 +87,19 @@ export function Overlay({ monitor }: { monitor: number }) {
         rect: toPhysical(css, kx, ky, info.width, info.height),
         kind: "region",
         windowTitle: under?.title ?? null,
+        appName: under?.app || null,
       };
     } else {
       const w = windowAt(dragStart);
       result = w
-        ? { monitor, rect: clampWindow(w, info.width, info.height), kind: "window", windowTitle: w.title }
-        : { monitor, rect: { x: 0, y: 0, width: info.width, height: info.height }, kind: "fullscreen", windowTitle: null };
+        ? { monitor, rect: clampWindow(w, info.width, info.height), kind: "window", windowTitle: w.title, appName: w.app || null }
+        : {
+            monitor,
+            rect: { x: 0, y: 0, width: info.width, height: info.height },
+            kind: "fullscreen",
+            windowTitle: null,
+            appName: null,
+          };
     }
     setDragStart(null);
     if (result.rect.width < 2 || result.rect.height < 2) return;
@@ -157,6 +164,10 @@ export function Overlay({ monitor }: { monitor: number }) {
           {info.record
             ? "Drag the area to record · Click a window · Esc to cancel"
             : "Drag to capture an area · Click a window · Esc to cancel"}
+          <span className="overlay-target">
+            {info.copyOnly ? "Copies to the clipboard, saves to " : "Saves to "}
+            <b>{info.ticket ?? "Inbox"}</b>
+          </span>
         </div>
       )}
       {error && <div className="overlay-hint error">{error}</div>}

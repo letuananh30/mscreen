@@ -70,6 +70,9 @@ export function RecorderBar() {
           <TriangleAlert size={14} />
         </span>
       )}
+      <span className="rec-ticket" title="The recording is saved to this ticket" data-tauri-drag-region>
+        {status ? status.ticket ?? "Inbox" : ""}
+      </span>
       <span className="spacer" data-tauri-drag-region />
       <button className="btn rec-stop" onClick={stop} disabled={stopping} title="Stop and save">
         <Square size={12} fill="currentColor" /> {stopping ? "Saving" : "Stop"}
@@ -87,7 +90,17 @@ export function RecorderBar() {
 }
 
 /** "3, 2, 1" before a recording starts. Esc or a click cancels it. */
-export function Countdown({ seconds }: { seconds: number }) {
+export function Countdown({
+  seconds,
+  microphone,
+  systemAudio,
+  ticket,
+}: {
+  seconds: number;
+  microphone: boolean;
+  systemAudio: boolean;
+  ticket: string | null;
+}) {
   const [left, setLeft] = useState(seconds);
   useEffect(() => {
     document.documentElement.style.background = "transparent";
@@ -107,6 +120,15 @@ export function Countdown({ seconds }: { seconds: number }) {
     <button className="countdown" onClick={() => void api.cancelCountdown()} title="Esc or click to cancel">
       <span key={left} className="countdown-number">
         {left}
+      </span>
+      <span className="countdown-sources">
+        <span className={microphone ? "on" : ""} title={microphone ? "The microphone will be recorded" : "Microphone off"}>
+          {microphone ? <Mic size={14} /> : <MicOff size={14} />}
+        </span>
+        <span className={systemAudio ? "on" : ""} title={systemAudio ? "Computer sound will be recorded" : "Computer sound off"}>
+          {systemAudio ? <Volume2 size={14} /> : <VolumeX size={14} />}
+        </span>
+        <span className="countdown-ticket">{ticket ?? "Inbox"}</span>
       </span>
       <span className="countdown-hint">Esc to cancel</span>
     </button>
