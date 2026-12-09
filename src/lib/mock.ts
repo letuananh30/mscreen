@@ -1,6 +1,6 @@
 // In-memory stand-in for the Rust backend, used when the UI runs outside Tauri (vite dev in a browser).
 import type { Api, AppEvent, LibraryListing } from "./api";
-import type { BoardItem, CaptureDoc, ExportItem, LibraryItem, OverlayInfo, OverlayResult, Settings, TicketInfo } from "../types";
+import type { CaptureDoc, ExportItem, LibraryItem, OverlayInfo, OverlayResult, Settings, TicketInfo } from "../types";
 import { sanitizeTicket } from "./ticket";
 
 interface MockEntry {
@@ -209,14 +209,6 @@ export function createMockApi(): Api {
   });
 
   const exports = new Map<string, { item: ExportItem; url: string }>();
-  const boards = new Map<string, { item: BoardItem; json: string; previewUrl: string | null }>();
-  const boardDir = `${ROOT}\\_boards`;
-  const boardByPreview = (path: string) => [...boards.values()].find((b) => b.item.preview === path);
-  const getBoard = (path: string) => {
-    const b = boards.get(path);
-    if (!b) throw new Error(`The board ${path} no longer exists`);
-    return b;
-  };
   const get = (path: string): MockEntry => {
     const e = entries.get(path);
     if (!e) throw new Error(`Not found: ${path}`);
@@ -245,7 +237,7 @@ export function createMockApi(): Api {
     },
     copyPng: (png) => writeClipboard(new Blob([png], { type: "image/png" })),
     async copyFile(path) {
-      const url = boardByPreview(path)?.previewUrl ?? (get(path).flatUrl || get(path).originalUrl);
+      const url = get(path).flatUrl || get(path).originalUrl;
       const blob = await (await fetch(url)).blob();
       await writeClipboard(blob);
     },
@@ -270,7 +262,7 @@ export function createMockApi(): Api {
     },
     thumbUrl(item) {
       const e = entries.get(item.path);
-      return e ? e.flatUrl ?? e.originalUrl : exports.get(item.path)?.url ?? boardByPreview(item.path)?.previewUrl ?? "";
+      return e ? e.flatUrl ?? e.originalUrl : exports.get(item.path)?.url ?? "";
     },
     async createTicket(name) {
       const clean = sanitizeTicket(name);
@@ -291,7 +283,6 @@ export function createMockApi(): Api {
     async deleteItem(path) {
       entries.delete(path);
       exports.delete(path);
-      boards.delete(path);
       emit("library-changed");
     },
     async renameItem(path, name) {
@@ -303,14 +294,9 @@ export function createMockApi(): Api {
       const next = `${dir}\\${stem}${ext}`;
       if (next === path) return path;
       const sameName = next.toLowerCase() === path.toLowerCase();
-      if (!sameName && (entries.has(next) || exports.has(next) || boards.has(next))) throw new Error(`“${stem}${ext}” is already used in this folder`);
+      if (!sameName && (entries.has(next) || exports.has(next))) throw new Error(`“${stem}${ext}” is already used in this folder`);
       const exp = exports.get(path);
-      const board = boards.get(path);
-      if (board) {
-        boards.delete(path);
-        const preview = board.item.preview && `${boardDir}\\.mscreen\\${stem}.png`;
-        boards.set(next, { ...board, item: { ...board.item, path: next, name: stem, preview } });
-      } else if (exp) {
+      if (exp) {
         exports.delete(path);
         exports.set(next, { ...exp, item: { ...exp.item, path: next, name: `${stem}${ext}` } });
       } else {
@@ -353,27 +339,6 @@ export function createMockApi(): Api {
       emit("library-changed");
       return { written, failed: [] };
     },
-    listBoards: async () => [...boards.values()].map((b) => b.item).sort((a, b) => b.modifiedMs - a.modifiedMs),
-    async createBoard(name) {
-      const base = sanitizeTicket(name) || "Untitled board";
-      let stem = base;
-      for (let n = 2; boards.has(`${boardDir}\\${stem}.excalidraw`); n++) stem = `${base}-${n}`;
-      const path = `${boardDir}\\${stem}.excalidraw`;
-      // Same as boards.rs: new text in the "Normal" font (Nunito), which has every Vietnamese letter.
-      const json = JSON.stringify({ type: "excalidraw", version: 2, source: "mscreen", elements: [], appState: { currentItemFontFamily: 6 }, files: {} });
-      boards.set(path, { item: { path, name: stem, preview: null, modifiedMs: Date.now(), size: json.length }, json, previewUrl: null });
-      emit("library-changed");
-      return path;
-    },
-    loadBoard: async (path) => getBoard(path).json,
-    async saveBoard(path, json, preview) {
-      const b = getBoard(path);
-      if (b.previewUrl) URL.revokeObjectURL(b.previewUrl);
-      b.json = json;
-      b.previewUrl = preview ? blobUrl(preview) : null;
-      b.item = { ...b.item, preview: preview ? `${boardDir}\\.mscreen\\${b.item.name}.png` : null, modifiedMs: Date.now(), size: json.length };
-      emit("board-saved", path);
-    },
     listExports: async () => [...exports.values()].map((x) => x.item).sort((a, b) => b.modifiedMs - a.modifiedMs),
     async compressImages(paths) {
       await new Promise((r) => setTimeout(r, 400));
@@ -406,7 +371,7 @@ export function createMockApi(): Api {
       location.hash = "#/overlay?m=0";
     },
     async openEditor(path) {
-      const route = boards.has(path) ? "board" : entries.get(path)?.item.kind === "video" ? "video" : "editor";
+      const route = entries.get(path)?.item.kind === "video" ? "video" : "editor";
       location.hash = `#/${route}?path=${encodeURIComponent(path)}`;
     },
     async stopRecording() {

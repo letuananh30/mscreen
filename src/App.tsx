@@ -1,12 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { Library } from "./library/Library";
 import { Overlay } from "./overlay/Overlay";
 import { Countdown, RecFrame, RecorderBar } from "./recorder/RecorderBar";
 import { VideoEditor } from "./video/VideoEditor";
-
-// Excalidraw is large: only the board window loads it.
-const Board = lazy(() => import("./board/Board"));
 
 interface Route {
   name: string;
@@ -14,7 +11,7 @@ interface Route {
 }
 
 /** Each Tauri window loads index.html with its own hash: #/library, #/editor?path=…, #/overlay?m=0,
- *  #/video?path=…, #/board?path=…, #/recorder and #/rec-frame. */
+ *  #/video?path=…, #/recorder and #/rec-frame. */
 function parseHash(): Route {
   const [name, query] = location.hash.replace(/^#\/?/, "").split("?");
   return { name: name || "library", params: new URLSearchParams(query ?? "") };
@@ -40,12 +37,6 @@ export function App() {
       return <Overlay monitor={Number(route.params.get("m") ?? 0)} />;
     case "video":
       return <VideoEditor key={route.params.get("path") ?? ""} initialPath={route.params.get("path")} />;
-    case "board":
-      return (
-        <Suspense fallback={null}>
-          <Board key={route.params.get("path") ?? ""} initialPath={route.params.get("path")} />
-        </Suspense>
-      );
     case "recorder":
       return <RecorderBar />;
     case "rec-frame":

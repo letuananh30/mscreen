@@ -4,9 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/excalidraw-fonts.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/excalidraw-fonts.mjs",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
@@ -14,7 +12,6 @@
     "fetch:ffmpeg": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1"
   },
   "dependencies": {
-    "@excalidraw/excalidraw": "0.18.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2",

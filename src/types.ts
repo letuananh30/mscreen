@@ -133,17 +133,6 @@ export interface LibraryItem {
   caption: string | null;
 }
 
-/** A whiteboard in the library's boards folder: an Excalidraw drawing, apart from captures and recordings. */
-export interface BoardItem {
-  path: string;
-  name: string;
-  /** The picture of the board, for its card and the clipboard; null until something is drawn. */
-  preview: string | null;
-  modifiedMs: number;
-  /** Bytes of the drawing file. */
-  size: number;
-}
-
 export type ImageExportFormat = "png" | "jpeg" | "webp" | "webp-lossless" | "avif" | "bmp" | "tiff";
 export type VideoExportFormat = "mp4" | "webm" | "mkv" | "mov" | "gif";
 export type ExportFormat = ImageExportFormat | VideoExportFormat;

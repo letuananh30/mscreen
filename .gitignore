@@ -23,5 +23,3 @@ dist-ssr
 *.sln
 *.sw?
 
-# Excalidraw fonts, copied from node_modules by scripts/excalidraw-fonts.mjs
-public/excalidraw

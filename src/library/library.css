@@ -472,10 +472,6 @@
   background: var(--panel-2);
   color: var(--accent);
 }
-/* A board with nothing drawn yet has no picture: the board icon on the plain tile. */
-.board-thumb:not(:has(img)) {
-  color: var(--muted);
-}
 .folder-card .title {
   color: var(--text-strong);
   font-weight: 600;

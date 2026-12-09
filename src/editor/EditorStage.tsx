@@ -1,10 +1,11 @@
 import Konva from "konva";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Circle, Group, Image as KImage, Layer, Rect as KRect, Shape as KShape, Stage, Text, Transformer } from "react-konva";
+import { Circle, Group, Image as KImage, Layer, Line, Rect as KRect, Shape as KShape, Stage, Text, Transformer } from "react-konva";
 import type { LineShape, Rect, Shape, StepShape, TextShape, ToolId } from "../types";
 import { intersect, isTooSmall, normRect, snapAngle, squareCorner, uid } from "./geometry";
 import { finishStroke, stabilize, type Pt } from "./smooth";
 import { ShapeNode, TEXT_FONT, TEXT_LINE_HEIGHT, TEXT_WEIGHT, textPadding } from "./ShapeNode";
+import { snapMove, snapPoint, snapResize, type Box, type Guide } from "./snap";
 import { PIXEL_BLOCK, REDACT_FILL, stepRadius, textColors, type StyleState } from "./style";
 
 export interface DocState {
@@ -43,6 +44,24 @@ const ALL_ANCHORS = [
 ];
 const CORNER_ANCHORS = ["top-left", "top-right", "bottom-left", "bottom-right"];
 const ACCENT = "#4f8cff";
+/** Snap guides: a colour no annotation uses by default, so they never read as part of the image. */
+const GUIDE = "#ff2d87";
+/** How close, in screen pixels, an edge has to come before it snaps. */
+const SNAP_PX = 6;
+
+/** The box of a shape that snaps: rectangles, ellipses, highlights, pixelate and redact. */
+export function boxOf(s: Shape): Box | null {
+  switch (s.type) {
+    case "rect":
+    case "ellipse":
+    case "highlight":
+    case "pixelate":
+    case "redact":
+      return { x: s.x, y: s.y, width: s.width, height: s.height };
+    default:
+      return null;
+  }
+}
 
 interface Props {
   image: HTMLImageElement;
@@ -90,6 +109,42 @@ export function EditorStage(props: Props) {
     setLiveLineState(l);
   };
 
+  const [guides, setGuides] = useState<Guide[]>([]);
+  // Alt held: no snapping, for placing a box freely.
+  const altDown = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      altDown.current = e.altKey;
+    };
+    const onBlur = () => {
+      altDown.current = false;
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+  /** What a box snaps to: the other boxes and the visible image. */
+  const snapRefs = (exceptId: string | null): Box[] => [
+    doc.crop ?? { x: 0, y: 0, width: imgW, height: imgH },
+    ...doc.shapes.filter((s) => s.id !== exceptId).flatMap((s) => boxOf(s) ?? []),
+  ];
+  const snapTolerance = SNAP_PX / view.zoom;
+  /** Moves a dragged box onto nearby edges and centres; returns where it should be. */
+  const snapDrag = (id: string, box: Box): Box => {
+    if (altDown.current) {
+      setGuides([]);
+      return box;
+    }
+    const r = snapMove(box, snapRefs(id), snapTolerance);
+    setGuides(r.guides);
+    return r.box;
+  };
+
   const trRef = useRef<Konva.Transformer>(null);
   const cropRectRef = useRef<Konva.Rect>(null);
   const cropTrRef = useRef<Konva.Transformer>(null);
@@ -127,6 +182,8 @@ export function EditorStage(props: Props) {
   }, []);
 
   const finishPointer = () => {
+    // Guides only live while a box is drawn, moved or resized; any release of the button ends that.
+    setGuides([]);
     if (pan.current) {
       pan.current = null;
       return;
@@ -140,6 +197,7 @@ export function EditorStage(props: Props) {
     }
     if (!drawStart.current) return;
     drawStart.current = null;
+    setGuides([]);
     let d = draftRef.current;
     if (d?.type === "pen") {
       // Finish at the cursor rather than at the lagging point, then smooth the whole stroke.
@@ -166,8 +224,11 @@ export function EditorStage(props: Props) {
       return;
     }
     if (evt.button !== 0) return;
-    const p = stage.getRelativePointerPosition();
-    if (!p) return;
+    const pointer = stage.getRelativePointerPosition();
+    if (!pointer) return;
+    // A box starts on a nearby edge or centre line, so it can line up from its first corner.
+    const boxTool = tool === "rect" || tool === "ellipse" || tool === "highlight" || tool === "pixelate" || tool === "redact";
+    const p = boxTool && !evt.altKey ? snapPoint(pointer, snapRefs(null), snapTolerance) : pointer;
     const onEmpty = e.target === stage || e.target.name() === "base";
 
     if (tool === "select") {
@@ -268,7 +329,17 @@ export function EditorStage(props: Props) {
       case "pixelate":
       case "redact": {
         const [x2, y2] = evt.shiftKey ? squareCorner(start.x, start.y, p.x, p.y) : [p.x, p.y];
-        setDraft({ ...d, ...normRect(start.x, start.y, x2, y2) });
+        const box = normRect(start.x, start.y, x2, y2);
+        // Shift keeps the box square and Alt places it freely; otherwise the edges under the pointer snap.
+        if (evt.shiftKey || evt.altKey) {
+          setGuides([]);
+          setDraft({ ...d, ...box });
+          break;
+        }
+        const edges = { left: x2 < start.x, right: x2 >= start.x, top: y2 < start.y, bottom: y2 >= start.y };
+        const snapped = snapResize(box, edges, snapRefs(d.id), snapTolerance);
+        setGuides(snapped.guides);
+        setDraft({ ...d, ...snapped.box });
         break;
       }
     }
@@ -357,6 +428,7 @@ export function EditorStage(props: Props) {
         onMouseMove={handleMove}
         onPointerMove={handlePointerMove}
         onMouseUp={finishPointer}
+        onDragEnd={() => setGuides([])}
         onWheel={handleWheel}
         onContextMenu={(e) => e.evt.preventDefault()}
       >
@@ -374,6 +446,7 @@ export function EditorStage(props: Props) {
                 onSelect={onSelect}
                 onChange={changeShape}
                 onEditText={startEditText}
+                onSnapDrag={snapDrag}
               />
             ))}
           </Group>
@@ -390,8 +463,28 @@ export function EditorStage(props: Props) {
             anchorCornerRadius={2}
             anchorStroke={ACCENT}
             borderStroke={ACCENT}
-            boundBoxFunc={(oldBox, newBox) => (newBox.width < 6 || newBox.height < 6 ? oldBox : newBox)}
+            boundBoxFunc={(oldBox, newBox) => {
+              if (newBox.width < 6 || newBox.height < 6) return oldBox;
+              if (!selected || !boxOf(selected) || altDown.current) {
+                setGuides([]);
+                return newBox;
+              }
+              // The transformer works in screen pixels; snapping works in image pixels.
+              const z = view.zoom;
+              const toImage = (b: Box): Box => ({ x: (b.x - view.x) / z, y: (b.y - view.y) / z, width: b.width / z, height: b.height / z });
+              const moved = (a: number, b: number) => Math.abs(a - b) > 0.01;
+              const edges = {
+                left: moved(newBox.x, oldBox.x),
+                right: moved(newBox.x + newBox.width, oldBox.x + oldBox.width),
+                top: moved(newBox.y, oldBox.y),
+                bottom: moved(newBox.y + newBox.height, oldBox.y + oldBox.height),
+              };
+              const r = snapResize(toImage(newBox), edges, snapRefs(selected.id), snapTolerance);
+              setGuides(r.guides);
+              return { ...newBox, x: r.box.x * z + view.x, y: r.box.y * z + view.y, width: r.box.width * z, height: r.box.height * z };
+            }}
           />
+          <SnapGuides guides={guides} zoom={view.zoom} />
           {lineSel &&
             [0, 1].map((i) => (
               <Circle
@@ -535,5 +628,45 @@ function TextEditor({ editing, view, onDone }: { editing: EditingText; view: Vie
         }
       }}
     />
+  );
+}
+
+/** Pink lines where boxes line up, and the shared width or height on every box that has it. */
+function SnapGuides({ guides, zoom }: { guides: Guide[]; zoom: number }) {
+  const px = 1 / zoom;
+  return (
+    <>
+      {guides.map((g, i) => {
+        if (g.kind === "line") {
+          const points = g.vertical ? [g.pos, g.from, g.pos, g.to] : [g.from, g.pos, g.to, g.pos];
+          return <Line key={i} points={points} stroke={GUIDE} strokeWidth={px} listening={false} />;
+        }
+        return g.boxes.map((b, j) => {
+          const gap = 8 * px;
+          const tick = 4 * px;
+          const label = String(g.value);
+          if (g.axis === "width") {
+            const y = b.y - gap;
+            return (
+              <Group key={`${i}-${j}`} listening={false}>
+                <Line points={[b.x, y, b.x + b.width, y]} stroke={GUIDE} strokeWidth={px} />
+                <Line points={[b.x, y - tick, b.x, y + tick]} stroke={GUIDE} strokeWidth={px} />
+                <Line points={[b.x + b.width, y - tick, b.x + b.width, y + tick]} stroke={GUIDE} strokeWidth={px} />
+                <Text text={label} x={b.x} y={y - 16 * px} width={b.width} align="center" fontSize={11 * px} fill={GUIDE} fontStyle="bold" />
+              </Group>
+            );
+          }
+          const x = b.x - gap;
+          return (
+            <Group key={`${i}-${j}`} listening={false}>
+              <Line points={[x, b.y, x, b.y + b.height]} stroke={GUIDE} strokeWidth={px} />
+              <Line points={[x - tick, b.y, x + tick, b.y]} stroke={GUIDE} strokeWidth={px} />
+              <Line points={[x - tick, b.y + b.height, x + tick, b.y + b.height]} stroke={GUIDE} strokeWidth={px} />
+              <Text text={label} x={x - 40 * px} y={b.y + b.height / 2 - 6 * px} width={36 * px} align="right" fontSize={11 * px} fill={GUIDE} fontStyle="bold" />
+            </Group>
+          );
+        });
+      })}
+    </>
   );
 }

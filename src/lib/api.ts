@@ -3,7 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
-  BoardItem,
   CaptureDoc,
   CompressReport,
   ExportFormat,
@@ -30,8 +29,6 @@ export type AppEvent =
   | "recording-changed"
   | "export-progress"
   | "capture-renamed"
-  | "board-open"
-  | "board-saved"
   | "notice";
 
 /** Payload of "capture-renamed": an open editor or player follows its file to the new name. */
@@ -74,13 +71,6 @@ export interface Api {
   exportImages(paths: string[], format: ExportFormat): Promise<ExportReport>;
   listExports(): Promise<ExportItem[]>;
   compressImages(paths: string[]): Promise<CompressReport>;
-  listBoards(): Promise<BoardItem[]>;
-  /** Creates an empty board; a blank name gives "Untitled board". Resolves to its path. */
-  createBoard(name: string): Promise<string>;
-  /** The board's Excalidraw scene, as the JSON text on disk. */
-  loadBoard(path: string): Promise<string>;
-  /** Saves the scene and the picture of it; `preview` is null when nothing is drawn. */
-  saveBoard(path: string, json: string, preview: Uint8Array<ArrayBuffer> | null): Promise<void>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings, moveExisting?: boolean): Promise<Settings>;
   setHotkeysPaused(paused: boolean): Promise<void>;
@@ -89,7 +79,7 @@ export interface Api {
   /** Whether deleting captures or exported files asks first. */
   setConfirmDelete(on: boolean): Promise<void>;
   startCapture(kind: CaptureKind): Promise<void>;
-  /** Screenshots open in the editor, recordings in the video window, boards in the board window. */
+  /** Screenshots open in the editor, recordings in the video window. */
   openEditor(path: string): Promise<void>;
   stopRecording(): Promise<void>;
   cancelRecording(): Promise<void>;
@@ -164,14 +154,6 @@ function createTauriApi(): Api {
     exportImages: (paths, format) => invoke<ExportReport>("export_images", { paths, format }),
     listExports: () => invoke<ExportItem[]>("list_exports"),
     compressImages: (paths) => invoke<CompressReport>("compress_images", { paths }),
-    listBoards: () => invoke<BoardItem[]>("list_boards"),
-    createBoard: (name) => invoke<string>("create_board", { name }),
-    loadBoard: (path) => invoke<string>("load_board", { path }),
-    async saveBoard(path, json, preview) {
-      const headers = { "x-path": encodeURIComponent(path) };
-      await invoke("save_board", new TextEncoder().encode(json), { headers });
-      await invoke("save_board_preview", preview ?? new Uint8Array(0), { headers });
-    },
     getSettings: () => invoke<Settings>("get_settings"),
     saveSettings: (settings, moveExisting = false) => invoke<Settings>("save_settings", { settings, moveExisting }),
     setHotkeysPaused: (paused) => invoke("set_hotkeys_paused", { paused }),

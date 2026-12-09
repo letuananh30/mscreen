@@ -24,11 +24,21 @@ interface Props {
   onSelect(id: string): void;
   onChange(next: Shape): void;
   onEditText(id: string): void;
+  /** Snaps a box being dragged to its neighbours; returns where it should be, in image pixels. */
+  onSnapDrag?(id: string, box: { x: number; y: number; width: number; height: number }): { x: number; y: number };
 }
 
 type KEvent = Konva.KonvaEventObject<Event>;
 
-export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect, onChange, onEditText }: Props) {
+export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect, onChange, onEditText, onSnapDrag }: Props) {
+  /** Box shapes snap while dragged. Ellipses are positioned by their centre, the others by their corner. */
+  const snapOnDrag = (e: KEvent, centred = false) => {
+    if (!onSnapDrag || !("width" in s)) return;
+    const node = e.target;
+    const [ox, oy] = centred ? [s.width / 2, s.height / 2] : [0, 0];
+    const to = onSnapDrag(s.id, { x: node.x() - ox, y: node.y() - oy, width: s.width, height: s.height });
+    node.position({ x: to.x + ox, y: to.y + oy });
+  };
   const common = {
     id: s.id,
     name: "shape",
@@ -113,6 +123,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
           cornerRadius={2}
           hitStrokeWidth={Math.max(s.strokeWidth, 14 / zoom)}
           fillEnabled={false}
+          onDragMove={(e) => snapOnDrag(e)}
           onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
           onTransformEnd={boxTransformEnd}
         />
@@ -130,6 +141,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
           strokeWidth={s.strokeWidth}
           hitStrokeWidth={Math.max(s.strokeWidth, 14 / zoom)}
           fillEnabled={false}
+          onDragMove={(e) => snapOnDrag(e, true)}
           onDragEnd={(e) => onChange({ ...s, x: e.target.x() - s.width / 2, y: e.target.y() - s.height / 2 })}
           onTransformEnd={(e) => {
             const node = e.target as Konva.Ellipse;
@@ -151,6 +163,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
           fill={s.fill}
           opacity={0.45}
           globalCompositeOperation="multiply"
+          onDragMove={(e) => snapOnDrag(e)}
           onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
           onTransformEnd={boxTransformEnd}
         />
@@ -164,6 +177,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
           width={s.width}
           height={s.height}
           fill={s.fill}
+          onDragMove={(e) => snapOnDrag(e)}
           onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
           onTransformEnd={boxTransformEnd}
         />
@@ -174,6 +188,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
           shape={s}
           image={image}
           common={common}
+          onSnap={(e) => snapOnDrag(e)}
           onChange={onChange}
           onTransformEnd={boxTransformEnd}
         />
@@ -247,10 +262,11 @@ interface PixelateProps {
   common: Record<string, unknown>;
   onChange(next: Shape): void;
   onTransformEnd(e: KEvent): void;
+  onSnap(e: KEvent): void;
 }
 
 /** Recomputes its blocks while dragging so the area under the box stays hidden. */
-function PixelateNode({ shape: s, image, common, onChange, onTransformEnd }: PixelateProps) {
+function PixelateNode({ shape: s, image, common, onChange, onTransformEnd, onSnap }: PixelateProps) {
   const [live, setLive] = useState<{ x: number; y: number } | null>(null);
   const x = live?.x ?? s.x;
   const y = live?.y ?? s.y;
@@ -266,7 +282,10 @@ function PixelateNode({ shape: s, image, common, onChange, onTransformEnd }: Pix
       y={s.y}
       width={s.width}
       height={s.height}
-      onDragMove={(e) => setLive({ x: e.target.x(), y: e.target.y() })}
+      onDragMove={(e) => {
+        onSnap(e);
+        setLive({ x: e.target.x(), y: e.target.y() });
+      }}
       onDragEnd={(e) => {
         setLive(null);
         onChange({ ...s, x: e.target.x(), y: e.target.y() });

@@ -10,7 +10,6 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::boards::{self, BoardItem};
 use crate::capture::LocalWindow;
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
 use crate::flow::{self, Mode, Origin, OverlayResult, RecordingStatus};
@@ -26,19 +25,6 @@ fn checked(state: &AppState, path: &str) -> CmdResult<PathBuf> {
     let path = PathBuf::from(path);
     library::ensure_within(&state.root(), &path)?;
     Ok(path)
-}
-
-/// A board the UI names: a `.excalidraw` file in the library's boards folder.
-fn checked_board(state: &AppState, path: &str) -> CmdResult<PathBuf> {
-    let board = checked(state, path)?;
-    if !in_boards(state, &board) || !boards::is_board(&board) {
-        return Err(format!("{} is not a board", board.display()));
-    }
-    Ok(board)
-}
-
-fn in_boards(state: &AppState, path: &Path) -> bool {
-    library::ensure_within(&boards::dir(&state.root()), path).is_ok()
 }
 
 /// The target of a raw-body upload, sent percent-encoded in the `x-path` header.
@@ -178,12 +164,7 @@ pub fn move_item(app: AppHandle, state: State<'_, AppState>, path: String, ticke
 
 #[tauri::command(async)]
 pub fn delete_item(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<()> {
-    let file = checked(&state, &path)?;
-    if in_boards(&state, &file) {
-        boards::delete(&file)?;
-    } else {
-        library::delete_item(&file)?;
-    }
+    library::delete_item(&checked(&state, &path)?)?;
     changed(&app);
     Ok(())
 }
@@ -344,8 +325,6 @@ pub fn rename_item(app: AppHandle, state: State<'_, AppState>, path: String, nam
     let exports = state.root().join(library::EXPORTS_DIR);
     let renamed = if library::ensure_within(&exports, &file).is_ok() {
         library::rename_export(&file, &name)?
-    } else if in_boards(&state, &file) {
-        boards::rename(&file, &name)?
     } else {
         library::rename_capture(&file, &name)?
     };
@@ -360,44 +339,6 @@ pub fn rename_item(app: AppHandle, state: State<'_, AppState>, path: String, nam
 #[tauri::command(async)]
 pub fn list_exports(state: State<'_, AppState>) -> Vec<library::ExportItem> {
     library::list_exports(&state.root())
-}
-
-#[tauri::command(async)]
-pub fn list_boards(state: State<'_, AppState>) -> Vec<BoardItem> {
-    boards::list(&state.root())
-}
-
-/// Creates an empty board; a blank name gives "Untitled board". Returns its path.
-#[tauri::command(async)]
-pub fn create_board(app: AppHandle, state: State<'_, AppState>, name: String) -> CmdResult<String> {
-    let board = boards::create(&state.root(), &name)?;
-    changed(&app);
-    Ok(board.to_string_lossy().to_string())
-}
-
-/// The board's scene as the JSON text stored on disk.
-#[tauri::command(async)]
-pub fn load_board(state: State<'_, AppState>, path: String) -> CmdResult<String> {
-    boards::load(&checked_board(&state, &path)?)
-}
-
-/// The board window sends the scene JSON as the raw request body; the board's path is in `x-path`.
-#[tauri::command(async)]
-pub fn save_board(state: State<'_, AppState>, request: Request<'_>) -> CmdResult<()> {
-    let board = checked_board(&state, &header_path(&request)?)?;
-    boards::save(&board, raw_body(&request)?)
-}
-
-/// The picture of the board as a PNG body, or an empty body when nothing is drawn. Emits `board-saved`
-/// so the library refreshes its board cards without rescanning the captures.
-#[tauri::command(async)]
-pub fn save_board_preview(app: AppHandle, state: State<'_, AppState>, request: Request<'_>) -> CmdResult<()> {
-    let path = header_path(&request)?;
-    let board = checked_board(&state, &path)?;
-    let png = raw_body(&request)?;
-    boards::save_preview(&board, (!png.is_empty()).then_some(png))?;
-    let _ = app.emit("board-saved", path);
-    Ok(())
 }
 
 /// Shrinks the captures in place without changing a single pixel.
@@ -424,9 +365,6 @@ pub async fn open_editor(app: AppHandle, path: String) -> CmdResult<()> {
     let file = checked(&app.state::<AppState>(), &path)?;
     if library::is_video(&file) {
         return windows::open_video(&app, &file).map_err(|e| e.to_string());
-    }
-    if boards::is_board(&file) {
-        return windows::open_board(&app, &file).map_err(|e| e.to_string());
     }
     windows::open_editor(&app, Path::new(&file)).map_err(|e| e.to_string())
 }

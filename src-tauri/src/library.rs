@@ -25,7 +25,8 @@ pub const INBOX_DIR: &str = "_inbox";
 pub const META_DIR: &str = ".mscreen";
 /// Exported copies, one sub-folder per ticket. Ticket names never start with "_", so it cannot clash.
 pub const EXPORTS_DIR: &str = "_exports";
-/// Whiteboards (see boards.rs), kept apart from captures; like the exports folder it cannot clash with a ticket.
+/// Where whiteboards were kept before boards were removed. Still reserved and skipped, so a folder left
+/// there is never listed as a ticket and moves with the library.
 pub const BOARDS_DIR: &str = "_boards";
 /// Screen recordings live next to screenshots; they share the `.mscreen/<stem>.json` sidecar naming.
 pub const VIDEO_EXT: &str = "mp4";
@@ -733,7 +734,11 @@ pub fn move_library(old: &Path, new: &Path) -> Result<usize> {
         })?;
     }
     move_exports(old, new).map_err(|e| format!("Moved all captures, but not every export: {e}"))?;
-    crate::boards::move_all(old, new).map_err(|e| format!("Moved all captures and exports, but not every board: {e}"))?;
+    // Whiteboards left from the removed boards feature: the folder moves as it is, when nothing is in its way.
+    let (boards_from, boards_to) = (old.join(BOARDS_DIR), new.join(BOARDS_DIR));
+    if boards_from.is_dir() && !boards_to.exists() {
+        let _ = fs::rename(&boards_from, &boards_to);
+    }
     if let Ok(entries) = fs::read_dir(old) {
         for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             let _ = fs::remove_dir(dir.join(META_DIR));
