@@ -161,7 +161,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   }, [path, hist.reset]);
 
   useEffect(() => {
-    const title = cap ? `${fileName(cap.path)} — mscreen` : "mscreen";
+    const title = cap ? `${fileName(cap.path)} - mscreen` : "mscreen";
     document.title = title;
     if (isTauri) void getCurrentWindow().setTitle(title);
   }, [cap]);

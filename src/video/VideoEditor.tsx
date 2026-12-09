@@ -112,7 +112,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   }, []);
 
   useEffect(() => {
-    const title = path ? `${fileName(path)} — mscreen` : "mscreen";
+    const title = path ? `${fileName(path)} - mscreen` : "mscreen";
     document.title = title;
     if (isTauri) void getCurrentWindow().setTitle(title);
     if (renamed.current) {

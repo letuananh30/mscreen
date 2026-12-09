@@ -21,6 +21,8 @@ pub const INBOX_DIR: &str = "_inbox";
 pub const META_DIR: &str = ".mscreen";
 /// Exported copies, one sub-folder per ticket. Ticket names never start with "_", so it cannot clash.
 pub const EXPORTS_DIR: &str = "_exports";
+/// Whiteboards (see boards.rs), kept apart from captures; like the exports folder it cannot clash with a ticket.
+pub const BOARDS_DIR: &str = "_boards";
 /// Screen recordings live next to screenshots; they share the `.mscreen/<stem>.json` sidecar naming.
 pub const VIDEO_EXT: &str = "mp4";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -80,6 +82,8 @@ pub struct LibraryItem {
     pub duration_ms: Option<u64>,
     pub ticket: Option<String>,
     pub modified_ms: u64,
+    /// Bytes of the image or video, for the library's details view.
+    pub size: u64,
     pub captured_at: Option<String>,
     pub window_title: Option<String>,
 }
@@ -193,7 +197,7 @@ fn stem_taken(dir: &Path, stem: &str) -> bool {
 }
 
 /// The name the user typed, made safe for a file name with the same rules as a ticket folder.
-fn new_stem(raw: &str) -> Result<String> {
+pub(crate) fn new_stem(raw: &str) -> Result<String> {
     let stem = sanitize_ticket(raw);
     if stem.is_empty() { Err("The name is empty".into()) } else { Ok(stem) }
 }
@@ -243,11 +247,11 @@ pub fn rename_export(file: &Path, raw: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn to_ms(t: SystemTime) -> u64 {
+pub(crate) fn to_ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn modified_ms(path: &Path) -> u64 {
+pub(crate) fn modified_ms(path: &Path) -> u64 {
     fs::metadata(path).and_then(|m| m.modified()).map(to_ms).unwrap_or(0)
 }
 
@@ -278,7 +282,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Rename, or copy then delete when the destination is on another drive.
-fn move_file(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> Result<()> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
@@ -410,7 +414,7 @@ pub fn list(root: &Path) -> Result<Listing> {
     for entry in entries.flatten() {
         let dir = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if !dir.is_dir() || name.starts_with('.') || name == EXPORTS_DIR {
+        if !dir.is_dir() || name.starts_with('.') || name == EXPORTS_DIR || name == BOARDS_DIR {
             continue;
         }
         let ticket = (name != INBOX_DIR).then(|| name.clone());
@@ -423,7 +427,8 @@ pub fn list(root: &Path) -> Result<Listing> {
             if !is_capture_file(&path) {
                 continue;
             }
-            let modified = file.metadata().and_then(|m| m.modified()).map(to_ms).unwrap_or(0);
+            let meta = file.metadata().ok();
+            let modified = meta.as_ref().and_then(|m| m.modified().ok()).map(to_ms).unwrap_or(0);
             let doc = read_doc(&files_for(&path).doc);
             if let Some(info) = ticket.as_ref().and_then(|t| tickets.get_mut(t)) {
                 info.count += 1;
@@ -437,6 +442,7 @@ pub fn list(root: &Path) -> Result<Listing> {
                 duration_ms: doc.as_ref().and_then(|d| d.extra.get("durationMs")).and_then(Value::as_u64),
                 ticket: ticket.clone(),
                 modified_ms: modified,
+                size: meta.map(|m| m.len()).unwrap_or(0),
                 captured_at: doc.as_ref().map(|d| d.captured_at.clone()),
                 window_title: doc.and_then(|d| d.source.window_title),
             });
@@ -592,6 +598,7 @@ pub fn move_library(old: &Path, new: &Path) -> Result<usize> {
         })?;
     }
     move_exports(old, new).map_err(|e| format!("Moved all captures, but not every export: {e}"))?;
+    crate::boards::move_all(old, new).map_err(|e| format!("Moved all captures and exports, but not every board: {e}"))?;
     if let Ok(entries) = fs::read_dir(old) {
         for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             let _ = fs::remove_dir(dir.join(META_DIR));
@@ -614,7 +621,7 @@ fn ticket_folder(root: &Path, raw: &str) -> Result<PathBuf> {
     if name.is_empty() || name != raw {
         return Err(format!("“{raw}” is not a ticket"));
     }
-    if name.eq_ignore_ascii_case(INBOX_DIR) || name.eq_ignore_ascii_case(EXPORTS_DIR) {
+    if [INBOX_DIR, EXPORTS_DIR, BOARDS_DIR].iter().any(|d| name.eq_ignore_ascii_case(d)) {
         return Err(format!("“{name}” is reserved"));
     }
     let dir = root.join(&name);
@@ -790,6 +797,8 @@ mod tests {
         assert_eq!(l.tickets.len(), 2, "inbox and dot-folders are not tickets");
         let inbox = l.items.iter().find(|i| i.ticket.is_none()).unwrap();
         assert_eq!(inbox.window_title.as_deref(), Some("inbox"));
+        assert_eq!(inbox.size, fs::metadata(&inbox.path).unwrap().len());
+        assert!(inbox.size > 0);
     }
 
     #[test]

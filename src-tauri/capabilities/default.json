@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Library, editor and capture overlays",
-  "windows": ["library", "editor", "player", "recorder", "rec-frame", "countdown", "overlay-*"],
+  "description": "Library, editor, player, board and capture overlays",
+  "windows": ["library", "editor", "player", "board", "recorder", "rec-frame", "countdown", "overlay-*"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

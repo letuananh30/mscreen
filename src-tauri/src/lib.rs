@@ -1,4 +1,5 @@
 mod audio;
+mod boards;
 mod capture;
 mod commands;
 mod convert;
@@ -97,6 +98,11 @@ pub fn run() {
             commands::window_ready,
             commands::export_images,
             commands::list_exports,
+            commands::list_boards,
+            commands::create_board,
+            commands::load_board,
+            commands::save_board,
+            commands::save_board_preview,
             commands::stop_recording,
             commands::cancel_recording,
             commands::cancel_countdown,

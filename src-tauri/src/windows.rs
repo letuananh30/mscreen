@@ -17,11 +17,12 @@ use crate::settings::ThemePref;
 pub const LIBRARY: &str = "library";
 pub const EDITOR: &str = "editor";
 pub const PLAYER: &str = "player";
+pub const BOARD: &str = "board";
 pub const RECORDER: &str = "recorder";
 pub const REC_FRAME: &str = "rec-frame";
 pub const COUNTDOWN: &str = "countdown";
 const OVERLAY_PREFIX: &str = "overlay-";
-/// Longest the editor or player stays hidden waiting for its page to draw.
+/// Longest the editor, player or board stays hidden waiting for its page to draw.
 const REVEAL_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub fn show_library(app: &AppHandle) {
@@ -133,6 +134,31 @@ pub fn open_video(app: &AppHandle, video: &Path) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Opens the single board window, or asks the open one to switch boards (it saves first).
+pub fn open_board(app: &AppHandle, board: &Path) -> tauri::Result<()> {
+    let path = board.to_string_lossy().to_string();
+    if let Some(w) = app.get_webview_window(BOARD) {
+        app.emit_to(BOARD, "board-open", &path)?;
+        w.unminimize()?;
+        w.show()?;
+        w.set_focus()?;
+        return Ok(());
+    }
+    let url = format!("index.html#/board?path={}", utf8_percent_encode(&path, NON_ALPHANUMERIC));
+    WebviewWindowBuilder::new(app, BOARD, WebviewUrl::App(url.into()))
+        .title("mscreen")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(720.0, 480.0)
+        .theme(native_theme(app.state::<AppState>().settings().theme))
+        .background_color(page_background(app))
+        .center()
+        .focused(true)
+        .visible(false)
+        .build()?;
+    reveal_later(app, BOARD);
+    Ok(())
+}
+
 /// The pages' `--bg` (src/styles.css), so a window never shows a black or white frame before its page draws.
 fn page_background(app: &AppHandle) -> Color {
     let light = match app.state::<AppState>().settings().theme {
@@ -147,10 +173,10 @@ fn page_background(app: &AppHandle) -> Color {
     }
 }
 
-/// Shows the editor or player, which open hidden: called by the page once it has drawn the image or the
+/// Shows the editor, player or board, which open hidden: called by the page once it has drawn the image or the
 /// first video frame, or by `reveal_later` if the page never says so. Does nothing once it is shown.
 pub fn reveal(app: &AppHandle, label: &str) {
-    if label != EDITOR && label != PLAYER {
+    if label != EDITOR && label != PLAYER && label != BOARD {
         return;
     }
     let Some(w) = app.get_webview_window(label) else { return };

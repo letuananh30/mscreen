@@ -1,0 +1,62 @@
+.board {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.board-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.board-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+  background: var(--bg);
+}
+
+.board-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.board-status .spacer {
+  flex: 1;
+}
+.board-status .btn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+.board-status .btn-link:hover {
+  background: var(--panel-2);
+}
+
+.board .save-state.saved {
+  color: var(--ok);
+}
+.board .save-state.dirty,
+.board .save-state.saving {
+  color: var(--warn);
+}
+.board .save-state.error {
+  color: var(--danger);
+}

@@ -40,8 +40,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background:
-    repeating-conic-gradient(var(--checker-1) 0% 25%, var(--checker-2) 0% 50%) 0 0 / 20px 20px;
+  background: var(--canvas);
 }
 .video-stage video {
   max-width: 100%;

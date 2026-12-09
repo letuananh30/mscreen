@@ -28,7 +28,7 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-/** Ramer–Douglas–Peucker: drops points that lie within `epsilon` of the simplified line; ends are kept. */
+/** Ramer-Douglas-Peucker: drops points that lie within `epsilon` of the simplified line; ends are kept. */
 export function simplify(points: number[], epsilon: number): number[] {
   const n = points.length / 2;
   if (n <= 2) return points.slice();

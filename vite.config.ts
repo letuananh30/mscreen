@@ -27,6 +27,11 @@ function freshHtml(): Plugin {
 export default defineConfig(() => ({
   plugins: [react(), freshHtml()],
 
+  // Excalidraw picks its React or Preact build from process.env.IS_PREACT, which Vite does not define.
+  define: {
+    "process.env.IS_PREACT": JSON.stringify("false"),
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

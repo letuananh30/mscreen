@@ -18,8 +18,8 @@
   --warn-bg: rgba(245, 158, 11, 0.12);
   --warn-border: rgba(245, 158, 11, 0.35);
   --warn-text: #fcd34d;
-  --checker-1: #1b1d23;
-  --checker-2: #202329;
+  /* Behind images in the editor, the player and the library cards: plain, a step darker than the page. */
+  --canvas: #101216;
   --swatch-ring: rgba(255, 255, 255, 0.18);
   --toast-bg: #0b0c0f;
   --shadow: rgba(0, 0, 0, 0.45);
@@ -54,8 +54,7 @@
   --warn-bg: rgba(245, 158, 11, 0.14);
   --warn-border: rgba(217, 119, 6, 0.4);
   --warn-text: #854d0e;
-  --checker-1: #e6e8ec;
-  --checker-2: #f3f4f6;
+  --canvas: #e3e6eb;
   --swatch-ring: rgba(0, 0, 0, 0.2);
   --toast-bg: #ffffff;
   --shadow: rgba(15, 23, 42, 0.18);

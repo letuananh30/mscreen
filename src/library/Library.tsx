@@ -5,10 +5,15 @@ import {
   Folder,
   FolderInput,
   FolderOpen,
+  Grid3x3,
   Images,
   Inbox,
+  LayoutGrid,
+  List,
+  type LucideIcon,
   Monitor,
   Pencil,
+  PenTool,
   Pin,
   Play,
   Plus,
@@ -16,17 +21,18 @@ import {
   Settings as SettingsIcon,
   Shrink,
   Square,
+  Table2,
   Ticket,
   Trash2,
   TriangleAlert,
   Video,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
 import { sanitizeTicket } from "../lib/ticket";
 import { clock } from "../recorder/RecorderBar";
-import type { ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
+import type { BoardItem, ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { prettyHotkey, SettingsPanel } from "./SettingsPanel";
 import "./library.css";
@@ -38,6 +44,74 @@ const EXPORTS = ":exports";
 /** One sub-folder of the exports folder, by its name on disk ("_inbox" or a ticket). */
 const exportFolderScope = (folder: string) => `${EXPORTS}/${folder}`;
 const folderLabel = (folder: string) => (folder === "_inbox" ? "Inbox" : folder);
+/** The whiteboards, kept apart from captures and recordings. */
+const BOARDS = ":boards";
+/** The heading above the folders of the exports folder; never a day name. */
+const FOLDERS_GROUP = "Folders";
+
+type ViewMode = "thumbs" | "small" | "list" | "details";
+const VIEW_KEY = "mscreen.libraryView";
+const VIEWS: { id: ViewMode; label: string; icon: LucideIcon }[] = [
+  { id: "thumbs", label: "Thumbnails", icon: LayoutGrid },
+  { id: "small", label: "Small thumbnails", icon: Grid3x3 },
+  { id: "list", label: "List", icon: List },
+  { id: "details", label: "Details", icon: Table2 },
+];
+
+function storedView(): ViewMode {
+  try {
+    const v = localStorage.getItem(VIEW_KEY);
+    return VIEWS.find((x) => x.id === v)?.id ?? "thumbs";
+  } catch {
+    return "thumbs";
+  }
+}
+
+/** One card or row on screen, whatever it shows: a capture, an exported file, a board or a folder of exports. */
+interface Entry {
+  key: string;
+  /** What selection, the menu and the keyboard act on; null for a folder, which only opens. */
+  path: string | null;
+  title: string;
+  tooltip: string;
+  /** Thumbnail URL; without one the tile shows `icon`. */
+  thumb: string | null;
+  icon: LucideIcon;
+  thumbClass?: string;
+  /** Set for recordings: their length, or null when unknown. */
+  videoMs?: number | null;
+  /** The line under a card's picture. */
+  meta: ReactNode;
+  /** The second line of a list row. */
+  sub: string;
+  /** Ticket or folder, at the end of a list row. */
+  chip: string | null;
+  modifiedMs: number;
+  /** The heading it sits under: a day, or "Folders". */
+  group: string;
+  size: number;
+  cells: Record<"name" | "type" | "where" | "window", string>;
+  /** Double click on a file, single click on a folder. */
+  open: () => void;
+}
+
+interface Column {
+  id: keyof Entry["cells"] | "size" | "modified";
+  label: string;
+  width: string;
+  /** Numbers line up on the right. */
+  end?: boolean;
+}
+
+const COLUMNS = {
+  name: { id: "name", label: "Name", width: "minmax(120px, 3fr)" },
+  type: { id: "type", label: "Type", width: "100px" },
+  where: { id: "where", label: "Ticket", width: "minmax(60px, 1fr)" },
+  window: { id: "window", label: "Window", width: "minmax(0, 2fr)" },
+  size: { id: "size", label: "Size", width: "72px", end: true },
+  modified: { id: "modified", label: "Modified", width: "76px" },
+} satisfies Record<string, Column>;
+
 /** New captures are named after their time stamp; such cards show the window title instead. */
 const DEFAULT_NAME = /^\d{4}-\d{2}-\d{2}_\d{6}(-\d+)?$/;
 
@@ -117,9 +191,19 @@ export function Library() {
   const listingRef = useRef(listing);
   listingRef.current = listing;
   const [exports, setExports] = useState<ExportItem[]>([]);
+  const [boards, setBoards] = useState<BoardItem[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [hotkeys, setHotkeys] = useState<HotkeyStatus | null>(null);
   const [scope, setScope] = useState<string>(ALL);
+  const [view, setView] = useState<ViewMode>(storedView);
+  const chooseView = (next: ViewMode) => {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // Storage can be unavailable; the view still changes until the library reloads.
+    }
+  };
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<string[]>([]);
   // The card a Shift+click range starts from.
@@ -137,6 +221,8 @@ export function Library() {
   const [renaming, setRenaming] = useState<{ path: string; original: string; name: string; ext: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [newTicket, setNewTicket] = useState<string | null>(null);
+  /** The name typed for a new board while its dialog is open. */
+  const [newBoard, setNewBoard] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -150,9 +236,10 @@ export function Library() {
 
   const refresh = useCallback(async () => {
     try {
-      const [lib, exp] = await Promise.all([api.listLibrary(), api.listExports()]);
+      const [lib, exp, brd] = await Promise.all([api.listLibrary(), api.listExports(), api.listBoards()]);
       setListing(lib);
       setExports(exp);
+      setBoards(brd);
     } catch (e) {
       showToast(`Could not read the library: ${e}`);
     }
@@ -181,6 +268,8 @@ export function Library() {
       return { items, tickets };
     });
   });
+  // The board window saves as you draw: only the board cards need refreshing, not the captures.
+  useEvent("board-saved", () => void api.listBoards().then(setBoards, () => undefined));
   useEvent<Settings>("settings-changed", (s) => setSettings(s));
   useEvent("open-settings", () => setShowSettings(true));
   const [recording, setRecording] = useState(false);
@@ -229,15 +318,24 @@ export function Library() {
       return !q || fold(`${x.name} ${x.folder ? folderLabel(x.folder) : ""} ${x.format}`).includes(q);
     });
   }, [exports, query, exportFolder]);
-  /** The cards on screen, in order: captures, or the files in the exports folder. */
-  const shown: { path: string; modifiedMs: number }[] = inExports ? visibleExports : visible;
+  const inBoards = scope === BOARDS;
+  const visibleBoards = useMemo(() => {
+    const q = fold(query.trim());
+    return q ? boards.filter((b) => fold(b.name).includes(q)) : boards;
+  }, [boards, query]);
+  /** The cards on screen, in order: captures, the files in the exports folder, or the boards. */
+  const shown: { path: string; modifiedMs: number }[] = inExports ? visibleExports : inBoards ? visibleBoards : visible;
 
   const selectedPaths = useMemo(() => {
     const set = new Set(selection);
     return shown.filter((i) => set.has(i.path)).map((i) => i.path);
   }, [shown, selection]);
   const current: LibraryItem | undefined =
-    !inExports && selectedPaths.length === 1 ? visible.find((i) => i.path === selectedPaths[0]) : undefined;
+    !inExports && !inBoards && selectedPaths.length === 1 ? visible.find((i) => i.path === selectedPaths[0]) : undefined;
+  const currentBoard: BoardItem | undefined =
+    inBoards && selectedPaths.length === 1 ? visibleBoards.find((b) => b.path === selectedPaths[0]) : undefined;
+  /** What the cards on screen are called, for menus and messages. */
+  const itemWord = inExports ? "file" : inBoards ? "board" : "capture";
 
   const selectOnly = (path: string | null) => {
     setSelection(path ? [path] : []);
@@ -293,7 +391,26 @@ export function Library() {
   };
 
   const open = (path: string) => api.openEditor(path).catch(fail("Opening"));
+  const createBoard = async () => {
+    const name = newBoard ?? "";
+    setNewBoard(null);
+    try {
+      const path = await api.createBoard(name);
+      await refresh();
+      selectOnly(path);
+      await open(path);
+    } catch (e) {
+      fail("Creating the board")(e);
+    }
+  };
   const copy = (paths: string[]) => {
+    if (inBoards) {
+      // A board goes on the clipboard as the picture of it; empty boards have none.
+      const pictures = boards.filter((b) => paths.includes(b.path)).flatMap((b) => (b.preview ? [b.preview] : []));
+      if (pictures.length === 0) return showToast(paths.length === 1 ? "Nothing drawn on this board yet" : "Nothing drawn on these boards yet");
+      if (pictures.length === 1) return api.copyFile(pictures[0]).then(() => showToast("Copied to clipboard"), fail("Copy"));
+      return api.copyFiles(pictures).then(() => showToast(`Copied ${plural(pictures.length, "picture")}: paste into a folder, upload box or chat`), fail("Copy"));
+    }
     // Exports and recordings cannot go on the clipboard as an image: copy the file itself.
     const single = paths.length === 1 && !inExports ? items.find((i) => i.path === paths[0]) : undefined;
     if (single?.kind === "image") {
@@ -308,7 +425,7 @@ export function Library() {
   const startRename = (path: string) => {
     const [stem, ext] = splitExt(fileOf(path));
     // A capture's name is its file name without the extension; the library lists it that way too.
-    const name = inExports ? stem : (items.find((i) => i.path === path)?.name ?? stem);
+    const name = inExports || inBoards ? stem : (items.find((i) => i.path === path)?.name ?? stem);
     setRenaming({ path, original: name, name, ext });
   };
   const commitRename = async () => {
@@ -358,7 +475,7 @@ export function Library() {
     }
     selectOnly(null);
     if (error) fail("Delete")(error);
-    else showToast(done === 1 ? "Moved to Recycle Bin" : `${plural(done, inExports ? "file" : "capture")} moved to Recycle Bin`);
+    else showToast(done === 1 ? "Moved to Recycle Bin" : `${plural(done, itemWord)} moved to Recycle Bin`);
     await refresh();
   };
   const move = async (paths: string[], ticket: string | null) => {
@@ -471,6 +588,28 @@ export function Library() {
       disabled: n !== 1,
       onSelect: () => startRename(paths[0]),
     };
+    if (inBoards) {
+      return [
+        {
+          label: "Open",
+          icon: ExternalLink,
+          hint: n === 1 ? "Enter" : "one at a time",
+          disabled: !currentBoard,
+          onSelect: () => currentBoard && void open(currentBoard.path),
+        },
+        { label: n === 1 ? "Copy image" : `Copy ${n} images`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
+        { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
+        rename,
+        "separator",
+        {
+          label: n === 1 ? "Delete" : `Delete ${n} boards`,
+          icon: Trash2,
+          hint: "Del",
+          danger: true,
+          onSelect: () => void remove(paths),
+        },
+      ];
+    }
     if (inExports) {
       return [
         { label: n === 1 ? "Copy file" : `Copy ${n} files`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
@@ -553,7 +692,7 @@ export function Library() {
         }
         return;
       }
-      if (showSettings || menu || ticketMenu || renaming || isTextEntry(e.target)) return;
+      if (showSettings || menu || ticketMenu || renaming || newBoard !== null || isTextEntry(e.target)) return;
       if (e.key === "F2" && selectedPaths.length === 1) {
         e.preventDefault();
         return startRename(selectedPaths[0]);
@@ -570,7 +709,8 @@ export function Library() {
         e.preventDefault();
         return void copy(selectedPaths);
       }
-      if (e.key === "Enter" && current) void open(current.path);
+      const target = current ?? currentBoard;
+      if (e.key === "Enter" && target) void open(target.path);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -581,16 +721,170 @@ export function Library() {
   const confirmCount = tickets.find((t) => t.name === confirmTicket)?.count ?? 0;
 
   const hotkeyErrors = [hotkeys?.region, hotkeys?.fullscreen].filter(Boolean) as string[];
-  const scopeTitle = scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
-  const noun = (n: number) => (inExports ? (n === 1 ? "file" : "files") : n === 1 ? "capture" : "captures");
+  const scopeTitle =
+    scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : inBoards ? "Boards" : scope;
+  const noun = (n: number) => (n === 1 ? itemWord : `${itemWord}s`);
   const folderCards = showFolders ? exportFolders : [];
   const countLabel =
     folderCards.length > 0
       ? [plural(folderCards.length, "folder"), shown.length > 0 && plural(shown.length, "file")].filter(Boolean).join(" · ")
       : `${shown.length} ${noun(shown.length)}`;
   const exportsDir = settings ? `${settings.libraryRoot}\\_exports${exportFolder ? `\\${exportFolder}` : ""}` : null;
+  const boardsDir = settings ? `${settings.libraryRoot}\\_boards` : null;
   /** A renamed capture shows its name; one still named after its time stamp shows the window it came from. */
   const cardTitle = (it: LibraryItem) => (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
+
+  const captureEntry = (it: LibraryItem): Entry => {
+    const title = cardTitle(it);
+    const video = it.kind === "video";
+    const type = video ? (it.durationMs != null ? `Video ${clock(it.durationMs)}` : "Video") : "Screenshot";
+    return {
+      key: it.path,
+      path: it.path,
+      title,
+      tooltip: [it.name, it.windowTitle].filter(Boolean).join(" · "),
+      thumb: api.thumbUrl(it),
+      icon: Images,
+      videoMs: video ? it.durationMs : undefined,
+      meta: (
+        <>
+          <span>{timeLabel(it.modifiedMs)}</span>
+          {scope === ALL && <span className="chip">{it.ticket ?? "Inbox"}</span>}
+        </>
+      ),
+      // The card shows the window for a capture still named after its time stamp; the list adds the other one.
+      sub: [title === it.name ? it.windowTitle : it.name, video ? type : null, formatBytes(it.size)].filter(Boolean).join(" · "),
+      chip: scope === ALL ? (it.ticket ?? "Inbox") : null,
+      modifiedMs: it.modifiedMs,
+      group: dayLabel(it.modifiedMs),
+      size: it.size,
+      cells: { name: it.name, type, where: it.ticket ?? "Inbox", window: it.windowTitle ?? "" },
+      open: () => void open(it.path),
+    };
+  };
+  const exportEntry = (it: ExportItem): Entry => {
+    const where = it.folder ? folderLabel(it.folder) : "Exports";
+    return {
+      key: it.path,
+      path: it.path,
+      title: it.name,
+      tooltip: `${it.name} · ${where}`,
+      thumb: api.thumbUrl(it),
+      icon: FileOutput,
+      meta: (
+        <>
+          <span>{timeLabel(it.modifiedMs)}</span>
+          <span className="muted">{formatBytes(it.size)}</span>
+          <span className="chip">{exportFolder !== null ? it.format : `${where} · ${it.format}`}</span>
+        </>
+      ),
+      sub: `${it.format} · ${formatBytes(it.size)}`,
+      chip: exportFolder === null ? where : null,
+      modifiedMs: it.modifiedMs,
+      group: dayLabel(it.modifiedMs),
+      size: it.size,
+      cells: { name: it.name, type: it.format, where, window: "" },
+      open: () => void reveal([it.path]),
+    };
+  };
+  const folderEntry = (f: (typeof exportFolders)[number]): Entry => ({
+    key: `folder:${f.name}`,
+    path: null,
+    title: folderLabel(f.name),
+    tooltip: `Open ${folderLabel(f.name)}`,
+    thumb: null,
+    icon: Folder,
+    thumbClass: "folder-thumb",
+    meta: (
+      <>
+        <span>{plural(f.count, "file")}</span>
+        <span className="muted">{formatBytes(f.size)}</span>
+      </>
+    ),
+    sub: `${plural(f.count, "file")} · ${formatBytes(f.size)}`,
+    chip: null,
+    modifiedMs: f.modifiedMs,
+    group: FOLDERS_GROUP,
+    size: f.size,
+    cells: { name: folderLabel(f.name), type: `Folder · ${plural(f.count, "file")}`, where: "", window: "" },
+    open: () => setScope(exportFolderScope(f.name)),
+  });
+  const boardEntry = (b: BoardItem): Entry => ({
+    key: b.path,
+    path: b.path,
+    title: b.name,
+    tooltip: b.name,
+    thumb: b.preview ? api.thumbUrl({ path: b.preview, modifiedMs: b.modifiedMs }) : null,
+    icon: PenTool,
+    thumbClass: "board-thumb",
+    meta: <span>{timeLabel(b.modifiedMs)}</span>,
+    sub: formatBytes(b.size),
+    chip: null,
+    modifiedMs: b.modifiedMs,
+    group: dayLabel(b.modifiedMs),
+    size: b.size,
+    cells: { name: b.name, type: "Board", where: "", window: "" },
+    open: () => void open(b.path),
+  });
+
+  /** What is on screen, in order, under its headings: days, and "Folders" above the files in Exports. */
+  const entries: Entry[] = inBoards
+    ? visibleBoards.map(boardEntry)
+    : inExports
+      ? [...folderCards.map(folderEntry), ...visibleExports.map(exportEntry)]
+      : visible.map(captureEntry);
+  const sections: { group: string; heading: string | null; entries: Entry[] }[] = [];
+  for (const e of entries) {
+    const last = sections[sections.length - 1];
+    if (last?.group === e.group) last.entries.push(e);
+    else sections.push({ group: e.group, heading: e.group, entries: [e] });
+  }
+  // Folders alone need no heading; it only sets them apart from the files below.
+  if (sections.length === 1 && sections[0].group === FOLDERS_GROUP) sections[0].heading = null;
+
+  const columns: Column[] = inBoards
+    ? [COLUMNS.name, COLUMNS.size, COLUMNS.modified]
+    : inExports
+      ? [
+          COLUMNS.name,
+          { ...COLUMNS.type, label: "Format" },
+          ...(exportFolder === null ? [{ ...COLUMNS.where, label: "Folder" }] : []),
+          COLUMNS.size,
+          COLUMNS.modified,
+        ]
+      : [COLUMNS.name, COLUMNS.type, ...(scope === ALL ? [COLUMNS.where] : []), COLUMNS.window, COLUMNS.size, COLUMNS.modified];
+  const cellText = (e: Entry, id: Column["id"]) =>
+    id === "size" ? formatBytes(e.size) : id === "modified" ? timeLabel(e.modifiedMs) : e.cells[id];
+
+  const deselectOnBlank = (e: React.MouseEvent) => e.target === e.currentTarget && selectOnly(null);
+  /** Files select, open a menu and open on double click; a folder opens on a single click, like its card did. */
+  const entryProps = (e: Entry) => {
+    const path = e.path;
+    if (path === null) return { onClick: e.open, title: e.tooltip };
+    return {
+      "aria-pressed": selection.includes(path),
+      onClick: (ev: React.MouseEvent) => clickCard(path, ev),
+      onContextMenu: (ev: React.MouseEvent) => openMenu(path, ev),
+      onDoubleClick: e.open,
+      title: e.tooltip,
+    };
+  };
+  const thumbTile = (e: Entry, iconSize: number) => (
+    <div className={e.thumbClass ? `thumb ${e.thumbClass}` : "thumb"}>
+      {e.thumb ? (
+        <img src={e.thumb} loading="lazy" decoding="async" alt="" draggable={false} />
+      ) : (
+        <e.icon size={iconSize} strokeWidth={1.25} />
+      )}
+      {/* Lists and details show the length in words; the badge would cover their small pictures. */}
+      {e.videoMs !== undefined && (view === "thumbs" || view === "small") && (
+        <span className="video-badge">
+          <Play size={12} fill="currentColor" />
+          {e.videoMs !== null && clock(e.videoMs)}
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <div className="library">
@@ -686,6 +980,14 @@ export function Library() {
                   <span className="count">{f.count}</span>
                 </button>
               ))}
+            <button
+              className="nav-item"
+              aria-current={inBoards}
+              onClick={() => setScope(BOARDS)}
+              title="Whiteboards to draw on, kept apart from captures and recordings"
+            >
+              <PenTool size={16} /> Boards <span className="count">{boards.length}</span>
+            </button>
             <div className="nav-heading">
               Tickets
               <button className="icon-btn small" title="New ticket" onClick={() => setNewTicket("")}>
@@ -756,16 +1058,46 @@ export function Library() {
                 <FolderOpen size={14} /> Show in Explorer
               </button>
             )}
-            {scope !== ALL && scope !== INBOX && !inExports && settings?.activeTicket !== scope && (
+            {inBoards && (
+              <>
+                <button className="btn primary" onClick={() => setNewBoard("")}>
+                  <Plus size={14} /> New board
+                </button>
+                {boards.length > 0 && boardsDir && (
+                  <button className="btn" onClick={() => api.reveal(boardsDir).catch(fail("Show in folder"))}>
+                    <FolderOpen size={14} /> Show in Explorer
+                  </button>
+                )}
+              </>
+            )}
+            {scope !== ALL && scope !== INBOX && !inExports && !inBoards && settings?.activeTicket !== scope && (
               <button className="btn" onClick={() => void setActive(scope)}>
                 <Pin size={14} /> Capture into this ticket
               </button>
             )}
+            <div className="view-switch" role="group" aria-label="View">
+              {VIEWS.map((v) => (
+                <button
+                  key={v.id}
+                  className="icon-btn"
+                  aria-pressed={view === v.id}
+                  aria-label={v.label}
+                  title={v.label}
+                  onClick={() => chooseView(v.id)}
+                >
+                  <v.icon size={16} />
+                </button>
+              ))}
+            </div>
           </div>
 
-          {shown.length === 0 && folderCards.length === 0 ? (
+          {sections.length === 0 ? (
             <div className="empty">
-              {inExports
+              {inBoards
+                ? boards.length === 0
+                  ? "No boards yet. Click “New board” to start drawing: each board is its own file, apart from your captures."
+                  : "Nothing matches."
+                : inExports
                 ? exports.length === 0
                   ? "No exports yet. Right-click captures and choose Export as: the copies land here, in a folder per ticket."
                   : exportFolder !== null && !query.trim()
@@ -775,89 +1107,69 @@ export function Library() {
                   ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
                   : "Nothing matches."}
             </div>
-          ) : inExports ? (
-            <div className="grid" onClick={(e) => e.target === e.currentTarget && selectOnly(null)}>
-              {folderCards.length > 0 && shown.length > 0 && <div className="day">Folders</div>}
-              {folderCards.map((f) => (
-                <button
-                  key={f.name}
-                  className="card folder-card"
-                  onClick={() => setScope(exportFolderScope(f.name))}
-                  title={`Open ${folderLabel(f.name)}`}
-                >
-                  <div className="thumb folder-thumb">
-                    <Folder size={48} strokeWidth={1.25} />
-                  </div>
-                  <div className="meta">
-                    <span>{plural(f.count, "file")}</span>
-                    <span className="muted">{formatBytes(f.size)}</span>
-                  </div>
-                  <div className="title">{folderLabel(f.name)}</div>
-                </button>
-              ))}
-              {visibleExports.map((it, i) => {
-                const day = dayLabel(it.modifiedMs);
-                const showDay = i === 0 || dayLabel(visibleExports[i - 1].modifiedMs) !== day;
-                const where = it.folder ? folderLabel(it.folder) : "Exports";
-                return (
-                  <Fragment key={it.path}>
-                    {showDay && <div className="day">{day}</div>}
-                    <button
-                      className="card"
-                      aria-pressed={selection.includes(it.path)}
-                      onClick={(e) => clickCard(it.path, e)}
-                      onContextMenu={(e) => openMenu(it.path, e)}
-                      onDoubleClick={() => void reveal([it.path])}
-                      title={`${it.name} · ${where}`}
-                    >
-                      <div className="thumb">
-                        <img src={api.thumbUrl(it)} loading="lazy" decoding="async" alt="" draggable={false} />
-                      </div>
-                      <div className="meta">
-                        <span>{timeLabel(it.modifiedMs)}</span>
-                        <span className="muted">{formatBytes(it.size)}</span>
-                        <span className="chip">{exportFolder !== null ? it.format : `${where} · ${it.format}`}</span>
-                      </div>
-                      <div className="title">{it.name}</div>
+          ) : view === "thumbs" || view === "small" ? (
+            <div className={view === "small" ? "grid small" : "grid"} onClick={deselectOnBlank}>
+              {sections.map((s) => (
+                <Fragment key={s.group}>
+                  {s.heading && <div className="day">{s.heading}</div>}
+                  {s.entries.map((e) => (
+                    <button key={e.key} className={e.path === null ? "card folder-card" : "card"} {...entryProps(e)}>
+                      {thumbTile(e, e.path === null ? 48 : 40)}
+                      <div className="meta">{e.meta}</div>
+                      <div className="title">{e.title}</div>
                     </button>
-                  </Fragment>
-                );
-              })}
+                  ))}
+                </Fragment>
+              ))}
+            </div>
+          ) : view === "list" ? (
+            <div className="rows list" onClick={deselectOnBlank}>
+              {sections.map((s) => (
+                <Fragment key={s.group}>
+                  {s.heading && <div className="day">{s.heading}</div>}
+                  {s.entries.map((e) => (
+                    <button key={e.key} className="row" {...entryProps(e)}>
+                      {thumbTile(e, 20)}
+                      <span className="row-text">
+                        <span className="row-title">{e.title}</span>
+                        <span className="row-sub">{e.sub}</span>
+                      </span>
+                      {e.chip && <span className="chip">{e.chip}</span>}
+                      <span className="row-time">{e.path === null ? "" : timeLabel(e.modifiedMs)}</span>
+                    </button>
+                  ))}
+                </Fragment>
+              ))}
             </div>
           ) : (
-            <div className="grid" onClick={(e) => e.target === e.currentTarget && selectOnly(null)}>
-              {visible.map((it, i) => {
-                const day = dayLabel(it.modifiedMs);
-                const showDay = i === 0 || dayLabel(visible[i - 1].modifiedMs) !== day;
-                return (
-                  <Fragment key={it.path}>
-                    {showDay && <div className="day">{day}</div>}
-                    <button
-                      className="card"
-                      aria-pressed={selection.includes(it.path)}
-                      onClick={(e) => clickCard(it.path, e)}
-                      onContextMenu={(e) => openMenu(it.path, e)}
-                      onDoubleClick={() => void open(it.path)}
-                      title={[it.name, it.windowTitle].filter(Boolean).join(" · ")}
-                    >
-                      <div className="thumb">
-                        <img src={api.thumbUrl(it)} loading="lazy" decoding="async" alt="" draggable={false} />
-                        {it.kind === "video" && (
-                          <span className="video-badge">
-                            <Play size={12} fill="currentColor" />
-                            {it.durationMs != null && clock(it.durationMs)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="meta">
-                        <span>{timeLabel(it.modifiedMs)}</span>
-                        {scope === ALL && <span className="chip">{it.ticket ?? "Inbox"}</span>}
-                      </div>
-                      <div className="title">{cardTitle(it)}</div>
+            <div
+              className="rows details"
+              style={{ "--cols": ["40px", ...columns.map((c) => c.width)].join(" ") } as CSSProperties}
+              onClick={deselectOnBlank}
+            >
+              <div className="row head">
+                <span />
+                {columns.map((c) => (
+                  <span key={c.id} className={c.end ? "end" : undefined}>
+                    {c.label}
+                  </span>
+                ))}
+              </div>
+              {sections.map((s) => (
+                <Fragment key={s.group}>
+                  {s.heading && <div className="day">{s.heading}</div>}
+                  {s.entries.map((e) => (
+                    <button key={e.key} className="row" {...entryProps(e)}>
+                      {thumbTile(e, 14)}
+                      {columns.map((c) => (
+                        <span key={c.id} className={c.end ? "end" : undefined}>
+                          {cellText(e, c.id)}
+                        </span>
+                      ))}
                     </button>
-                  </Fragment>
-                );
-              })}
+                  ))}
+                </Fragment>
+              ))}
             </div>
           )}
         </main>
@@ -911,14 +1223,16 @@ export function Library() {
               <h2>
                 {pendingDelete.paths.length === 1
                   ? `Delete ${fileOf(pendingDelete.paths[0])}?`
-                  : `Delete ${plural(pendingDelete.paths.length, inExports ? "file" : "capture")}?`}
+                  : `Delete ${plural(pendingDelete.paths.length, itemWord)}?`}
               </h2>
             </div>
             <p>
               {pendingDelete.paths.length === 1 ? "It goes" : "They go"} to the Recycle Bin
               {inExports
                 ? "; captures in the library are not touched."
-                : " with the original and annotations. Exported copies stay under Exports."}
+                : inBoards
+                  ? "."
+                  : " with the original and annotations. Exported copies stay under Exports."}
             </p>
             <label className="check dont-ask">
               <input
@@ -971,6 +1285,43 @@ export function Library() {
               </button>
               <button type="submit" className="btn primary" disabled={!renaming.name.trim()}>
                 Rename
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {newBoard !== null && (
+        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setNewBoard(null)}>
+          <form
+            className="modal confirm"
+            role="dialog"
+            aria-label="New board"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createBoard();
+            }}
+          >
+            <div className="modal-head">
+              <h2>New board</h2>
+            </div>
+            <div className="rename-field">
+              <input
+                type="text"
+                autoFocus
+                aria-label="Board name"
+                placeholder="Untitled board"
+                value={newBoard}
+                onChange={(e) => setNewBoard(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setNewBoard(null)}
+              />
+              <span className="muted">.excalidraw</span>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn" onClick={() => setNewBoard(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary">
+                Create and open
               </button>
             </div>
           </form>
