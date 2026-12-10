@@ -60,7 +60,7 @@ pub fn remember_maximized(window: &Window) {
 pub(crate) fn native_theme(pref: ThemePref) -> Option<Theme> {
     match pref {
         ThemePref::System => None,
-        ThemePref::Light => Some(Theme::Light),
+        ThemePref::Light | ThemePref::Twice => Some(Theme::Light),
         ThemePref::Dark => Some(Theme::Dark),
     }
 }
@@ -136,6 +136,7 @@ pub fn open_video(app: &AppHandle, video: &Path) -> tauri::Result<()> {
 /// The pages' `--bg` (src/styles.css), so a window never shows a black or white frame before its page draws.
 pub(crate) fn page_background(app: &AppHandle) -> Color {
     let light = match app.state::<AppState>().settings().theme {
+        ThemePref::Twice => return Color(0xff, 0xf0, 0xf6, 0xff),
         ThemePref::Light => true,
         ThemePref::Dark => false,
         ThemePref::System => app.get_webview_window(LIBRARY).and_then(|w| w.theme().ok()) == Some(Theme::Light),

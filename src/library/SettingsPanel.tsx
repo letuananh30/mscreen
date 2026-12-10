@@ -238,6 +238,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                       <option value="system">Match Windows</option>
                       <option value="light">Light</option>
                       <option value="dark">Dark</option>
+                      <option value="twice">TWICE pink</option>
                     </select>
                   </label>
                   <label className="check">

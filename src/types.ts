@@ -227,7 +227,7 @@ export interface Settings {
   windowTagsStripped: boolean;
 }
 
-export type ThemePref = "system" | "light" | "dark";
+export type ThemePref = "system" | "light" | "dark" | "twice";
 
 /** What the quick panel shows; it starts over each time `seq` changes. */
 export interface QuickState {

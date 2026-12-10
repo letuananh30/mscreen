@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::sanitize_ticket;
 
-/// Colour theme of the app's windows; System follows the Windows light/dark setting.
+/// Colour theme of the app's windows; System follows the Windows light/dark setting, Twice is a light theme in pink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
@@ -13,6 +13,7 @@ pub enum ThemePref {
     Light,
     #[default]
     Dark,
+    Twice,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,6 +196,8 @@ mod tests {
         let p = tmp.path().join("s.json");
         fs::write(&p, br#"{"theme":"light"}"#).unwrap();
         assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Light);
+        fs::write(&p, br#"{"theme":"twice"}"#).unwrap();
+        assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Twice);
         fs::write(&p, br#"{"theme":"purple","hotkeyRegion":"F9"}"#).unwrap();
         let s = load(&p, Path::new("D:/lib"));
         assert_eq!(s.theme, ThemePref::Dark);

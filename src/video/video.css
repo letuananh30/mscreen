@@ -144,6 +144,9 @@
   border-radius: 4px;
   background: rgba(79, 140, 255, 0.25);
 }
+:root[data-theme="twice"] .timeline-sel:not(.on-cut) {
+  background: rgba(255, 95, 162, 0.25);
+}
 .timeline-sel.on-cut {
   border-color: var(--warn);
   background: rgba(245, 158, 11, 0.2);

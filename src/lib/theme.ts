@@ -6,7 +6,7 @@ const STORAGE_KEY = "mscreen.theme";
 const systemLight = window.matchMedia("(prefers-color-scheme: light)");
 
 function isPref(v: unknown): v is ThemePref {
-  return v === "system" || v === "light" || v === "dark";
+  return v === "system" || v === "light" || v === "dark" || v === "twice";
 }
 
 function stored(): ThemePref {
@@ -22,7 +22,7 @@ let pref: ThemePref = stored();
 
 function render() {
   const light = pref === "light" || (pref === "system" && systemLight.matches);
-  document.documentElement.dataset.theme = light ? "light" : "dark";
+  document.documentElement.dataset.theme = pref === "twice" ? "twice" : light ? "light" : "dark";
 }
 
 function setPref(next: ThemePref) {
