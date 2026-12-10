@@ -15,7 +15,9 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::capture::{self, RectF, Session};
 use crate::convert;
+use crate::snip_key;
 use crate::library::{self, CaptureSource};
+use crate::quick;
 use crate::record::{self, Recording, Region};
 use crate::tray;
 use crate::state::{lock, AppState};
@@ -85,12 +87,15 @@ pub enum Origin {
     Hotkey,
     Tray,
     Library,
+    /// A button on the quick panel, which is left out of captures and needs no time to disappear.
+    Quick,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayResult {
     pub monitor: usize,
+    /// On the virtual desktop, in physical pixels, inside `monitor`.
     pub rect: RectF,
     pub kind: String,
     pub window_title: Option<String>,
@@ -105,7 +110,12 @@ pub fn begin_capture(app: &AppHandle, mode: Mode, origin: Origin) {
         stop_recording(app);
         return;
     }
-    if windows::overlays_open(app) || state.capturing.swap(true, Ordering::SeqCst) {
+    // The hotkey pressed again with the overlay up cancels it: a way out when another app holds Esc.
+    if windows::overlay_shown(app) {
+        cancel_overlay(app);
+        return;
+    }
+    if state.capturing.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
@@ -129,7 +139,7 @@ fn run_capture(app: &AppHandle, mode: Mode, origin: Origin, restore_library: &mu
             thread::sleep(Duration::from_millis(250));
         }
         Origin::Tray => thread::sleep(Duration::from_millis(200)),
-        Origin::Hotkey => {}
+        Origin::Hotkey | Origin::Quick => {}
     }
     let cursor = app.cursor_position().ok().map(|p| (p.x.round() as i32, p.y.round() as i32));
     match mode {
@@ -144,40 +154,144 @@ fn run_capture(app: &AppHandle, mode: Mode, origin: Origin, restore_library: &mu
             start_recording(app, screen, screen, scale, None, None, *restore_library)
         }
         Mode::Region | Mode::RegionCopy | Mode::RecordRegion => {
-            let (frames, focus) = capture::grab_all(cursor)?;
-            let windows = capture::list_windows(std::process::id());
             let state = app.state::<AppState>();
-            let id = state.next_session.fetch_add(1, Ordering::SeqCst);
+            let screens = capture::screens()?;
+            let focus = capture::focus_screen(&screens, cursor);
+            let monitors: Vec<_> =
+                screens.iter().map(|s| OverlayRect { x: s.x, y: s.y, width: s.width, height: s.height }).collect();
             let record = mode == Mode::RecordRegion;
-            let copy_only = mode == Mode::RegionCopy;
-            let session = Arc::new(Session::new(id, frames, windows, focus, *restore_library, record, copy_only));
-            *lock(&state.session) = Some(session.clone());
-            windows::open_overlays(app, &session).map_err(|e| {
-                windows::close_overlays(app);
+            let mut overlay = OverlaySession {
+                id: state.next_session.fetch_add(1, Ordering::SeqCst),
+                bounds: OverlayRect::around(&monitors),
+                monitors,
+                focus_monitor: focus,
+                windows: Vec::new(),
+                ready: false,
+                frozen: !record,
+                record,
+                copy_only: mode == Mode::RegionCopy,
+                ticket: state.settings().active_ticket,
+            };
+            state.overlay_cancelled.store(false, Ordering::SeqCst);
+            publish_overlay(app, Some(&overlay));
+            // Shown before the screens are grabbed: the overlay is left out of captures, so the screen dims
+            // and the crosshair is there at once. The frozen screens fill in once grabbed. A recording's
+            // area is picked on the live screen: nothing to freeze, and nothing jumps when the overlay goes.
+            let b = overlay.bounds;
+            if let Err(e) = windows::show_overlay(app, b.x, b.y, b.width, b.height) {
+                publish_overlay(app, None);
+                return Err(format!("Could not open the capture overlay: {e}"));
+            }
+            snip_key::hold_escape(app, true);
+            let grabbed = if record { Ok(capture::outline(screens)) } else { capture::grab(screens) };
+            let frames = grabbed.inspect_err(|_| {
+                windows::hide_overlay(app);
+                snip_key::hold_escape(app, false);
+                publish_overlay(app, None);
+            })?;
+            overlay.windows = capture::list_windows(std::process::id());
+            let session = Session::new(frames, *restore_library, overlay.record, overlay.copy_only);
+            *lock(&state.session) = Some(Arc::new(session));
+            // Esc pressed before the screens were grabbed: nothing to pick from, so drop them.
+            if state.overlay_cancelled.swap(false, Ordering::SeqCst) {
                 lock(&state.session).take();
-                format!("Could not open the capture overlay: {e}")
-            })
+                if *restore_library {
+                    windows::show_library(app);
+                }
+                return Ok(());
+            }
+            overlay.ready = true;
+            publish_overlay(app, Some(&overlay));
+            Ok(())
         }
     }
 }
 
-/// Called by the overlay with the chosen rectangle, or with None when the user pressed Esc.
-/// Returns at once: the overlay page is waiting for this command's reply, so its window may only be
-/// destroyed after that reply is delivered. Saving and opening the editor happen on another thread.
+/// A rectangle on the virtual desktop, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct OverlayRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl OverlayRect {
+    /// The smallest rectangle holding every monitor: where the single overlay window goes.
+    pub fn around(rects: &[OverlayRect]) -> OverlayRect {
+        let left = rects.iter().map(|r| r.x).min().unwrap_or(0);
+        let top = rects.iter().map(|r| r.y).min().unwrap_or(0);
+        let right = rects.iter().map(|r| r.x + r.width as i32).max().unwrap_or(0);
+        let bottom = rects.iter().map(|r| r.y + r.height as i32).max().unwrap_or(0);
+        OverlayRect { x: left, y: top, width: (right - left).max(0) as u32, height: (bottom - top).max(0) as u32 }
+    }
+}
+
+/// What the overlay page draws: the monitors, then, once `ready`, their frozen screens and the windows
+/// that can be picked with a click. All in physical pixels on the virtual desktop.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlaySession {
+    pub id: u64,
+    pub bounds: OverlayRect,
+    pub monitors: Vec<OverlayRect>,
+    /// The monitor under the mouse: the hint goes there.
+    pub focus_monitor: usize,
+    pub windows: Vec<capture::WinRect>,
+    pub ready: bool,
+    /// The screens are frozen and drawn under the dim; false when picking an area to record.
+    pub frozen: bool,
+    /// Picking an area to record rather than to capture.
+    pub record: bool,
+    /// The area goes straight to the clipboard.
+    pub copy_only: bool,
+    /// Where the capture will be saved; None is the Inbox.
+    pub ticket: Option<String>,
+}
+
+/// Hands the overlay page what to draw; None when no capture is in progress.
+fn publish_overlay(app: &AppHandle, overlay: Option<&OverlaySession>) {
+    *lock(&app.state::<AppState>().overlay) = overlay.cloned();
+    let _ = app.emit_to(windows::OVERLAY, "overlay-session", overlay);
+}
+
+pub fn overlay_session(app: &AppHandle) -> Option<OverlaySession> {
+    lock(&app.state::<AppState>().overlay).clone()
+}
+
+/// Called by the overlay with the chosen rectangle, or with None when the user pressed Esc. The overlay is
+/// hidden, not closed: the next capture reuses it. Saving and opening the editor happen on another thread.
 pub fn finish_overlay(app: &AppHandle, result: Option<OverlayResult>) {
-    windows::hide_overlays(app);
+    windows::hide_overlay(app);
+    snip_key::hold_escape(app, false);
+    publish_overlay(app, None);
     let app = app.clone();
     thread::spawn(move || {
         if let Err(e) = complete_overlay(&app, result) {
             report_error(&app, &e);
         }
-        thread::sleep(Duration::from_millis(300));
-        windows::close_overlays(&app);
+    });
+}
+
+/// Esc, caught by the held hotkey: the page is told to draw nothing first, so the next capture does not
+/// flash this one's screens, then the overlay hides.
+pub fn cancel_overlay(app: &AppHandle) {
+    if !windows::overlay_shown(app) {
+        return;
+    }
+    publish_overlay(app, None);
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        finish_overlay(&app, None);
     });
 }
 
 fn complete_overlay(app: &AppHandle, result: Option<OverlayResult>) -> Result<(), String> {
-    let Some(session) = lock(&app.state::<AppState>().session).take() else {
+    let state = app.state::<AppState>();
+    let Some(session) = lock(&state.session).take() else {
+        // Cancelled while the screens were still being grabbed: `run_capture` drops them when done.
+        state.overlay_cancelled.store(true, Ordering::SeqCst);
         return Ok(());
     };
     let Some(r) = result else {
@@ -187,7 +301,10 @@ fn complete_overlay(app: &AppHandle, result: Option<OverlayResult>) -> Result<()
         return Ok(());
     };
     let frame = session.frames.get(r.monitor).ok_or("The selected monitor is no longer available")?;
-    let rect = capture::clamp_rect(r.rect, frame.image.width(), frame.image.height()).ok_or("The selection is empty")?;
+    // The page works on the whole desktop; the crop is in this monitor's image.
+    let (width, height) = frame.size();
+    let local = capture::to_image(r.rect, (frame.x, frame.y, frame.width, frame.height), (width, height));
+    let rect = capture::clamp_rect(local, width, height).ok_or("The selection is empty")?;
     if session.record {
         if rect.width < 16 || rect.height < 16 {
             if session.restore_library {
@@ -199,7 +316,8 @@ fn complete_overlay(app: &AppHandle, result: Option<OverlayResult>) -> Result<()
         let screen = Region { x: frame.x, y: frame.y, width: frame.width, height: frame.height };
         return start_recording(app, region, screen, frame.scale_factor, r.window_title, r.app_name, session.restore_library);
     }
-    let img = capture::crop(&frame.image, rect);
+    let image = frame.image.as_ref().ok_or("The screen was not captured")?;
+    let img = capture::crop(image, rect);
     let source = CaptureSource { kind: r.kind, window_title: r.window_title, app_name: r.app_name };
     save_capture(app, &img, source, session.restore_library, session.copy_only)
 }
@@ -217,13 +335,9 @@ fn save_capture(
     if s.copy_after_capture || copy_only {
         copy_rgba(app, img)?;
     }
-    if copy_only {
-        if restore_library {
-            windows::show_library(app);
-        }
-        return Ok(());
-    }
-    if s.open_editor_after_capture {
+    let copied = s.copy_after_capture || copy_only;
+    // With the quick panel on, a capture lands in the panel, never in the editor: its Edit button opens it.
+    if s.open_editor_after_capture && !s.quick_panel && !copy_only {
         if restore_library {
             // The library was hidden for this capture: it comes back when the editor closes.
             app.state::<AppState>().library_after_viewer.store(true, Ordering::SeqCst);
@@ -236,6 +350,8 @@ fn save_capture(
         })?;
     } else if restore_library {
         windows::show_library(app);
+    } else {
+        quick::after_capture(app, &path, copied);
     }
     Ok(())
 }
@@ -255,6 +371,8 @@ fn start_recording(
     app_name: Option<String>,
     restore_library: bool,
 ) -> Result<(), String> {
+    // The panel would sit on top of what is being recorded; it comes back with the recording.
+    quick::hide(app);
     let state = app.state::<AppState>();
     let s = state.settings();
     let what = windows::CountdownInfo {
@@ -382,13 +500,17 @@ fn end_recording_ui(app: &AppHandle) -> Option<ActiveRecording> {
 /// Stops, puts the video and sound together and saves the recording into the library.
 pub fn stop_recording(app: &AppHandle) {
     let Some(active) = end_recording_ui(app) else { return };
+    let restore = active.restore_library;
+    if !restore {
+        quick::saving(app);
+    }
     let app = app.clone();
     thread::spawn(move || {
-        let restore = active.restore_library;
         match save_recording(&app, active) {
             Ok(path) => {
                 let _ = app.emit("library-changed", ());
-                if app.state::<AppState>().settings().open_editor_after_capture {
+                let s = app.state::<AppState>().settings();
+                if s.open_editor_after_capture && !s.quick_panel {
                     if restore {
                         app.state::<AppState>().library_after_viewer.store(true, Ordering::SeqCst);
                     }
@@ -401,11 +523,13 @@ pub fn stop_recording(app: &AppHandle) {
                 } else if restore {
                     windows::show_library(&app);
                 }
+                quick::saved(&app, &path);
             }
             Err(e) => {
                 if restore {
                     windows::show_library(&app);
                 }
+                quick::save_failed(&app);
                 report_error(&app, &e);
             }
         }

@@ -11,11 +11,11 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::capture::LocalWindow;
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
 use crate::flow::{self, Mode, Origin, OverlayResult, RecordingStatus};
 use crate::hotkeys::{self, HotkeyStatus};
 use crate::library::{self, CaptureDoc, Listing};
+use crate::quick::{self, QuickState};
 use crate::settings::{self, Settings};
 use crate::state::{lock, AppState};
 use crate::{tray, windows};
@@ -257,6 +257,9 @@ pub fn save_settings(
     if saved.library_root != prev.library_root {
         changed(&app);
     }
+    if !saved.quick_panel {
+        quick::hide(&app);
+    }
     Ok(saved)
 }
 
@@ -292,7 +295,7 @@ pub fn set_confirm_delete(app: AppHandle, state: State<'_, AppState>, on: bool) 
 }
 
 #[tauri::command]
-pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
+pub fn start_capture(app: AppHandle, kind: String, from: Option<String>) -> CmdResult<()> {
     let mode = match kind.as_str() {
         "region" => Mode::Region,
         "region-copy" => Mode::RegionCopy,
@@ -301,7 +304,9 @@ pub fn start_capture(app: AppHandle, kind: String) -> CmdResult<()> {
         "record-fullscreen" => Mode::RecordFullscreen,
         other => return Err(format!("Unknown capture kind {other}")),
     };
-    flow::begin_capture(&app, mode, Origin::Library);
+    // The quick panel stays where it is: it is kept out of captures, and the overlay covers it.
+    let origin = if from.as_deref() == Some("quick") { Origin::Quick } else { Origin::Library };
+    flow::begin_capture(&app, mode, origin);
     Ok(())
 }
 
@@ -387,9 +392,22 @@ pub fn window_ready(window: tauri::WebviewWindow) {
 pub async fn open_editor(app: AppHandle, path: String) -> CmdResult<()> {
     let file = checked(&app.state::<AppState>(), &path)?;
     if library::is_video(&file) {
-        return windows::open_video(&app, &file).map_err(|e| e.to_string());
+        windows::open_video(&app, &file).map_err(|e| e.to_string())?;
+    } else {
+        windows::open_editor(&app, Path::new(&file)).map_err(|e| e.to_string())?;
     }
-    windows::open_editor(&app, Path::new(&file)).map_err(|e| e.to_string())
+    quick::viewer_opened(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn quick_state(app: AppHandle) -> QuickState {
+    quick::state(&app)
+}
+
+#[tauri::command]
+pub fn hide_quick(app: AppHandle) {
+    quick::hide(&app);
 }
 
 #[tauri::command]
@@ -439,40 +457,13 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
     Ok(saved.to_string_lossy().to_string())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OverlayInfoDto {
-    monitor: usize,
-    capture_id: u64,
-    width: u32,
-    height: u32,
-    scale_factor: f32,
-    focused: bool,
-    windows: Vec<LocalWindow>,
-    /// Picking an area to record rather than to capture.
-    record: bool,
-    /// The area goes straight to the clipboard.
-    copy_only: bool,
-    /// Where the capture will be saved; None is the Inbox.
-    ticket: Option<String>,
-}
-
+/// What the overlay draws, read by its page when it loads; later changes come as `overlay-session` events.
 #[tauri::command]
-pub fn overlay_info(state: State<'_, AppState>, monitor: usize) -> CmdResult<OverlayInfoDto> {
-    let session = lock(&state.session).clone().ok_or("No capture in progress")?;
-    let frame = session.frames.get(monitor).ok_or("No such monitor")?;
-    Ok(OverlayInfoDto {
-        monitor,
-        capture_id: session.id,
-        width: frame.image.width(),
-        height: frame.image.height(),
-        scale_factor: frame.scale_factor,
-        focused: monitor == session.focus_monitor,
-        windows: session.local_windows(monitor),
-        record: session.record,
-        copy_only: session.copy_only,
-        ticket: state.settings().active_ticket,
-    })
+pub fn overlay_session(app: AppHandle, window: tauri::WebviewWindow) -> Option<flow::OverlaySession> {
+    if window.label() == windows::OVERLAY {
+        windows::overlay_page_loaded(&app);
+    }
+    flow::overlay_session(&app)
 }
 
 #[tauri::command]
@@ -495,10 +486,14 @@ pub fn start_drag(app: AppHandle, state: State<'_, AppState>, window: tauri::Web
         return Ok(());
     }
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let label = window.label().to_string();
+    let done = app.clone();
     app.run_on_main_thread(move || {
         if let Err(e) = crate::dragout::drag_files(hwnd, &files) {
             eprintln!("mscreen: drag failed: {e}");
         }
+        // The drag blocks until the drop: the quick panel holds its timer until then.
+        let _ = done.emit_to(label.as_str(), "drag-ended", ());
     })
     .map_err(|e| e.to_string())
 }

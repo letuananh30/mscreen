@@ -67,6 +67,12 @@
   box-sizing: border-box;
 }
 
+/* Windows drawn over the screen; index.html sets the class before the first paint. */
+html.see-through,
+html.see-through body {
+  background: transparent;
+}
+
 html,
 body,
 #root {

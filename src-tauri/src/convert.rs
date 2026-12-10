@@ -300,6 +300,24 @@ pub fn decode_with_ffmpeg(ffmpeg: &Path, input: &Path) -> Result<image::DynamicI
     image::load_from_memory(&out.stdout).map_err(|e| format!("Unreadable image: {e}"))
 }
 
+/// Frames the thumbnail filter weighs against each other: about two seconds of a screen recording.
+const THUMBNAIL_FRAMES: u32 = 60;
+
+/// A still for a video's thumbnail: the frame most like the others among its first ones, so a black or
+/// half-drawn first frame is passed over. A video shorter than that still gives its best frame.
+pub fn video_thumbnail(ffmpeg: &Path, input: &Path) -> Result<image::DynamicImage> {
+    let filter = format!("thumbnail=n={THUMBNAIL_FRAMES}");
+    let out = ffmpeg_command(ffmpeg, input)
+        .args(["-an", "-vf", &filter, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err(format!("FFmpeg could not read {}: {}", input.display(), last_line(&out.stderr)));
+    }
+    image::load_from_memory(&out.stdout).map_err(|e| format!("Unreadable video frame: {e}"))
+}
+
 fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str]) -> Result<()> {
     let still = if is_video(input) { &[][..] } else { &["-frames:v", "1"][..] };
     let out = ffmpeg_command(ffmpeg, input)
@@ -735,6 +753,40 @@ mod tests {
     fn test_ffmpeg() -> Option<PathBuf> {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/ffmpeg-x86_64-pc-windows-msvc.exe");
         p.is_file().then_some(p)
+    }
+
+    /// Mean channel value, 0 (black) to 255 (white).
+    fn brightness(img: &image::DynamicImage) -> u64 {
+        let rgb = img.to_rgb8();
+        rgb.pixels().map(|p| p.0.iter().map(|&c| c as u64).sum::<u64>()).sum::<u64>() / (rgb.pixels().len() as u64 * 3)
+    }
+
+    #[test]
+    fn video_thumbnails_pass_over_a_black_start() {
+        let Some(ffmpeg) = test_ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, black: &str, screen: &str| {
+            let video = dir.path().join(name);
+            let ok = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg(format!("color=black:size=160x120:rate=30:duration={black}"))
+                .args(["-f", "lavfi", "-i"])
+                .arg(format!("testsrc=size=160x120:rate=30:duration={screen}"))
+                .args(["-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-pix_fmt", "yuv420p"])
+                .arg(&video)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "could not make the sample video");
+            video
+        };
+        // Half a second of black, as a recording can start, then the screen.
+        let video = make("rec.mp4", "0.5", "1.5");
+        assert!(brightness(&decode_with_ffmpeg(&ffmpeg, &video).unwrap()) < 10, "the sample starts black");
+        assert!(brightness(&video_thumbnail(&ffmpeg, &video).unwrap()) > 60, "the thumbnail shows the screen");
+        // Shorter than the batch the filter weighs: it still gives a frame.
+        let short = make("short.mp4", "0.1", "0.4");
+        assert!(video_thumbnail(&ffmpeg, &short).is_ok());
     }
 
     fn sample_png(dir: &Path, name: &str) -> PathBuf {

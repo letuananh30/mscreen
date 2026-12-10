@@ -45,6 +45,11 @@ pub struct Settings {
     pub attachment_limit_mb: u32,
     /// Win+Shift+S opens mscreen's area capture instead of Snipping Tool.
     pub take_over_win_shift_s: bool,
+    /// After a capture, a small panel in the corner of the screen holds it, ready to drag into a chat or
+    /// a ticket; a left click on the tray icon opens that panel instead of the library.
+    pub quick_panel: bool,
+    /// Seconds the quick panel stays after a capture (counted once the editor closes); 0 keeps it open.
+    pub quick_panel_seconds: u32,
     /// The first-run hint ("press X to capture") was shown; it never comes back.
     pub seen_capture_hint: bool,
     /// Older versions wrote the source window into every PNG; the one-time cleanup ran.
@@ -79,6 +84,8 @@ impl Default for Settings {
             hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
             attachment_limit_mb: 10,
             take_over_win_shift_s: false,
+            quick_panel: false,
+            quick_panel_seconds: 5,
             seen_capture_hint: false,
             window_tags_stripped: false,
         }
@@ -115,6 +122,7 @@ impl Settings {
         self.record_fps = self.record_fps.clamp(5, 60);
         self.export_quality = self.export_quality.clamp(10, 100);
         self.record_countdown = self.record_countdown.min(10);
+        self.quick_panel_seconds = self.quick_panel_seconds.min(60);
         self
     }
 
@@ -177,6 +185,8 @@ mod tests {
         assert_eq!((s.hotkey_record.as_str(), s.record_system_audio, s.record_microphone), ("Shift+PrintScreen", true, false));
         assert_eq!((s.record_fps, s.export_quality, s.record_countdown), (30, 80, 3));
         assert!(s.confirm_delete, "files from before the setting existed keep asking");
+        assert!(!s.quick_panel, "the quick panel is off until the user turns it on");
+        assert_eq!(s.quick_panel_seconds, 5);
     }
 
     #[test]

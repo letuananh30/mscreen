@@ -632,6 +632,10 @@
 .settings-page section:first-child {
   border-top: none;
 }
+.settings .field-pair {
+  display: inline-flex;
+  gap: 6px;
+}
 .settings .check-row {
   display: flex;
   flex-wrap: wrap;

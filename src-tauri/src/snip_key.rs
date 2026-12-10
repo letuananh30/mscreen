@@ -1,6 +1,10 @@
-// Takes Win+Shift+S away from Snipping Tool. Windows keeps that combination for itself, so it cannot be
-// registered as a hotkey; a low-level keyboard hook sees it first instead. Keyboard software such as
-// Logi Options+ turns its screenshot key into an injected Win+Shift+S, which the hook sees as well.
+// A low-level keyboard hook, for two keys that cannot be registered as hotkeys:
+// - Win+Shift+S, taken away from Snipping Tool when the setting is on. Windows keeps that combination for
+//   itself; the hook sees it first. Keyboard software such as Logi Options+ turns its screenshot key into
+//   an injected Win+Shift+S, which the hook sees as well.
+// - Esc while the capture overlay is up. The overlay never takes the keyboard, and another program may
+//   hold Esc as a hotkey; the hook sees Esc before either.
+// The hook runs only while one of them is wanted.
 
 use tauri::AppHandle;
 
@@ -32,6 +36,13 @@ mod imp {
     static THREAD: Mutex<u32> = Mutex::new(0);
     /// Set when the S key-down was swallowed, so its key-up (and auto-repeats) are swallowed too.
     static S_TAKEN: AtomicBool = AtomicBool::new(false);
+    /// Win+Shift+S is taken over (the setting).
+    static SNIP: AtomicBool = AtomicBool::new(false);
+    /// Esc cancels the capture overlay (it is up).
+    static ESCAPE: AtomicBool = AtomicBool::new(false);
+    /// Set when an Esc key-down was swallowed, so its key-up is swallowed too.
+    static ESC_TAKEN: AtomicBool = AtomicBool::new(false);
+    const VK_ESCAPE: u32 = 0x1B;
 
     const WIN: u8 = 1;
     const SHIFT: u8 = 2;
@@ -60,6 +71,13 @@ mod imp {
         unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
     }
 
+    fn cancel_overlay() {
+        if let Some(app) = APP.get() {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || flow::cancel_overlay(&handle));
+        }
+    }
+
     fn start_capture() {
         if let Some(app) = APP.get() {
             let handle = app.clone();
@@ -81,12 +99,28 @@ mod imp {
                     MODS.fetch_and(!bit, Ordering::SeqCst);
                 }
             }
-            if key.vkCode == VK_S {
+            if key.vkCode == VK_ESCAPE {
+                if down && ESCAPE.load(Ordering::SeqCst) {
+                    ESC_TAKEN.store(true, Ordering::SeqCst);
+                    cancel_overlay();
+                    return 1;
+                }
+                if !down && ESC_TAKEN.swap(false, Ordering::SeqCst) {
+                    return 1;
+                }
+            }
+            if key.vkCode == VK_S && SNIP.load(Ordering::SeqCst) {
                 if down {
                     if S_TAKEN.load(Ordering::SeqCst) {
                         return 1;
                     }
-                    if MODS.load(Ordering::SeqCst) == WIN | SHIFT {
+                    let mods = MODS.load(Ordering::SeqCst);
+                    // Debug builds say why a Win+…+S was let through to Snipping Tool.
+                    #[cfg(debug_assertions)]
+                    if mods & WIN != 0 && mods != WIN | SHIFT {
+                        eprintln!("mscreen: S with modifiers {mods:#06b} (ALT CTRL SHIFT WIN) let through, injected: {}", key.flags & 0x10 != 0);
+                    }
+                    if mods == WIN | SHIFT {
                         S_TAKEN.store(true, Ordering::SeqCst);
                         mask_win();
                         start_capture();
@@ -101,7 +135,22 @@ mod imp {
     }
 
     pub fn set(app: &AppHandle, on: bool) {
+        SNIP.store(on, Ordering::SeqCst);
+        sync(app);
+    }
+
+    pub fn hold_escape(app: &AppHandle, on: bool) {
+        ESCAPE.store(on, Ordering::SeqCst);
+        if !on {
+            ESC_TAKEN.store(false, Ordering::SeqCst);
+        }
+        sync(app);
+    }
+
+    /// Installs the hook while either key is wanted, removes it when neither is.
+    fn sync(app: &AppHandle) {
         let _ = APP.set(app.clone());
+        let on = SNIP.load(Ordering::SeqCst) || ESCAPE.load(Ordering::SeqCst);
         let mut thread_id = THREAD.lock().unwrap_or_else(|e| e.into_inner());
         if on && *thread_id == 0 {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -110,7 +159,7 @@ mod imp {
                 let handle = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), std::ptr::null_mut(), 0) };
                 let _ = tx.send(if handle.is_null() { 0 } else { id });
                 if handle.is_null() {
-                    eprintln!("mscreen: could not install the Win+Shift+S keyboard hook");
+                    eprintln!("mscreen: could not install the keyboard hook for Win+Shift+S and Esc");
                     return;
                 }
                 // A low-level hook is called on the thread that installed it, through this message loop.
@@ -128,10 +177,18 @@ mod imp {
     }
 }
 
-/// Installs the hook when `on`, removes it otherwise. Safe to call repeatedly.
+/// Takes Win+Shift+S over when `on`, gives it back otherwise. Safe to call repeatedly.
 pub fn set(app: &AppHandle, on: bool) {
     #[cfg(windows)]
     imp::set(app, on);
+    #[cfg(not(windows))]
+    let _ = (app, on);
+}
+
+/// Esc cancels the capture overlay while `on`: from when the overlay shows until it hides.
+pub fn hold_escape(app: &AppHandle, on: bool) {
+    #[cfg(windows)]
+    imp::hold_escape(app, on);
     #[cfg(not(windows))]
     let _ = (app, on);
 }

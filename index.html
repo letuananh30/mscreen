@@ -5,6 +5,11 @@
     
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>mscreen</title>
+    <script>
+      // Pages drawn over the screen (capture overlay, recording frame, countdown) must be see-through from
+      // their very first paint: set before any style or script loads, or they flash the page colour.
+      if (/^#\/?(overlay|rec-frame|countdown)(\?|$)/.test(location.hash)) document.documentElement.classList.add("see-through");
+    </script>
   </head>
 
   <body>

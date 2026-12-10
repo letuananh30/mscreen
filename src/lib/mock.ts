@@ -1,6 +1,6 @@
 // In-memory stand-in for the Rust backend, used when the UI runs outside Tauri (vite dev in a browser).
 import type { Api, AppEvent, LibraryListing } from "./api";
-import type { CaptureDoc, ExportItem, LibraryItem, OverlayInfo, OverlayResult, Settings, TicketInfo } from "../types";
+import type { CaptureDoc, ExportItem, LibraryItem, OverlayResult, OverlaySession, Settings, TicketInfo } from "../types";
 import { sanitizeTicket } from "./ticket";
 
 interface MockEntry {
@@ -142,6 +142,8 @@ export function createMockApi(): Api {
     hotkeyRegionCopy: "Ctrl+Shift+PrintScreen",
     attachmentLimitMb: 10,
     takeOverWinShiftS: false,
+    quickPanel: false,
+    quickPanelSeconds: 5,
     seenCaptureHint: true,
     windowTagsStripped: true,
   };
@@ -372,7 +374,7 @@ export function createMockApi(): Api {
       const width = Math.round(window.innerWidth * dpr);
       const height = Math.round(window.innerHeight * dpr);
       lastFrame = { url: drawSample(9, width, height), width, height };
-      location.hash = "#/overlay?m=0";
+      location.hash = "#/overlay";
     },
     async openEditor(path) {
       const route = entries.get(path)?.item.kind === "video" ? "video" : "editor";
@@ -413,17 +415,18 @@ export function createMockApi(): Api {
     async showLibrary() {
       location.hash = "#/library";
     },
-    async overlayInfo(monitor): Promise<OverlayInfo> {
+    async overlaySession(): Promise<OverlaySession | null> {
       if (!lastFrame) await this.startCapture("region");
       const f = lastFrame!;
       const dpr = window.devicePixelRatio || 1;
+      const screen = { x: 0, y: 0, width: f.width, height: f.height };
       return {
-        monitor,
-        frameUrl: f.url,
-        width: f.width,
-        height: f.height,
-        scaleFactor: dpr,
-        focused: true,
+        id: 1,
+        bounds: screen,
+        monitors: [screen],
+        focusMonitor: 0,
+        ready: true,
+        frozen: true,
         record: false,
         copyOnly: false,
         ticket: settings.activeTicket,
@@ -433,6 +436,7 @@ export function createMockApi(): Api {
         ],
       };
     },
+    frameUrl: () => lastFrame?.url ?? "",
     async overlayFinish(result: OverlayResult | null) {
       if (!result || !lastFrame) {
         location.hash = "#/library";
@@ -454,6 +458,11 @@ export function createMockApi(): Api {
     takeNotices: async () => [],
     async startDrag(paths) {
       console.info("[mock] drag out:", paths);
+      setTimeout(() => emit("drag-ended"), 300);
+    },
+    quickState: async () => ({ seq: 1, path: null, saving: false, copied: false, waiting: false, autoHide: false }),
+    async hideQuick() {
+      console.info("[mock] hide the quick panel");
     },
     async on(event, cb) {
       const handler = (e: Event) => cb((e as CustomEvent).detail);

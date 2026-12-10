@@ -11,8 +11,9 @@ import type {
   HotkeyStatus,
   LibraryItem,
   LoadedCapture,
-  OverlayInfo,
   OverlayResult,
+  OverlaySession,
+  QuickState,
   RecordingStatus,
   Settings,
   TicketInfo,
@@ -29,7 +30,10 @@ export type AppEvent =
   | "recording-changed"
   | "export-progress"
   | "capture-renamed"
-  | "notice";
+  | "notice"
+  | "quick-changed"
+  | "drag-ended"
+  | "overlay-session";
 
 /** Payload of "capture-renamed": an open editor or player follows its file to the new name. */
 export interface Renamed {
@@ -80,7 +84,8 @@ export interface Api {
   setActiveTicket(ticket: string | null): Promise<void>;
   /** Whether deleting captures or exported files asks first. */
   setConfirmDelete(on: boolean): Promise<void>;
-  startCapture(kind: CaptureKind): Promise<void>;
+  /** `from: "quick"`: started on the quick panel, which stays put instead of hiding like the library. */
+  startCapture(kind: CaptureKind, from?: "quick"): Promise<void>;
   /** Screenshots open in the editor, recordings in the video window. */
   openEditor(path: string): Promise<void>;
   stopRecording(): Promise<void>;
@@ -96,13 +101,18 @@ export interface Api {
   showLibrary(): Promise<void>;
   /** Shows the calling editor or player window, which opens hidden until its page has drawn. */
   windowReady(): Promise<void>;
-  overlayInfo(monitor: number): Promise<OverlayInfo>;
+  /** What the capture overlay draws; null when no capture is in progress. */
+  overlaySession(): Promise<OverlaySession | null>;
+  /** The frozen screen of one monitor of a capture, for the overlay. */
+  frameUrl(monitor: number, captureId: number): string;
   overlayFinish(result: OverlayResult | null): Promise<void>;
   pickFolder(current: string): Promise<string | null>;
   /** Messages that need no answer (a recording saved without sound…), handed out once. */
   takeNotices(): Promise<string[]>;
   /** Drags files out of the app like Explorer does; call it from dragstart, while the button is down. */
   startDrag(paths: string[]): Promise<void>;
+  quickState(): Promise<QuickState>;
+  hideQuick(): Promise<void>;
   on<T = unknown>(event: AppEvent, cb: (payload: T) => void): Promise<() => void>;
 }
 
@@ -119,10 +129,6 @@ export function protoUrl(route: string, params: Record<string, string | number>)
 interface RawLoadedCapture extends Omit<LoadedCapture, "originalUrl"> {
   originalPath: string;
   modifiedMs: number;
-}
-
-interface RawOverlayInfo extends Omit<OverlayInfo, "frameUrl"> {
-  captureId: number;
 }
 
 function createTauriApi(): Api {
@@ -163,7 +169,7 @@ function createTauriApi(): Api {
     hotkeyStatus: () => invoke<HotkeyStatus>("hotkey_status"),
     setActiveTicket: (ticket) => invoke("set_active_ticket", { ticket }),
     setConfirmDelete: (on) => invoke("set_confirm_delete", { on }),
-    startCapture: (kind) => invoke("start_capture", { kind }),
+    startCapture: (kind, from) => invoke("start_capture", { kind, from: from ?? null }),
     openEditor: (path) => invoke("open_editor", { path }),
     stopRecording: () => invoke("stop_recording"),
     cancelRecording: () => invoke("cancel_recording"),
@@ -174,10 +180,8 @@ function createTauriApi(): Api {
     mediaUrl: (path) => protoUrl("media", { path }),
     showLibrary: () => invoke("show_library"),
     windowReady: () => invoke("window_ready"),
-    async overlayInfo(monitor) {
-      const raw = await invoke<RawOverlayInfo>("overlay_info", { monitor });
-      return { ...raw, frameUrl: protoUrl("frame", { m: monitor, id: raw.captureId }) };
-    },
+    overlaySession: () => invoke<OverlaySession | null>("overlay_session"),
+    frameUrl: (monitor, captureId) => protoUrl("frame", { m: monitor, id: captureId }),
     overlayFinish: (result) => invoke("overlay_finish", { result }),
     async pickFolder(current) {
       const picked = await openDialog({ directory: true, defaultPath: current });
@@ -185,6 +189,8 @@ function createTauriApi(): Api {
     },
     takeNotices: () => invoke<string[]>("take_notices"),
     startDrag: (paths) => invoke("start_drag", { paths }),
+    quickState: () => invoke<QuickState>("quick_state"),
+    hideQuick: () => invoke("hide_quick"),
     on: (event, cb) => listen(event, (e) => cb(e.payload as never)),
   };
 }

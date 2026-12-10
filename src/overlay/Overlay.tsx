@@ -1,8 +1,7 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import { normRect } from "../editor/geometry";
-import { api, isTauri } from "../lib/api";
-import type { OverlayInfo, OverlayResult, OverlayWindow, Rect } from "../types";
+import { api } from "../lib/api";
+import type { OverlayResult, OverlaySession, OverlayWindow, Rect } from "../types";
 import "./overlay.css";
 
 interface Pt {
@@ -12,37 +11,77 @@ interface Pt {
 
 const DRAG_THRESHOLD = 4;
 
-/** Converts a CSS-pixel rectangle to physical pixels, clamped to the monitor. */
-export function toPhysical(r: Rect, kx: number, ky: number, maxW: number, maxH: number): Rect {
-  const x = Math.max(0, Math.round(r.x * kx));
-  const y = Math.max(0, Math.round(r.y * ky));
-  const right = Math.min(maxW, Math.round((r.x + r.width) * kx));
-  const bottom = Math.min(maxH, Math.round((r.y + r.height) * ky));
-  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+const inside = (r: Rect, p: Pt) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
+
+function intersect(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 
-function clampWindow(w: OverlayWindow, maxW: number, maxH: number): Rect {
-  const x = Math.max(0, w.x);
-  const y = Math.max(0, w.y);
-  return { x, y, width: Math.min(maxW, w.x + w.width) - x, height: Math.min(maxH, w.y + w.height) - y };
-}
-
-export function Overlay({ monitor }: { monitor: number }) {
-  const [info, setInfo] = useState<OverlayInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/**
+ * The capture overlay: one transparent window over every monitor, built once and reused. It shows the
+ * moment a capture starts, dimming the live screen; the frozen screens fill in under the dim once grabbed,
+ * and look the same, so nothing flashes. An area to record is picked on the live screen, with no frozen
+ * screens at all. A selection stays on the monitor it started on. The window never
+ * takes the keyboard: Esc comes from a hotkey the backend holds while the overlay is up.
+ */
+export function Overlay() {
+  const [session, setSession] = useState<OverlaySession | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [dragStart, setDragStart] = useState<Pt | null>(null);
+  /** Set when the capture ends: the page draws nothing, so the next one does not flash this one's screens. */
+  const [cleared, setCleared] = useState(false);
+  const [, setViewport] = useState(0);
   const finished = useRef(false);
+  /** A selection made before the screens were grabbed; it is sent once they are. */
+  const pending = useRef<OverlayResult | null>(null);
+  const sessionRef = useRef<OverlaySession | null>(null);
 
   useEffect(() => {
-    api.overlayInfo(monitor).then(setInfo, (e) => setError(String(e)));
-  }, [monitor]);
+    const take = (next: OverlaySession | null) => {
+      if (next?.id !== sessionRef.current?.id) {
+        finished.current = false;
+        pending.current = null;
+        setCleared(false);
+        setDragStart(null);
+      }
+      sessionRef.current = next;
+      setSession(next);
+    };
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    api.overlaySession().then(take, () => undefined);
+    void api.on<OverlaySession | null>("overlay-session", take).then((u) => (gone ? u() : (unlisten = u)));
+    const onResize = () => setViewport((n) => n + 1);
+    window.addEventListener("resize", onResize);
+    return () => {
+      gone = true;
+      unlisten?.();
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
 
-  const finish = (result: OverlayResult | null) => {
+  const send = (result: OverlayResult | null) => {
     if (finished.current) return;
     finished.current = true;
-    void api.overlayFinish(result);
+    setCleared(true);
+    // Two frames: the empty page is on screen before the window hides.
+    requestAnimationFrame(() => requestAnimationFrame(() => void api.overlayFinish(result)));
   };
+  const finish = (result: OverlayResult | null) => {
+    if (result && !sessionRef.current?.ready) {
+      pending.current = result;
+      return;
+    }
+    send(result);
+  };
+
+  useEffect(() => {
+    if (session?.ready && pending.current) send(pending.current);
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -52,78 +91,63 @@ export function Overlay({ monitor }: { monitor: number }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const kx = info ? info.width / window.innerWidth : 1;
-  const ky = info ? info.height / window.innerHeight : 1;
 
-  /** Topmost window under a CSS-pixel point; the backend lists windows front to back. */
-  const windowAt = (p: Pt): OverlayWindow | undefined => {
-    if (!info) return undefined;
-    const x = p.x * kx;
-    const y = p.y * ky;
-    return info.windows.find((w) => x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height);
-  };
+  if (!session || cleared) return <div className="overlay idle" />;
 
-  const moved = (a: Pt, b: Pt) => Math.abs(a.x - b.x) >= DRAG_THRESHOLD || Math.abs(a.y - b.y) >= DRAG_THRESHOLD;
+  const b = session.bounds;
+  const kx = b.width / window.innerWidth;
+  const ky = b.height / window.innerHeight;
+  const toDesk = (p: Pt): Pt => ({ x: b.x + p.x * kx, y: b.y + p.y * ky });
+  const toCss = (r: Rect): Rect => ({ x: (r.x - b.x) / kx, y: (r.y - b.y) / ky, width: r.width / kx, height: r.height / ky });
+  const monitorAt = (p: Pt) => session.monitors.findIndex((m) => inside(m, p));
+  const windowAt = (p: Pt): OverlayWindow | undefined => session.windows.find((w) => inside(w, p));
+
+  const moved = (a: Pt, c: Pt) => Math.abs(a.x - c.x) >= DRAG_THRESHOLD || Math.abs(a.y - c.y) >= DRAG_THRESHOLD;
   const dragging = !!(dragStart && cursor && moved(dragStart, cursor));
-  const hovered = !dragStart && cursor ? windowAt(cursor) : undefined;
+  const hovered = !dragStart && cursor ? windowAt(toDesk(cursor)) : undefined;
 
+  /** A drag, or the window under the mouse, cut to the monitor it is on: what the capture will hold. */
   let sel: Rect | null = null;
   if (dragging && dragStart && cursor) {
-    sel = normRect(dragStart.x, dragStart.y, cursor.x, cursor.y);
-  } else if (hovered && info) {
-    const r = clampWindow(hovered, info.width, info.height);
-    sel = { x: r.x / kx, y: r.y / ky, width: r.width / kx, height: r.height / ky };
+    const a = toDesk(dragStart);
+    const c = toDesk(cursor);
+    const m = session.monitors[monitorAt(a)];
+    sel = m ? intersect(normRect(a.x, a.y, c.x, c.y), m) : null;
+  } else if (hovered && cursor) {
+    const m = session.monitors[monitorAt(toDesk(cursor))];
+    sel = m ? intersect(hovered, m) : null;
   }
+  const selCss = sel && toCss(sel);
 
   const onMouseUp = (e: React.MouseEvent) => {
-    if (e.button !== 0 || !dragStart || !info) return;
-    const end = { x: e.clientX, y: e.clientY };
-    let result: OverlayResult;
-    if (moved(dragStart, end)) {
-      const css = normRect(dragStart.x, dragStart.y, end.x, end.y);
-      const under = windowAt({ x: css.x + css.width / 2, y: css.y + css.height / 2 });
-      result = {
-        monitor,
-        rect: toPhysical(css, kx, ky, info.width, info.height),
-        kind: "region",
-        windowTitle: under?.title ?? null,
-        appName: under?.app || null,
-      };
-    } else {
-      const w = windowAt(dragStart);
-      result = w
-        ? { monitor, rect: clampWindow(w, info.width, info.height), kind: "window", windowTitle: w.title, appName: w.app || null }
-        : {
-            monitor,
-            rect: { x: 0, y: 0, width: info.width, height: info.height },
-            kind: "fullscreen",
-            windowTitle: null,
-            appName: null,
-          };
-    }
+    if (e.button !== 0 || !dragStart) return;
+    const start = toDesk(dragStart);
+    const end = toDesk({ x: e.clientX, y: e.clientY });
     setDragStart(null);
-    if (result.rect.width < 2 || result.rect.height < 2) return;
+    const monitor = monitorAt(start);
+    const m = session.monitors[monitor];
+    if (!m) return;
+    let result: OverlayResult | null = null;
+    if (moved(dragStart, { x: e.clientX, y: e.clientY })) {
+      const rect = intersect(normRect(start.x, start.y, end.x, end.y), m);
+      const under = rect && windowAt({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+      if (rect) result = { monitor, rect, kind: "region", windowTitle: under?.title ?? null, appName: under?.app || null };
+    } else if (session.ready) {
+      // A click picks the window under it, or the whole monitor; the window list comes with the screens.
+      const w = windowAt(start);
+      const rect = w ? intersect(w, m) : m;
+      if (rect) {
+        result = w
+          ? { monitor, rect, kind: "window", windowTitle: w.title, appName: w.app || null }
+          : { monitor, rect, kind: "fullscreen", windowTitle: null, appName: null };
+      }
+    }
+    if (!result || result.rect.width < 2 || result.rect.height < 2) return;
     finish(result);
   };
 
-  // Windows may refuse the initial focus; without it Esc goes to another app. Take focus on mouse movement.
-  const focusing = useRef(false);
-  const claimFocus = () => {
-    if (!isTauri || focusing.current || document.hasFocus()) return;
-    focusing.current = true;
-    void getCurrentWindow()
-      .setFocus()
-      .finally(() => {
-        focusing.current = false;
-      });
-  };
-
-  const reveal = async () => {
-    if (!isTauri || !info) return;
-    const w = getCurrentWindow();
-    await w.show();
-    if (info.focused) await w.setFocus();
-  };
+  const focus = session.monitors[session.focusMonitor] ?? session.monitors[0];
+  const hint = focus && toCss(focus);
 
   return (
     <div
@@ -135,18 +159,29 @@ export function Overlay({ monitor }: { monitor: number }) {
         setDragStart(p);
         setCursor(p);
       }}
-      onMouseMove={(e) => {
-        setCursor({ x: e.clientX, y: e.clientY });
-        claimFocus();
-      }}
+      onMouseMove={(e) => setCursor({ x: e.clientX, y: e.clientY })}
       onMouseUp={onMouseUp}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {info && <img className="overlay-frame" src={info.frameUrl} alt="" draggable={false} onLoad={() => void reveal()} />}
-      {sel ? (
-        <div className="overlay-sel" style={{ left: sel.x, top: sel.y, width: sel.width, height: sel.height }}>
-          <span className="overlay-size" style={{ top: sel.y > 28 ? -26 : 4 }}>
-            {Math.round(sel.width * kx)} × {Math.round(sel.height * ky)}
+      {session.ready &&
+        session.frozen &&
+        session.monitors.map((m, i) => {
+          const r = toCss(m);
+          return (
+            <img
+              key={`${session.id}-${i}`}
+              className="overlay-frame"
+              src={api.frameUrl(i, session.id)}
+              alt=""
+              draggable={false}
+              style={{ left: r.x, top: r.y, width: r.width, height: r.height }}
+            />
+          );
+        })}
+      {selCss ? (
+        <div className="overlay-sel" style={{ left: selCss.x, top: selCss.y, width: selCss.width, height: selCss.height }}>
+          <span className="overlay-size" style={{ top: selCss.y > 28 ? -26 : 4 }}>
+            {Math.round(sel!.width)} × {Math.round(sel!.height)}
             {hovered && !dragging ? ` · ${hovered.title}` : ""}
           </span>
         </div>
@@ -159,18 +194,17 @@ export function Overlay({ monitor }: { monitor: number }) {
           <div className="cross-v" style={{ left: cursor.x }} />
         </>
       )}
-      {info?.focused && !dragging && (
-        <div className="overlay-hint">
-          {info.record
+      {hint && !dragging && (
+        <div className="overlay-hint" style={{ left: hint.x + hint.width / 2, top: hint.y + 16 }}>
+          {session.record
             ? "Drag the area to record · Click a window · Esc to cancel"
             : "Drag to capture an area · Click a window · Esc to cancel"}
           <span className="overlay-target">
-            {info.copyOnly ? "Copies to the clipboard, saves to " : "Saves to "}
-            <b>{info.ticket ?? "Inbox"}</b>
+            {session.copyOnly ? "Copies to the clipboard, saves to " : "Saves to "}
+            <b>{session.ticket ?? "Inbox"}</b>
           </span>
         </div>
       )}
-      {error && <div className="overlay-hint error">{error}</div>}
     </div>
   );
 }

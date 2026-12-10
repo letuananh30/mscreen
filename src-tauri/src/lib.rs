@@ -10,6 +10,7 @@ mod jobs;
 mod library;
 mod pngtext;
 mod protocol;
+mod quick;
 mod record;
 mod settings;
 mod state;
@@ -67,6 +68,13 @@ pub fn run() {
             windows::apply_theme(&handle, theme);
 
             tray::create(&handle)?;
+            // Built and loaded now, so the first capture does not wait for a WebView2 to start.
+            let overlay = handle.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = windows::ensure_overlay(&overlay) {
+                    eprintln!("mscreen: could not prepare the capture overlay: {e}");
+                }
+            });
             hotkeys::apply(&handle);
             snip_key::set(&handle, take_over_win_shift_s);
             let recover = handle.clone();
@@ -112,10 +120,25 @@ pub fn run() {
                 let app = window.app_handle();
                 let other = if label == windows::EDITOR { windows::PLAYER } else { windows::EDITOR };
                 let state = app.state::<AppState>();
-                if app.get_webview_window(other).is_none()
-                    && state.library_after_viewer.swap(false, std::sync::atomic::Ordering::SeqCst)
-                {
-                    windows::show_library(app);
+                if app.get_webview_window(other).is_none() {
+                    if state.library_after_viewer.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        windows::show_library(app);
+                    }
+                    quick::viewer_closed(app);
+                }
+            }
+            // Alt+F4 on the capture overlay cancels the capture; the window stays for the next one.
+            if window.label() == windows::OVERLAY {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    flow::finish_overlay(window.app_handle(), None);
+                }
+            }
+            // Alt+F4 on the quick panel hides it; the next capture opens it again at once.
+            if window.label() == quick::QUICK {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    quick::hide(window.app_handle());
                 }
             }
             // Closing the library keeps mscreen running in the tray; Quit is in the tray menu.
@@ -159,10 +182,12 @@ pub fn run() {
             commands::cut_video,
             commands::compress_images,
             commands::cancel_job,
-            commands::overlay_info,
+            commands::overlay_session,
             commands::overlay_finish,
             commands::take_notices,
             commands::start_drag,
+            commands::quick_state,
+            commands::hide_quick,
         ])
         .build(tauri::generate_context!())
         .expect("error while building mscreen")

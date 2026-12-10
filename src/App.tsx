@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { Library } from "./library/Library";
 import { Overlay } from "./overlay/Overlay";
+import { QuickPanel } from "./quick/QuickPanel";
 import { Countdown, RecFrame, RecorderBar } from "./recorder/RecorderBar";
 import { VideoEditor } from "./video/VideoEditor";
 
@@ -10,8 +11,8 @@ interface Route {
   params: URLSearchParams;
 }
 
-/** Each Tauri window loads index.html with its own hash: #/library, #/editor?path=…, #/overlay?m=0,
- *  #/video?path=…, #/recorder and #/rec-frame. */
+/** Each Tauri window loads index.html with its own hash: #/library, #/editor?path=…, #/overlay,
+ *  #/video?path=…, #/recorder, #/rec-frame and #/quick. */
 function parseHash(): Route {
   const [name, query] = location.hash.replace(/^#\/?/, "").split("?");
   return { name: name || "library", params: new URLSearchParams(query ?? "") };
@@ -34,13 +35,15 @@ export function App() {
     case "editor":
       return <Editor key={route.params.get("path") ?? ""} initialPath={route.params.get("path")} />;
     case "overlay":
-      return <Overlay monitor={Number(route.params.get("m") ?? 0)} />;
+      return <Overlay />;
     case "video":
       return <VideoEditor key={route.params.get("path") ?? ""} initialPath={route.params.get("path")} />;
     case "recorder":
       return <RecorderBar />;
     case "rec-frame":
       return <RecFrame />;
+    case "quick":
+      return <QuickPanel />;
     case "countdown":
       return (
         <Countdown

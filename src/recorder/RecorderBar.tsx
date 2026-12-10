@@ -21,6 +21,8 @@ export function RecorderBar() {
   const discardTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
+    // Shown by the backend once drawn, so it never appears as an empty box.
+    requestAnimationFrame(() => requestAnimationFrame(() => void api.windowReady()));
     void api.recordingStatus().then(setStatus);
     const t = window.setInterval(() => setNow(Date.now()), 250);
     // The size grows as FFmpeg writes; once a second is fresh enough to act on.
@@ -122,8 +124,6 @@ export function Countdown({
 }) {
   const [left, setLeft] = useState(seconds);
   useEffect(() => {
-    document.documentElement.style.background = "transparent";
-    document.body.style.background = "transparent";
     const started = performance.now();
     const t = window.setInterval(() => {
       setLeft(Math.max(1, seconds - Math.floor((performance.now() - started) / 1000)));
@@ -156,9 +156,5 @@ export function Countdown({
 
 /** A red outline around the recorded area; the window is click-through and left out of the recording. */
 export function RecFrame() {
-  useEffect(() => {
-    document.documentElement.style.background = "transparent";
-    document.body.style.background = "transparent";
-  }, []);
   return <div className="rec-frame" />;
 }

@@ -217,6 +217,10 @@ export interface Settings {
   attachmentLimitMb: number;
   /** Win+Shift+S opens mscreen's area capture instead of Snipping Tool. */
   takeOverWinShiftS: boolean;
+  /** After a capture, a small panel in the screen corner holds it for dragging; the tray icon opens it too. */
+  quickPanel: boolean;
+  /** Seconds the quick panel stays after a capture, counted once the editor closes; 0 keeps it open. */
+  quickPanelSeconds: number;
   /** The first-run hint ("press X to capture") was shown; it never comes back. */
   seenCaptureHint: boolean;
   /** Older versions wrote the source window into every PNG; the one-time cleanup ran. */
@@ -224,6 +228,21 @@ export interface Settings {
 }
 
 export type ThemePref = "system" | "light" | "dark";
+
+/** What the quick panel shows; it starts over each time `seq` changes. */
+export interface QuickState {
+  seq: number;
+  /** The capture just saved, shown first; null shows the newest one. */
+  path: string | null;
+  /** A recording is being put together; its file is not there yet. */
+  saving: boolean;
+  /** The capture was put on the clipboard too. */
+  copied: boolean;
+  /** The editor or player is open: the timer waits until it closes. */
+  waiting: boolean;
+  /** Hides itself after the seconds in settings; false when opened from the tray. */
+  autoHide: boolean;
+}
 
 export interface HotkeyStatus {
   region: string | null;
@@ -233,20 +252,27 @@ export interface HotkeyStatus {
 }
 
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */
+/** A window that a click on the overlay captures; physical pixels on the virtual desktop. */
 export interface OverlayWindow extends Rect {
   title: string;
   app: string;
 }
 
-export interface OverlayInfo {
-  monitor: number;
-  frameUrl: string;
-  width: number;
-  height: number;
-  scaleFactor: number;
-  /** True for the monitor under the mouse; only that overlay takes keyboard focus. */
-  focused: boolean;
+/**
+ * What the single capture overlay draws, in physical pixels on the virtual desktop. It comes first with
+ * the monitors only, then again with `ready` once the frozen screens are grabbed.
+ */
+export interface OverlaySession {
+  id: number;
+  /** Where the overlay window is: around every monitor. */
+  bounds: Rect;
+  monitors: Rect[];
+  /** The monitor under the mouse: the hint goes there. */
+  focusMonitor: number;
   windows: OverlayWindow[];
+  ready: boolean;
+  /** The screens are frozen and drawn under the dim; false when picking an area to record, on the live screen. */
+  frozen: boolean;
   /** Picking an area to record rather than to capture. */
   record: boolean;
   /** The area goes straight to the clipboard. */
@@ -257,6 +283,7 @@ export interface OverlayInfo {
 
 export interface OverlayResult {
   monitor: number;
+  /** Physical pixels on the virtual desktop, inside `monitor`. */
   rect: Rect;
   kind: CaptureKind;
   windowTitle: string | null;

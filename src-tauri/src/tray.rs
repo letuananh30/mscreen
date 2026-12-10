@@ -3,6 +3,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::flow::{self, Mode, Origin};
+use crate::quick;
 use crate::state::{lock, AppState};
 use crate::windows;
 
@@ -61,7 +62,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                windows::show_library(tray.app_handle());
+                let app = tray.app_handle();
+                if app.state::<AppState>().settings().quick_panel {
+                    quick::toggle(app);
+                } else {
+                    windows::show_library(app);
+                }
             }
         });
     if let Some(icon) = app.default_window_icon() {

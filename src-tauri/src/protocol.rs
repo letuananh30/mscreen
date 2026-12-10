@@ -45,6 +45,11 @@ fn route(app: &AppHandle, request: &Request<Vec<u8>>) -> Reply {
         "/thumb" => {
             let path = library_path(&state, &query)?;
             let thumb = library::thumbnail_with(&state.thumbs_dir, Path::new(path), |p| {
+                if library::is_video(p) {
+                    // Recordings: a representative frame, not the first one, which can be black.
+                    let ffmpeg = convert::locate_ffmpeg()?;
+                    return convert::video_thumbnail(&ffmpeg, p);
+                }
                 image::open(p).or_else(|e| {
                     // WebP, AVIF and TIFF exports: the image crate here only reads PNG, JPEG and BMP.
                     let ffmpeg = convert::locate_ffmpeg().map_err(|_| format!("Unreadable image: {e}"))?;

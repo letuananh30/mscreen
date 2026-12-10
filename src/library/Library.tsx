@@ -160,7 +160,7 @@ const EXPORT_FORMATS: FormatOption[] = [
   { id: "tiff", label: "TIFF", hint: "for print tools", rare: true },
 ];
 
-function formatBytes(n: number): string {
+export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -171,7 +171,7 @@ function plural(n: number, word: string): string {
 }
 
 
-function dayLabel(ms: number): string {
+export function dayLabel(ms: number): string {
   const d = new Date(ms);
   const today = new Date();
   const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -181,11 +181,16 @@ function dayLabel(ms: number): string {
   return d.toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" });
 }
 
-function timeLabel(ms: number): string {
+export function timeLabel(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-function useEvent<T>(event: Parameters<typeof api.on>[0], cb: (payload: T) => void) {
+/** A caption says best what a capture shows; then a name the user gave it; then the window it came from. */
+export function captureTitle(it: LibraryItem): string {
+  return it.caption ?? (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
+}
+
+export function useEvent<T>(event: Parameters<typeof api.on>[0], cb: (payload: T) => void) {
   const ref = useRef(cb);
   ref.current = cb;
   useEffect(() => {
@@ -715,9 +720,7 @@ export function Library() {
       ? [plural(folderCards.length, "folder"), shown.length > 0 && plural(shown.length, "file")].filter(Boolean).join(" · ")
       : `${shown.length} ${noun(shown.length)}`;
   const exportsDir = settings ? `${settings.libraryRoot}\\_exports${exportFolder ? `\\${exportFolder}` : ""}` : null;
-  /** A caption says best what a capture shows; then a name the user gave it; then the window it came from. */
-  const cardTitle = (it: LibraryItem) =>
-    it.caption ?? (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
+  const cardTitle = captureTitle;
 
   const captureEntry = (it: LibraryItem): Entry => {
     const title = cardTitle(it);

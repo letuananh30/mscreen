@@ -188,25 +188,47 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                 </section>
 
                 <section>
-                  <h3>After a capture</h3>
-                  <div className="check-row">
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={draft.openEditorAfterCapture}
-                        onChange={(e) => set("openEditorAfterCapture", e.target.checked)}
-                      />
-                      Open it in the editor
-                    </label>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={draft.copyAfterCapture}
-                        onChange={(e) => set("copyAfterCapture", e.target.checked)}
-                      />
-                      Copy it to the clipboard
-                    </label>
-                  </div>
+                  <label className="field">
+                    <span>After a capture</span>
+                    <span className="field-pair">
+                      <select
+                        title="The quick panel lists your latest captures in the screen corner, to drag into a chat or ticket. The tray icon opens it too."
+                        value={draft.quickPanel ? "quick" : draft.openEditorAfterCapture ? "editor" : "none"}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          // The quick panel keeps the editor choice underneath, for when it is turned off again.
+                          if (v === "quick") set("quickPanel", true);
+                          else setDraft((d) => ({ ...d, quickPanel: false, openEditorAfterCapture: v === "editor" }));
+                        }}
+                      >
+                        <option value="editor">Open it in the editor</option>
+                        <option value="quick">Show it in the quick panel</option>
+                        <option value="none">Only save it to the library</option>
+                      </select>
+                      {draft.quickPanel && (
+                        <select
+                          aria-label="How long the quick panel stays"
+                          title="Counted from the capture, paused while the mouse is over the panel"
+                          value={draft.quickPanelSeconds}
+                          onChange={(e) => set("quickPanelSeconds", Number(e.target.value))}
+                        >
+                          {[...new Set([3, 5, 10, 15, 30, 60, 0, draft.quickPanelSeconds])].map((s) => (
+                            <option key={s} value={s}>
+                              {s === 0 ? "until closed" : `for ${s} s`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </span>
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.copyAfterCapture}
+                      onChange={(e) => set("copyAfterCapture", e.target.checked)}
+                    />
+                    Copy it to the clipboard
+                  </label>
                 </section>
 
                 <section>

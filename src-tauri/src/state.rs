@@ -6,8 +6,9 @@ use tauri::menu::MenuItem;
 use tauri::Wry;
 
 use crate::capture::Session;
-use crate::flow::ActiveRecording;
+use crate::flow::{ActiveRecording, OverlaySession};
 use crate::hotkeys::{HotkeyStatus, Registered};
+use crate::quick::QuickState;
 use crate::settings::Settings;
 use crate::window_state::WindowState;
 
@@ -41,6 +42,14 @@ pub struct AppState {
     pub library_after_viewer: AtomicBool,
     /// One cancellation flag per long job kind ("export", "compress", "cut"); a new job replaces it.
     pub cancels: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
+    /// What the quick panel shows.
+    pub quick: Mutex<QuickState>,
+    /// What the capture overlay draws; None when no capture is in progress.
+    pub overlay: Mutex<Option<OverlaySession>>,
+    /// Esc was pressed on the overlay before the screens were grabbed.
+    pub overlay_cancelled: AtomicBool,
+    /// The overlay's page has loaded and asked for its session; until then the window is not usable.
+    pub overlay_page_ready: AtomicBool,
 }
 
 impl AppState {
@@ -70,6 +79,10 @@ impl AppState {
             notices: Mutex::new(Vec::new()),
             library_after_viewer: AtomicBool::new(false),
             cancels: Mutex::new(std::collections::HashMap::new()),
+            quick: Mutex::new(QuickState::default()),
+            overlay: Mutex::new(None),
+            overlay_cancelled: AtomicBool::new(false),
+            overlay_page_ready: AtomicBool::new(false),
         }
     }
 
