@@ -1,5 +1,5 @@
-import { Mic, MicOff, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Mic, MicOff, Square, TriangleAlert, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type { RecordingStatus } from "../types";
 import "./recorder.css";
@@ -16,9 +16,7 @@ export function clock(ms: number): string {
 export function RecorderBar() {
   const [status, setStatus] = useState<RecordingStatus | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const discardTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     // Shown by the backend once drawn, so it never appears as an empty box.
@@ -36,17 +34,6 @@ export function RecorderBar() {
   const stop = () => {
     setStopping(true);
     void api.stopRecording();
-  };
-
-  // A second click within 3 s really throws the recording away.
-  const discard = () => {
-    if (!confirmDiscard) {
-      setConfirmDiscard(true);
-      window.clearTimeout(discardTimer.current);
-      discardTimer.current = window.setTimeout(() => setConfirmDiscard(false), 3000);
-      return;
-    }
-    void api.cancelRecording();
   };
 
   const elapsed = status?.active ? Math.max(0, now - status.startedMs) : 0;
@@ -97,14 +84,6 @@ export function RecorderBar() {
       <span className="spacer" data-tauri-drag-region />
       <button className="btn rec-stop" onClick={stop} disabled={stopping} title="Stop and save">
         <Square size={12} fill="currentColor" /> {stopping ? "Saving" : "Stop"}
-      </button>
-      <button
-        className={`icon-btn rec-discard${confirmDiscard ? " confirm" : ""}`}
-        onClick={discard}
-        disabled={stopping}
-        title={confirmDiscard ? "Click again to throw the recording away" : "Discard"}
-      >
-        <X size={16} />
       </button>
     </div>
   );

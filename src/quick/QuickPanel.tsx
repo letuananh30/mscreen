@@ -7,13 +7,14 @@ import { clock } from "../recorder/RecorderBar";
 import type { LibraryItem, QuickState, Settings } from "../types";
 import "./quick.css";
 
-/** Four rows of four: the newest captures at a glance; older ones are a click away in the library. */
-const LIMIT = 16;
+/** Four columns, four rows in view; the rest of the newest captures scroll, older ones are in the library. */
+const LIMIT = 60;
 
 /**
  * The quick panel: a window in the corner of the screen with the latest captures in a grid, newest first,
  * to drag into a chat or a ticket without opening the library. After a capture it hides itself once its
- * seconds have run out, paused while the mouse is over it or a drag is under way.
+ * seconds have run out, unless the user reaches for it first: the mouse over it or a drag stops the count,
+ * and the panel then stays until closed or the next capture.
  */
 export function QuickPanel() {
   const [quick, setQuick] = useState<QuickState | null>(null);
@@ -21,12 +22,13 @@ export function QuickPanel() {
   const [settings, setSettings] = useState<Settings | null>(null);
   /** The tile Copy, Edit and the keyboard act on: the capture just made, or one the user clicked. */
   const [selected, setSelected] = useState<string | null>(null);
-  const [hover, setHover] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  /** The user has reached for the panel during this showing: it no longer hides by itself. */
+  const [held, setHeld] = useState(false);
   const [recording, setRecording] = useState(false);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const noteTimer = useRef<number>(undefined);
   const seq = useRef<number | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
 
   const say = (text: string, error = false) => {
     setNote({ text, error });
@@ -43,8 +45,9 @@ export function QuickPanel() {
   const apply = useCallback((next: QuickState) => {
     if (seq.current !== next.seq) {
       setSelected(next.path);
-      setHover(false);
+      setHeld(false);
       setNote(null);
+      grid.current?.scrollTo({ top: 0 });
     }
     seq.current = next.seq;
     setQuick(next);
@@ -68,7 +71,6 @@ export function QuickPanel() {
   );
   useEvent<Settings>("settings-changed", setSettings);
   useEvent<boolean>("recording-changed", setRecording);
-  useEvent("drag-ended", () => setDragging(false));
 
   const saving = quick?.saving ?? false;
   const current = items.find((i) => i.path === selected) ?? null;
@@ -76,18 +78,15 @@ export function QuickPanel() {
   const over = (it: LibraryItem) => (limitMb > 0 && it.size > limitMb * 1024 * 1024 ? `Over ${limitMb} MB` : null);
 
   const seconds = settings?.quickPanelSeconds ?? 5;
-  const counting = !!quick?.autoHide && seconds > 0 && !quick.waiting && !saving;
+  const counting = !!quick?.autoHide && seconds > 0 && !quick.waiting && !saving && !held;
 
   const close = () => void api.hideQuick();
   const drag = (it: LibraryItem) => (e: React.DragEvent) => {
     // The shell takes over the drag, so the drop target gets the real file, as from Explorer.
     e.preventDefault();
     setSelected(it.path);
-    setDragging(true);
-    void api.startDrag([it.path]).catch((err) => {
-      setDragging(false);
-      fail("Drag")(err);
-    });
+    setHeld(true);
+    void api.startDrag([it.path]).catch(fail("Drag"));
   };
   const copy = (it: LibraryItem) => {
     // A recording cannot go on the clipboard as a picture: copy the file itself, as Explorer does.
@@ -154,7 +153,7 @@ export function QuickPanel() {
   };
 
   return (
-    <div className="quick" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+    <div className="quick" onMouseEnter={() => setHeld(true)} onMouseMove={() => held || setHeld(true)}>
       <header className="quick-head">
         <span className="quick-ticket" title={`New captures go to ${ticket}`}>
           <Ticket size={15} />
@@ -189,7 +188,7 @@ export function QuickPanel() {
         </button>
       </header>
 
-      <div className="quick-grid">
+      <div className="quick-grid" ref={grid}>
         {saving && (
           <div className="quick-tile saving" data-fresh>
             <div className="quick-thumb">
@@ -202,6 +201,11 @@ export function QuickPanel() {
         )}
         {items.slice(0, saving ? LIMIT - 1 : LIMIT).map(tile)}
         {items.length === 0 && !saving && <div className="quick-empty">No captures yet. Capture an area or the screen.</div>}
+        {items.length >= LIMIT && (
+          <button className="quick-more" onClick={openLibrary}>
+            Older captures are in the library
+          </button>
+        )}
       </div>
 
       <footer className="quick-foot">
@@ -246,7 +250,7 @@ export function QuickPanel() {
         <div
           key={quick?.seq}
           className="quick-timer"
-          style={{ animationDuration: `${seconds}s`, animationPlayState: hover || dragging ? "paused" : "running" }}
+          style={{ animationDuration: `${seconds}s` }}
           onAnimationEnd={close}
         />
       )}

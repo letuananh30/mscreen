@@ -31,6 +31,8 @@ impl Frame {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WinRect {
+    /// The window's handle, for finding a scrollable area in it.
+    pub id: u32,
     pub x: i32,
     pub y: i32,
     pub width: u32,
@@ -219,7 +221,7 @@ pub fn list_windows(own_pid: u32) -> Vec<WinRect> {
                 return None;
             }
             let app = w.app_name().unwrap_or_default();
-            Some(WinRect { x: w.x().ok()?, y: w.y().ok()?, width, height, title, app })
+            Some(WinRect { id: w.id().ok()?, x: w.x().ok()?, y: w.y().ok()?, width, height, title, app })
         })
         .collect()
 }

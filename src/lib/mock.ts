@@ -383,9 +383,6 @@ export function createMockApi(): Api {
     async stopRecording() {
       console.info("[mock] stop recording");
     },
-    async cancelRecording() {
-      console.info("[mock] cancel recording");
-    },
     async cancelCountdown() {
       console.info("[mock] cancel countdown");
     },
@@ -430,13 +427,26 @@ export function createMockApi(): Api {
         record: false,
         copyOnly: false,
         ticket: settings.activeTicket,
+        scrolling: null,
         windows: [
-          { x: Math.round(270 * dpr), y: Math.round(70 * dpr), width: f.width - Math.round(300 * dpr), height: Math.round(56 * dpr), title: "Error banner", app: "chrome.exe" },
-          { x: 0, y: 0, width: f.width, height: f.height, title: "Customer Portal - Google Chrome", app: "chrome.exe" },
+          { id: 2, x: Math.round(270 * dpr), y: Math.round(70 * dpr), width: f.width - Math.round(300 * dpr), height: Math.round(56 * dpr), title: "Error banner", app: "chrome.exe" },
+          { id: 1, x: 0, y: 0, width: f.width, height: f.height, title: "Customer Portal - Google Chrome", app: "chrome.exe" },
         ],
       };
     },
     frameUrl: () => lastFrame?.url ?? "",
+    // The sample page scrolls below its toolbar.
+    async scrollTarget(_window, _x, y) {
+      const f = lastFrame;
+      const dpr = window.devicePixelRatio || 1;
+      const top = Math.round(130 * dpr);
+      if (!f || y < top) return null;
+      return { x: 0, y: top, width: f.width, height: f.height - top, vertical: true, horizontal: false, wheel: false };
+    },
+    async startScrollCapture(request) {
+      console.info("[mock] scrolling capture", request);
+      location.hash = "#/library";
+    },
     async overlayFinish(result: OverlayResult | null) {
       if (!result || !lastFrame) {
         location.hash = "#/library";

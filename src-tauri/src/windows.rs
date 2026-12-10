@@ -457,6 +457,13 @@ pub fn overlay_page_loaded(app: &AppHandle) {
     }
 }
 
+/// Lets the mouse through the overlay to the window under it, for a page scrolled with the wheel.
+pub fn overlay_click_through(app: &AppHandle, on: bool) {
+    if let Some(w) = app.get_webview_window(OVERLAY) {
+        let _ = w.set_ignore_cursor_events(on);
+    }
+}
+
 pub fn hide_overlay(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(OVERLAY) {
         hide_shown(&w);

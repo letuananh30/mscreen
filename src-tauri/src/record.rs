@@ -308,16 +308,6 @@ impl Recording {
         }
         Ok(Finished { work: self.work.clone(), video: self.video.clone(), video_start: self.video_start, tracks, warnings })
     }
-
-    /// Stops everything and throws the files away.
-    pub fn cancel(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        for recorder in [self.system.take(), self.microphone.take()].into_iter().flatten() {
-            let _ = recorder.stop();
-        }
-        let _ = fs::remove_dir_all(&self.work);
-    }
 }
 
 /// Builds the FFmpeg arguments that put the video and the audio tracks into one MP4, each track shifted

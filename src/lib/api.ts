@@ -14,6 +14,8 @@ import type {
   OverlayResult,
   OverlaySession,
   QuickState,
+  ScrollRequest,
+  ScrollTarget,
   RecordingStatus,
   Settings,
   TicketInfo,
@@ -33,7 +35,14 @@ export type AppEvent =
   | "notice"
   | "quick-changed"
   | "drag-ended"
-  | "overlay-session";
+  | "overlay-session"
+  | "scroll-progress";
+
+/** Payload of "scroll-progress": frames grabbed so far and the length joined, in pixels. */
+export interface ScrollProgress {
+  frames: number;
+  length: number;
+}
 
 /** Payload of "capture-renamed": an open editor or player follows its file to the new name. */
 export interface Renamed {
@@ -89,7 +98,6 @@ export interface Api {
   /** Screenshots open in the editor, recordings in the video window. */
   openEditor(path: string): Promise<void>;
   stopRecording(): Promise<void>;
-  cancelRecording(): Promise<void>;
   /** Esc on the countdown: the recording does not start. */
   cancelCountdown(): Promise<void>;
   recordingStatus(): Promise<RecordingStatus>;
@@ -105,6 +113,9 @@ export interface Api {
   overlaySession(): Promise<OverlaySession | null>;
   /** The frozen screen of one monitor of a capture, for the overlay. */
   frameUrl(monitor: number, captureId: number): string;
+  /** The scrollable area of a window under a point, if any. */
+  scrollTarget(window: number, x: number, y: number): Promise<ScrollTarget | null>;
+  startScrollCapture(request: ScrollRequest): Promise<void>;
   overlayFinish(result: OverlayResult | null): Promise<void>;
   pickFolder(current: string): Promise<string | null>;
   /** Messages that need no answer (a recording saved without sound…), handed out once. */
@@ -172,7 +183,6 @@ function createTauriApi(): Api {
     startCapture: (kind, from) => invoke("start_capture", { kind, from: from ?? null }),
     openEditor: (path) => invoke("open_editor", { path }),
     stopRecording: () => invoke("stop_recording"),
-    cancelRecording: () => invoke("cancel_recording"),
     cancelCountdown: () => invoke("cancel_countdown"),
     recordingStatus: () => invoke<RecordingStatus>("recording_status"),
     listMicrophones: () => invoke<string[]>("list_microphones"),
@@ -182,6 +192,8 @@ function createTauriApi(): Api {
     windowReady: () => invoke("window_ready"),
     overlaySession: () => invoke<OverlaySession | null>("overlay_session"),
     frameUrl: (monitor, captureId) => protoUrl("frame", { m: monitor, id: captureId }),
+    scrollTarget: (window, x, y) => invoke<ScrollTarget | null>("scroll_target", { window, x, y }),
+    startScrollCapture: (request) => invoke("start_scroll_capture", { request }),
     overlayFinish: (result) => invoke("overlay_finish", { result }),
     async pickFolder(current) {
       const picked = await openDialog({ directory: true, defaultPath: current });

@@ -6,12 +6,14 @@ mod dragout;
 mod flow;
 mod hotkeys;
 mod snip_key;
+mod stitch;
 mod jobs;
 mod library;
 mod pngtext;
 mod protocol;
 mod quick;
 mod record;
+mod scroll;
 mod settings;
 mod state;
 mod tray;
@@ -175,7 +177,6 @@ pub fn run() {
             commands::export_images,
             commands::list_exports,
             commands::stop_recording,
-            commands::cancel_recording,
             commands::cancel_countdown,
             commands::recording_status,
             commands::list_microphones,
@@ -183,6 +184,8 @@ pub fn run() {
             commands::compress_images,
             commands::cancel_job,
             commands::overlay_session,
+            commands::scroll_target,
+            commands::start_scroll_capture,
             commands::overlay_finish,
             commands::take_notices,
             commands::start_drag,

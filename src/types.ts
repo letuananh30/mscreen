@@ -254,8 +254,27 @@ export interface HotkeyStatus {
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */
 /** A window that a click on the overlay captures; physical pixels on the virtual desktop. */
 export interface OverlayWindow extends Rect {
+  /** The window's handle, to look for a scrollable area in it. */
+  id: number;
   title: string;
   app: string;
+}
+
+/** A scrollable area of a window, physical pixels on the virtual desktop, and the ways it scrolls. */
+export interface ScrollTarget extends Rect {
+  vertical: boolean;
+  horizontal: boolean;
+  /** Scrolled with the mouse wheel (a Chrome page): the mouse has to stay still meanwhile. */
+  wheel: boolean;
+}
+
+export interface ScrollRequest {
+  window: number;
+  x: number;
+  y: number;
+  horizontal: boolean;
+  windowTitle: string | null;
+  appName: string | null;
 }
 
 /**
@@ -271,8 +290,11 @@ export interface OverlaySession {
   focusMonitor: number;
   windows: OverlayWindow[];
   ready: boolean;
-  /** The screens are frozen and drawn under the dim; false when picking an area to record, on the live screen. */
+  /** The screens are frozen and drawn under the dim; false when picking an area to record, on the live screen,
+   *  and while a scrolling capture runs. */
   frozen: boolean;
+  /** The area a scrolling capture is scrolling, once found. */
+  scrolling: Rect | null;
   /** Picking an area to record rather than to capture. */
   record: boolean;
   /** The area goes straight to the clipboard. */

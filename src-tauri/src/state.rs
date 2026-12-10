@@ -50,6 +50,9 @@ pub struct AppState {
     pub overlay_cancelled: AtomicBool,
     /// The overlay's page has loaded and asked for its session; until then the window is not usable.
     pub overlay_page_ready: AtomicBool,
+    /// A scrolling capture is under way, and whether the user asked it to stop (keeping what it has).
+    pub scrolling: AtomicBool,
+    pub scroll_stop: AtomicBool,
 }
 
 impl AppState {
@@ -83,6 +86,8 @@ impl AppState {
             overlay: Mutex::new(None),
             overlay_cancelled: AtomicBool::new(false),
             overlay_page_ready: AtomicBool::new(false),
+            scrolling: AtomicBool::new(false),
+            scroll_stop: AtomicBool::new(false),
         }
     }
 

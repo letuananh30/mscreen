@@ -7,7 +7,8 @@
   cursor: crosshair;
   background: transparent;
 }
-.overlay.idle {
+.overlay.idle,
+.overlay.busy {
   cursor: default;
 }
 
@@ -29,6 +30,46 @@
   outline: 1px solid var(--accent);
   box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.4);
   pointer-events: none;
+}
+
+/* The area a scrolling capture is grabbing: the page scrolls inside it, on the live screen. */
+.overlay-sel.scrolling {
+  outline: 2px solid var(--accent);
+}
+
+/* A scrollable area under the mouse, and the buttons that capture all of it. */
+.overlay-scroll {
+  position: absolute;
+  outline: 1px dashed rgba(255, 255, 255, 0.85);
+  outline-offset: -1px;
+  pointer-events: none;
+}
+.overlay-scroll-actions {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  display: flex;
+  gap: 6px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+.overlay-scroll-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 15px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+.overlay-scroll-actions button:hover {
+  filter: brightness(1.12);
 }
 
 .overlay-size {

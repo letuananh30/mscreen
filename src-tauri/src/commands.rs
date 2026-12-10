@@ -421,11 +421,6 @@ pub fn cancel_countdown(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn cancel_recording(app: AppHandle) {
-    flow::cancel_recording(&app);
-}
-
-#[tauri::command]
 pub fn recording_status(app: AppHandle) -> RecordingStatus {
     flow::recording_status(&app)
 }
@@ -464,6 +459,18 @@ pub fn overlay_session(app: AppHandle, window: tauri::WebviewWindow) -> Option<f
         windows::overlay_page_loaded(&app);
     }
     flow::overlay_session(&app)
+}
+
+/// The scrollable area of a window under a point, for the overlay to offer scrolling capture.
+/// UI Automation can take a moment on a big page: off the main thread.
+#[tauri::command(async)]
+pub fn scroll_target(window: u32, x: i32, y: i32) -> Option<crate::scroll::Target> {
+    crate::scroll::target_at(window as isize, x, y)
+}
+
+#[tauri::command]
+pub fn start_scroll_capture(app: AppHandle, request: flow::ScrollRequest) {
+    flow::start_scroll_capture(&app, request);
 }
 
 #[tauri::command]

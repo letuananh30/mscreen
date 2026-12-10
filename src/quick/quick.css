@@ -1,5 +1,5 @@
-/* The quick panel fills its window (src-tauri/src/quick.rs): a 4×4 grid between a header and a footer.
-   Only the grid scrolls, and only on a screen too short for the window's full height. */
+/* The quick panel fills its window (src-tauri/src/quick.rs): a grid four tiles wide and four rows high
+   between a header and a footer. Only the grid scrolls, to the older captures. */
 .quick {
   position: relative;
   display: flex;
@@ -54,6 +54,8 @@
   gap: 8px;
   padding: 12px;
   overflow-y: auto;
+  /* Room for the scrollbar is kept, so the tiles do not change size when it appears. */
+  scrollbar-gutter: stable;
 }
 
 /* Fixed slots: picture, then time and size; a long title lives in the tooltip and the footer. */
@@ -124,6 +126,18 @@
   text-overflow: ellipsis;
 }
 
+.quick-more {
+  grid-column: 1 / -1;
+  padding: 8px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.quick-more:hover {
+  text-decoration: underline;
+}
+
 .quick-empty {
   grid-column: 1 / -1;
   padding: 48px 16px;
@@ -182,7 +196,7 @@
   }
 }
 
-/* Shrinks over the panel's seconds; paused (by the page) while the mouse is over the panel or a drag runs. */
+/* Shrinks over the panel's seconds; gone (the count stopped) once the user reaches for the panel. */
 .quick-timer {
   position: absolute;
   left: 0;

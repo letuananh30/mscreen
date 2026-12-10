@@ -16,6 +16,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use crate::capture::{self, RectF, Session};
 use crate::convert;
 use crate::snip_key;
+use crate::{scroll, stitch};
 use crate::library::{self, CaptureSource};
 use crate::quick;
 use crate::record::{self, Recording, Region};
@@ -168,6 +169,7 @@ fn run_capture(app: &AppHandle, mode: Mode, origin: Origin, restore_library: &mu
                 windows: Vec::new(),
                 ready: false,
                 frozen: !record,
+                scrolling: None,
                 record,
                 copy_only: mode == Mode::RegionCopy,
                 ticket: state.settings().active_ticket,
@@ -239,8 +241,11 @@ pub struct OverlaySession {
     pub focus_monitor: usize,
     pub windows: Vec<capture::WinRect>,
     pub ready: bool,
-    /// The screens are frozen and drawn under the dim; false when picking an area to record.
+    /// The screens are frozen and drawn under the dim; false when picking an area to record, and while
+    /// a scrolling capture runs (the page then scrolls on the live screen).
     pub frozen: bool,
+    /// The area a scrolling capture is scrolling, once found.
+    pub scrolling: Option<OverlayRect>,
     /// Picking an area to record rather than to capture.
     pub record: bool,
     /// The area goes straight to the clipboard.
@@ -279,11 +284,93 @@ pub fn cancel_overlay(app: &AppHandle) {
     if !windows::overlay_shown(app) {
         return;
     }
+    // Esc during a scrolling capture ends it early and keeps what it has.
+    let state = app.state::<AppState>();
+    if state.scrolling.load(Ordering::SeqCst) {
+        state.scroll_stop.store(true, Ordering::SeqCst);
+        return;
+    }
     publish_overlay(app, None);
     let app = app.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(50));
         finish_overlay(&app, None);
+    });
+}
+
+/// What the overlay asks for when the user picks scrolling capture on a window.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrollRequest {
+    /// The window under the mouse and the point, on the virtual desktop.
+    pub window: u32,
+    pub x: i32,
+    pub y: i32,
+    pub horizontal: bool,
+    pub window_title: Option<String>,
+    pub app_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScrollProgress {
+    frames: usize,
+    length: usize,
+}
+
+/// Scrolls the area under the point from end to end, grabbing it as it goes, then saves the joined
+/// image like any capture. The overlay stays up meanwhile, showing the live screen and the area.
+pub fn start_scroll_capture(app: &AppHandle, request: ScrollRequest) {
+    let state = app.state::<AppState>();
+    if !windows::overlay_shown(app) || state.scrolling.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    state.scroll_stop.store(false, Ordering::SeqCst);
+    let Some(mut overlay) = overlay_session(app) else {
+        state.scrolling.store(false, Ordering::SeqCst);
+        return;
+    };
+    overlay.frozen = false;
+    publish_overlay(app, Some(&overlay));
+    let app = app.clone();
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let axis = if request.horizontal { stitch::Axis::Horizontal } else { stitch::Axis::Vertical };
+        let result = scroll::capture(
+            request.window as isize,
+            request.x,
+            request.y,
+            axis,
+            &state.scroll_stop,
+            |area| {
+                // The wheel goes to the window under the pointer: the overlay must let it through.
+                if area.wheel {
+                    windows::overlay_click_through(&app, true);
+                }
+                overlay.scrolling = Some(OverlayRect { x: area.x, y: area.y, width: area.width, height: area.height });
+                publish_overlay(&app, Some(&overlay));
+            },
+            |frames, length| {
+                let _ = app.emit_to(windows::OVERLAY, "scroll-progress", ScrollProgress { frames, length });
+            },
+        );
+        windows::hide_overlay(&app);
+        windows::overlay_click_through(&app, false);
+        snip_key::hold_escape(&app, false);
+        publish_overlay(&app, None);
+        let session = lock(&state.session).take();
+        state.scrolling.store(false, Ordering::SeqCst);
+        let (restore, copy_only) = session.map(|s| (s.restore_library, s.copy_only)).unwrap_or((false, false));
+        let saved = result.and_then(|img| {
+            let source = CaptureSource { kind: "scroll".into(), window_title: request.window_title, app_name: request.app_name };
+            save_capture(&app, &img, source, restore, copy_only)
+        });
+        if let Err(e) = saved {
+            if restore {
+                windows::show_library(&app);
+            }
+            report_error(&app, &e);
+        }
     });
 }
 
@@ -559,16 +646,6 @@ fn save_recording(app: &AppHandle, active: ActiveRecording) -> Result<std::path:
     let path = library::create_video(&root, active.ticket.as_deref(), &out, source, active.started_at, duration)?;
     let _ = std::fs::remove_dir_all(&finished.work);
     Ok(path)
-}
-
-/// Stops and throws the recording away.
-pub fn cancel_recording(app: &AppHandle) {
-    let Some(active) = end_recording_ui(app) else { return };
-    let restore = active.restore_library;
-    active.recording.cancel();
-    if restore {
-        windows::show_library(app);
-    }
 }
 
 pub fn copy_rgba(app: &AppHandle, img: &RgbaImage) -> Result<(), String> {

@@ -85,14 +85,6 @@
   filter: brightness(1.1);
   border-color: var(--danger);
 }
-.icon-btn.rec-discard {
-  width: 28px;
-  height: 28px;
-}
-.icon-btn.rec-discard.confirm {
-  background: var(--danger);
-  color: var(--on-accent);
-}
 
 .rec-frame {
   position: fixed;
