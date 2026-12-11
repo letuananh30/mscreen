@@ -43,32 +43,32 @@ pub fn apply(app: &AppHandle) {
         Ok(shortcut)
     };
 
-    match register(&settings.hotkey_region, "Capture-area") {
+    match register(&settings.hotkey_region, "The Capture area") {
         Ok(s) => registered.region = Some(s),
         Err(e) => status.region = Some(e),
     }
     if settings.hotkey_fullscreen.eq_ignore_ascii_case(&settings.hotkey_region) {
-        status.fullscreen = Some("The full-screen hotkey is the same as the capture-area hotkey".into());
+        status.fullscreen = Some("The Capture screen hotkey is the same as the Capture area hotkey".into());
     } else {
-        match register(&settings.hotkey_fullscreen, "Full-screen") {
+        match register(&settings.hotkey_fullscreen, "The Capture screen") {
             Ok(s) => registered.fullscreen = Some(s),
             Err(e) => status.fullscreen = Some(e),
         }
     }
     let record = &settings.hotkey_record;
     if record.eq_ignore_ascii_case(&settings.hotkey_region) || record.eq_ignore_ascii_case(&settings.hotkey_fullscreen) {
-        status.record = Some("The record hotkey is the same as a capture hotkey".into());
+        status.record = Some("The Record area hotkey is the same as the Capture area or Capture screen hotkey".into());
     } else {
-        match register(record, "Record") {
+        match register(record, "The Record area") {
             Ok(s) => registered.record = Some(s),
             Err(e) => status.record = Some(e),
         }
     }
     let copy = &settings.hotkey_region_copy;
     if [&settings.hotkey_region, &settings.hotkey_fullscreen, record].iter().any(|h| copy.eq_ignore_ascii_case(h)) {
-        status.region_copy = Some("The capture-and-copy hotkey is the same as another hotkey".into());
+        status.region_copy = Some("The Capture area to clipboard hotkey is the same as another hotkey".into());
     } else {
-        match register(copy, "Capture-and-copy") {
+        match register(copy, "The Capture area to clipboard") {
             Ok(s) => registered.region_copy = Some(s),
             Err(e) => status.region_copy = Some(e),
         }

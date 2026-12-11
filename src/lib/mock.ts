@@ -148,6 +148,7 @@ export function createMockApi(): Api {
     windowTagsStripped: true,
   };
   let lastFrame: { url: string; width: number; height: number } | null = null;
+  let cutCancelled = false;
 
   const emit = (event: AppEvent, payload?: unknown) =>
     bus.dispatchEvent(new CustomEvent(event, { detail: payload }));
@@ -350,7 +351,9 @@ export function createMockApi(): Api {
       const before = paths.length * 300_000;
       return { compressed: paths.length, unchanged: 0, bytesBefore: before, bytesAfter: Math.round(before * 0.68), failed: [] };
     },
-    cancelJob: async () => {},
+    async cancelJob(kind) {
+      if (kind === "cut") cutCancelled = true;
+    },
     getSettings: async () => ({ ...settings }),
     async setHotkeysPaused(paused) {
       console.info("[mock] hotkeys paused:", paused);
@@ -394,16 +397,23 @@ export function createMockApi(): Api {
       systemAudio: settings.recordSystemAudio,
       warnings: [],
       ticket: settings.activeTicket,
-      bytes: 13_400_000,
+      // #/recorder?mb=8 sets the video written so far, to see the bar near or over the limit.
+      bytes: Number(/[?&]mb=([\d.]+)/.exec(location.hash)?.[1] ?? 12.8) * 1048576,
       limitMb: settings.attachmentLimitMb,
     }),
     listMicrophones: async () => ["Microphone Array (Realtek Audio)", "Headset Microphone (USB Audio)"],
     async cutVideo(path, keep) {
-      await new Promise((r) => setTimeout(r, 500));
+      cutCancelled = false;
+      for (let p = 10; p <= 100; p += 10) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (cutCancelled) throw new Error("Cancelled");
+        emit("cut-progress", p);
+      }
       const e = get(path);
       const next = path.replace(/\.mp4$/, "-edit.mp4");
       const durationMs = keep.reduce((sum, [a, b]) => sum + b - a, 0);
-      entries.set(next, { ...e, item: { ...e.item, path: next, name: `${e.item.name}-edit`, durationMs, modifiedMs: Date.now() } });
+      const size = Math.round((e.item.size * durationMs) / (e.item.durationMs || durationMs));
+      entries.set(next, { ...e, item: { ...e.item, path: next, name: `${e.item.name}-edit`, durationMs, size, modifiedMs: Date.now() } });
       emit("library-changed");
       return next;
     },
@@ -413,6 +423,8 @@ export function createMockApi(): Api {
       location.hash = "#/library";
     },
     async overlaySession(): Promise<OverlaySession | null> {
+      // #/overlay?record=1 picks an area to record; read before startCapture rewrites the hash.
+      const record = /[?&]record=1\b/.test(location.hash);
       if (!lastFrame) await this.startCapture("region");
       const f = lastFrame!;
       const dpr = window.devicePixelRatio || 1;
@@ -423,8 +435,8 @@ export function createMockApi(): Api {
         monitors: [screen],
         focusMonitor: 0,
         ready: true,
-        frozen: true,
-        record: false,
+        frozen: !record,
+        record,
         copyOnly: false,
         ticket: settings.activeTicket,
         scrolling: null,

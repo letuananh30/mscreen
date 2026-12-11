@@ -65,6 +65,7 @@ export const TicketPicker = forwardRef<HTMLInputElement, Props>(function TicketP
     <div className="ticket-picker">
       <input
         ref={ref}
+        type="text"
         role="combobox"
         aria-expanded={open}
         aria-controls={listId}

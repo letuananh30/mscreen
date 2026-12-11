@@ -1,7 +1,7 @@
 import Konva from "konva";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Circle, Group, Image as KImage, Layer, Line, Rect as KRect, Shape as KShape, Stage, Text, Transformer } from "react-konva";
-import type { LineShape, Rect, Shape, StepShape, TextShape, ToolId } from "../types";
+import type { LineShape, Rect, RedactShape, Shape, StepShape, TextShape, ToolId } from "../types";
 import { intersect, isTooSmall, normRect, snapAngle, squareCorner, uid } from "./geometry";
 import { finishStroke, stabilize, type Pt } from "./smooth";
 import { ShapeNode, TEXT_FONT, TEXT_LINE_HEIGHT, TEXT_WEIGHT, textPadding } from "./ShapeNode";
@@ -153,6 +153,10 @@ export function EditorStage(props: Props) {
   const cropIsFull =
     !!cropDraft && cropDraft.x <= 0.5 && cropDraft.y <= 0.5 && cropDraft.width >= imgW - 1 && cropDraft.height >= imgH - 1;
   const shapes = doc.shapes.map((s) => (liveLine && s.id === liveLine.id ? liveLine : s));
+  // Redactions draw above every other mark, so nothing drawn later (a pixelate box) can show what they hide.
+  const drawn = draft ? [...shapes, draft] : shapes;
+  const redacts = drawn.filter((s): s is RedactShape => s.type === "redact");
+  const ordered = [...drawn.filter((s) => s.type !== "redact"), ...redacts];
   const selected = tool === "select" && !editing ? shapes.find((s) => s.id === selectedId) : undefined;
   const lineSel = selected && (selected.type === "arrow" || selected.type === "line") ? selected : undefined;
 
@@ -389,6 +393,9 @@ export function EditorStage(props: Props) {
     setEditing({ shape: s, isNew: false });
   };
 
+  /** Esc: the text box goes back to how it was, and a new one that was never committed is dropped. */
+  const cancelText = () => setEditing(null);
+
   const finishText = (raw: string) => {
     const e = editing;
     setEditing(null);
@@ -435,11 +442,12 @@ export function EditorStage(props: Props) {
         <Layer ref={contentRef}>
           <Group clipFunc={(ctx) => ctx.rect(clip.x, clip.y, clip.width, clip.height)}>
             <KImage name="base" image={image} x={0} y={0} width={imgW} height={imgH} />
-            {[...shapes, ...(draft ? [draft] : [])].map((s) => (
+            {ordered.map((s) => (
               <ShapeNode
                 key={s.id}
                 shape={s}
                 image={image}
+                redacts={redacts}
                 interactive={tool === "select" && s !== draft}
                 hidden={editing?.shape.id === s.id}
                 zoom={view.zoom}
@@ -574,12 +582,22 @@ export function EditorStage(props: Props) {
           )}
         </Layer>
       </Stage>
-      {editing && <TextEditor key={editing.shape.id} editing={editing} view={view} onDone={finishText} />}
+      {editing && (
+        <TextEditor key={editing.shape.id} editing={editing} view={view} onDone={finishText} onCancel={cancelText} />
+      )}
     </div>
   );
 }
 
-function TextEditor({ editing, view, onDone }: { editing: EditingText; view: View; onDone(text: string): void }) {
+interface TextEditorProps {
+  editing: EditingText;
+  view: View;
+  onDone(text: string): void;
+  onCancel(): void;
+}
+
+/** Ctrl+Enter or a click elsewhere keeps the text; Esc cancels the edit. */
+function TextEditor({ editing, view, onDone, onCancel }: TextEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
   const s = editing.shape;
@@ -622,7 +640,14 @@ function TextEditor({ editing, view, onDone }: { editing: EditingText; view: Vie
       onBlur={finish}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+        // An IME (Vietnamese Telex, for one) takes Enter and Esc to finish a word; they are not ours then.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        const mod = e.ctrlKey || e.metaKey;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          done.current = true;
+          onCancel();
+        } else if ((e.key === "Enter" && mod) || (e.key.toLowerCase() === "s" && mod)) {
           e.preventDefault();
           finish();
         }

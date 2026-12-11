@@ -11,6 +11,21 @@ export interface StyleState {
 
 export const COLORS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5", "#8e24aa", "#111111", "#ffffff"];
 export const HIGHLIGHTS = ["#ffeb3b", "#69f0ae", "#40c4ff", "#ff80ab"];
+/** Swatches are named in words; a hex code means nothing to most readers or to a screen reader. */
+export const COLOR_NAMES: Record<string, string> = {
+  "#e53935": "Red",
+  "#fb8c00": "Orange",
+  "#fdd835": "Yellow",
+  "#43a047": "Green",
+  "#1e88e5": "Blue",
+  "#8e24aa": "Purple",
+  "#111111": "Black",
+  "#ffffff": "White",
+  "#ffeb3b": "Yellow",
+  "#69f0ae": "Green",
+  "#40c4ff": "Blue",
+  "#ff80ab": "Pink",
+};
 export const WIDTHS = [2, 4, 6, 10];
 export const FONT_SIZES = [14, 18, 24, 32, 48];
 export const PIXEL_BLOCK = 12;

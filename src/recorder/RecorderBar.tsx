@@ -12,6 +12,11 @@ export function clock(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+/** The sound is muxed as AAC at 160 kb/s (record.rs `mux_args`). */
+const SOUND_BYTES_PER_SECOND = 160_000 / 8;
+/** From this share of the tracker's limit on, the bar shows the limit beside the size. */
+const NEAR_LIMIT = 0.8;
+
 /** The small always-on-top bar shown while recording. It is kept out of the recording itself. */
 export function RecorderBar() {
   const [status, setStatus] = useState<RecordingStatus | null>(null);
@@ -38,7 +43,13 @@ export function RecorderBar() {
 
   const elapsed = status?.active ? Math.max(0, now - status.startedMs) : 0;
   const warnings = status?.warnings ?? [];
-  const overLimit = !!status && status.limitMb > 0 && status.bytes > status.limitMb * 1024 * 1024;
+  const withSound = !!status && (status.microphone || status.systemAudio);
+  // The sound is written apart and joined at stop, so it is estimated from its bitrate.
+  const bytes = (status?.bytes ?? 0) + (withSound ? (elapsed / 1000) * SOUND_BYTES_PER_SECOND : 0);
+  const limit = status?.limitMb ?? 0;
+  const nearLimit = limit > 0 && bytes >= NEAR_LIMIT * limit * 1048576;
+  const overLimit = limit > 0 && bytes > limit * 1048576;
+  const about = withSound ? "About the size of the file so far, sound included" : "Size of the file so far";
 
   return (
     <div className="rec-bar" data-tauri-drag-region>
@@ -48,15 +59,13 @@ export function RecorderBar() {
       </span>
       {!!status?.bytes && (
         <span
-          className={`rec-size${overLimit ? " over" : ""}`}
-          title={
-            overLimit
-              ? `Bigger than the tracker takes (${status.limitMb} MB)`
-              : "Video size so far; the sound is added at stop"
-          }
+          className={`rec-size${nearLimit ? " near" : ""}${overLimit ? " over" : ""}`}
+          title={overLimit ? `Bigger than the tracker takes (${limit} MB). ${about}` : about}
           data-tauri-drag-region
         >
-          {(status.bytes / 1048576).toFixed(1)} MB
+          {overLimit && <TriangleAlert size={13} aria-label="Over the tracker's limit" />}
+          {(bytes / 1048576).toFixed(1)}
+          {nearLimit ? ` / ${limit} MB` : " MB"}
         </span>
       )}
       <span
@@ -82,7 +91,13 @@ export function RecorderBar() {
         {status ? status.ticket ?? "Inbox" : ""}
       </span>
       <span className="spacer" data-tauri-drag-region />
-      <button className="btn rec-stop" onClick={stop} disabled={stopping} title="Stop and save">
+      <button
+        className="btn rec-stop"
+        onClick={stop}
+        disabled={stopping}
+        title={stopping ? undefined : "Stop and save the recording"}
+        aria-label={stopping ? undefined : "Stop and save the recording"}
+      >
         <Square size={12} fill="currentColor" /> {stopping ? "Saving" : "Stop"}
       </button>
     </div>

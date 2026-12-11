@@ -7,6 +7,9 @@
   --muted: #9aa1ae;
   --accent: #4f8cff;
   --accent-weak: rgba(79, 140, 255, 0.16);
+  /* Behind white text: the bright accent and danger of this theme are too light for it. */
+  --accent-fill: #2563eb;
+  --danger-fill: #dc2626;
   --danger: #ef4444;
   --ok: #22c55e;
   --warn: #f59e0b;
@@ -15,6 +18,8 @@
   --text-strong: #fff;
   --chip-text: #c7d8ff;
   --danger-text: #fca5a5;
+  /* Status words as text; --ok and --warn are fills and too light to read on a light theme. */
+  --ok-text: #86efac;
   --warn-bg: rgba(245, 158, 11, 0.12);
   --warn-border: rgba(245, 158, 11, 0.35);
   --warn-text: #fcd34d;
@@ -25,6 +30,8 @@
   --shadow: rgba(0, 0, 0, 0.45);
   --backdrop: rgba(0, 0, 0, 0.5);
   --radius: 6px;
+  /* Buttons and fields share one height; a compact window (the recorder bar) may set its own. */
+  --control-h: 32px;
 
   font-family: "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
@@ -43,6 +50,8 @@
   --muted: #5c6370;
   --accent: #2563eb;
   --accent-weak: rgba(37, 99, 235, 0.12);
+  --accent-fill: #2563eb;
+  --danger-fill: #dc2626;
   --danger: #dc2626;
   --ok: #16a34a;
   --warn: #d97706;
@@ -51,6 +60,7 @@
   --text-strong: #0b1220;
   --chip-text: #1d4ed8;
   --danger-text: #b91c1c;
+  --ok-text: #15803d;
   --warn-bg: rgba(245, 158, 11, 0.14);
   --warn-border: rgba(217, 119, 6, 0.4);
   --warn-text: #854d0e;
@@ -73,6 +83,8 @@
   --muted: #8a4f6c;
   --accent: #c81d6a;
   --accent-weak: rgba(255, 95, 162, 0.18);
+  --accent-fill: #c81d6a;
+  --danger-fill: #dc2626;
   --danger: #dc2626;
   --ok: #16a34a;
   --warn: #d97706;
@@ -81,6 +93,7 @@
   --text-strong: #2a0f22;
   --chip-text: #b0185f;
   --danger-text: #b91c1c;
+  --ok-text: #15803d;
   --warn-bg: rgba(245, 158, 11, 0.14);
   --warn-border: rgba(217, 119, 6, 0.4);
   --warn-text: #854d0e;
@@ -151,7 +164,7 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: var(--control-h);
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -163,8 +176,8 @@ select {
   border-color: var(--border-strong);
 }
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: var(--on-accent);
 }
 .btn.primary:hover:not(:disabled) {
@@ -181,12 +194,16 @@ select {
 input[type="text"],
 input[type="search"],
 select {
-  height: 30px;
+  height: var(--control-h);
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   outline: none;
+}
+input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 input[type="text"]:focus,
 input[type="search"]:focus,
@@ -194,6 +211,11 @@ select:focus {
   border-color: var(--accent);
 }
 
+/* One focus ring in every window; :where keeps it weak, so a control with its own focus style wins. */
+:where(button, a, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .icon-btn:focus-visible,
 .btn:focus-visible {
   outline: 2px solid var(--accent);
@@ -228,6 +250,62 @@ select:focus {
   pointer-events: none;
   z-index: 20;
 }
+/* Messages stack at the bottom of a window: a problem stays until closed, above the toast that comes and goes. */
+.notices {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.notices .toast {
+  position: static;
+  transform: none;
+  max-width: 560px;
+}
+.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 560px;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--toast-bg);
+  box-shadow: 0 6px 24px var(--shadow);
+  pointer-events: auto;
+}
+.problem > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger-text);
+}
+.problem-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.problem-text strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+/* The app's own reason: selectable, so it can be pasted into a report. */
+.problem-detail {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.problem .btn,
+.problem .icon-btn {
+  flex: none;
+}
+
 .toast-pct {
   margin-left: 8px;
   font-variant-numeric: tabular-nums;

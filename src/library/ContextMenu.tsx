@@ -142,8 +142,26 @@ function MenuList({
   );
 }
 
-/** A right-click menu at (x, y). Closes on Escape, a click elsewhere, scrolling or leaving the window. */
-export function ContextMenu({ x, y, entries, onClose }: { x: number; y: number; entries: MenuEntry[]; onClose(): void }) {
+/**
+ * A menu at (x, y): a right-click menu, or one dropped from a button. Closes on Escape, a click elsewhere,
+ * scrolling or leaving the window. Too wide to fit, it ends at `flipFrom` instead (a button's right edge).
+ */
+export function ContextMenu({
+  x,
+  y,
+  flipFrom,
+  autoFocus = false,
+  entries,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  flipFrom?: number;
+  /** Opened from the keyboard: the first item takes the focus. */
+  autoFocus?: boolean;
+  entries: MenuEntry[];
+  onClose(): void;
+}) {
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const outside = (e: MouseEvent) => {
@@ -171,7 +189,7 @@ export function ContextMenu({ x, y, entries, onClose }: { x: number; y: number; 
 
   return (
     <div ref={rootRef}>
-      <MenuList entries={entries} x={x} y={y} onClose={onClose} autoFocus={false} />
+      <MenuList entries={entries} x={x} y={y} flipFrom={flipFrom} onClose={onClose} autoFocus={autoFocus} />
     </div>
   );
 }

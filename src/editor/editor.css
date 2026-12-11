@@ -37,20 +37,31 @@
   align-items: center;
   gap: 4px;
 }
-/* Teaches the privacy tools right when they are picked up. */
+/* Teaches the privacy tools right when they are picked up. It fills the spacer's room and cuts its
+   words short rather than wrap the toolbar, which would refit the canvas under the cursor. */
 .tool-hint {
+  flex: 1 1 0;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--muted);
+}
+.tool-hint svg {
+  flex: none;
+}
+.tool-hint span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tool-hint.warn {
   color: var(--warn-text);
 }
 /* Live zoom: the number is the state, the click is "fit". */
 .zoom-pct {
-  height: 26px;
+  height: var(--control-h);
   min-width: 46px;
   padding: 0 6px;
   border: 1px solid var(--border);
@@ -65,7 +76,7 @@
 }
 /* The width and size pickers dress like the toolbar, not like a form. */
 .toolbar select {
-  height: 26px;
+  height: var(--control-h);
   padding: 0 20px 0 8px;
   border-color: transparent;
   background: transparent
@@ -76,6 +87,10 @@
 }
 .toolbar select:hover {
   border-color: var(--border-strong);
+  color: var(--text);
+}
+.toolbar select:focus-visible {
+  border-color: var(--accent);
   color: var(--text);
 }
 
@@ -99,9 +114,15 @@
   border-radius: 50%;
   cursor: pointer;
 }
+/* Chosen: a ring in the text colour inside a gap, so it never looks like the accent focus ring outside. */
 .swatch[aria-pressed="true"] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--panel);
+}
+.swatch.custom:has(input:focus-visible),
+.editor input[type="checkbox"]:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 .swatch.custom {
   position: relative;
@@ -214,14 +235,14 @@
 }
 
 .save-state.saved {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 .save-state.dirty,
 .save-state.saving {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .save-state.error {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 /* Narrow editor windows: drop the buttons that have keyboard shortcuts, then shrink the rest. */
@@ -237,7 +258,8 @@
   }
 }
 
-@media (max-width: 960px) {
+/* Copy keeps its label at every width, so the tools tighten a little earlier to stay on one row. */
+@media (max-width: 1080px) {
   .toolbar {
     gap: 6px;
     padding: 6px;
@@ -253,10 +275,8 @@
     width: 16px;
     height: 16px;
   }
-  .toolbar .check .label {
-    display: none;
-  }
   .toolbar select {
-    padding: 0 4px;
+    padding: 0 16px 0 4px;
+    background-position: right 4px center;
   }
 }

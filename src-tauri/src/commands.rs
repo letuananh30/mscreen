@@ -431,7 +431,7 @@ pub fn list_microphones() -> Vec<String> {
 }
 
 /// Saves the kept parts of a recording, joined, as a new video next to it; the original is kept.
-/// `keep` holds [start, end) pairs in milliseconds.
+/// `keep` holds [start, end) pairs in milliseconds. "cut-progress" carries the whole percent done.
 #[tauri::command(async)]
 pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep: Vec<(u64, u64)>) -> CmdResult<String> {
     let video = checked(&state, &path)?;
@@ -442,7 +442,14 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
     let n = state.next_session.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let tmp = std::env::temp_dir().join(format!("mscreen-trim-{}-{n}.mp4", std::process::id()));
     let cancel = fresh_cancel(&state, "cut");
-    convert::keep_segments(&ffmpeg, &video, &keep, &tmp, &cancel)?;
+    let sent = AtomicU8::new(0);
+    let on_share = |share: f64| {
+        let percent = (share * 100.0).floor().clamp(0.0, 100.0) as u8;
+        if sent.fetch_max(percent, Ordering::SeqCst) < percent {
+            let _ = app.emit("cut-progress", percent);
+        }
+    };
+    convert::keep_segments(&ffmpeg, &video, &keep, &tmp, &on_share, &cancel)?;
     let kept: u64 = convert::normalize_segments(&keep).iter().map(|(a, b)| b - a).sum();
     let duration = convert::probe_duration_ms(&ffmpeg, &tmp).unwrap_or(kept);
     let saved = library::add_video_variant(&video, &tmp, "edit", duration);

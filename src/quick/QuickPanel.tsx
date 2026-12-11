@@ -1,14 +1,22 @@
-import { Copy, LayoutGrid, Monitor, Pencil, Play, Scan, Square, Ticket, X } from "lucide-react";
+import { Copy, FolderInput, LayoutGrid, Monitor, Pencil, Play, Scan, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CaptureKind, type CaptureSaved } from "../lib/api";
+import { isOnButton, isTextEntry } from "../lib/dom";
+import { ProblemNotice, useProblem } from "../lib/Problem";
+import { ContextMenu, type MenuEntry } from "../library/ContextMenu";
 import { captureTitle, dayLabel, formatBytes, timeLabel, useEvent } from "../library/Library";
 import { prettyHotkey } from "../library/SettingsPanel";
+import { TicketPicker } from "../library/TicketPicker";
 import { clock } from "../recorder/RecorderBar";
-import type { LibraryItem, QuickState, Settings } from "../types";
+import type { LibraryItem, QuickState, Settings, TicketInfo } from "../types";
 import "./quick.css";
 
 /** Four columns, four rows in view; the rest of the newest captures scroll, older ones are in the library. */
 const LIMIT = 60;
+const COLUMNS = 4;
+/** A row of the library's menu and its frame, in px (library.css): the Move to menu holds what fits above its button. */
+const MENU_ROW = 30;
+const MENU_FRAME = 10;
 
 /**
  * The quick panel: a window in the corner of the screen with the latest captures in a grid, newest first,
@@ -25,20 +33,30 @@ export function QuickPanel() {
   /** The user has reached for the panel during this showing: it no longer hides by itself. */
   const [held, setHeld] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const [tickets, setTickets] = useState<TicketInfo[]>([]);
+  /** A short confirmation; failures go to `problem`, which stays until closed. */
+  const [note, setNote] = useState<string | null>(null);
+  const { problem, setProblem, fail } = useProblem();
+  /** The Move to menu, opened above its button with as many rows as fit. */
+  const [menu, setMenu] = useState<{ x: number; y: number; flipFrom: number; rows: number; focus: boolean } | null>(null);
+  /** The tile the keyboard is on (roving tabindex); Enter or Space selects it. */
+  const [focusPath, setFocusPath] = useState<string | null>(null);
   const noteTimer = useRef<number>(undefined);
   const seq = useRef<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
 
-  const say = (text: string, error = false) => {
-    setNote({ text, error });
+  const say = (text: string) => {
+    setNote(text);
     window.clearTimeout(noteTimer.current);
     noteTimer.current = window.setTimeout(() => setNote(null), 2500);
   };
-  const fail = (what: string) => (e: unknown) => say(`${what} failed: ${e}`, true);
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   const refresh = useCallback(() => {
-    api.listLibrary().then((l) => setItems(l.items.slice(0, LIMIT)), () => undefined);
+    api.listLibrary().then((l) => {
+      setItems(l.items.slice(0, LIMIT));
+      setTickets(l.tickets);
+    }, () => undefined);
   }, []);
 
   /** A new seq is a new showing: the new capture selected, nothing left over from the last one. */
@@ -78,7 +96,8 @@ export function QuickPanel() {
   const over = (it: LibraryItem) => (limitMb > 0 && it.size > limitMb * 1024 * 1024 ? `Over ${limitMb} MB` : null);
 
   const seconds = settings?.quickPanelSeconds ?? 5;
-  const counting = !!quick?.autoHide && seconds > 0 && !quick.waiting && !saving && !held;
+  // A problem on screen keeps the panel up: it must not vanish before it is read.
+  const counting = !!quick?.autoHide && seconds > 0 && !quick.waiting && !saving && !held && !problem;
 
   const close = () => void api.hideQuick();
   const drag = (it: LibraryItem) => (e: React.DragEvent) => {
@@ -86,49 +105,110 @@ export function QuickPanel() {
     e.preventDefault();
     setSelected(it.path);
     setHeld(true);
-    void api.startDrag([it.path]).catch(fail("Drag"));
+    void api.startDrag([it.path]).catch(fail("Drag", undefined, "Drag it again, or use Copy and paste it."));
   };
-  const copy = (it: LibraryItem) => {
+  const copy = (it: LibraryItem): Promise<void> => {
+    const again = () => void copy(it);
     // A recording cannot go on the clipboard as a picture: copy the file itself, as Explorer does.
-    if (it.kind === "image") return api.copyFile(it.path).then(() => say("Copied to the clipboard"), fail("Copy"));
-    return api.copyFiles([it.path]).then(() => say("Copied the file: paste it into a chat or an upload box"), fail("Copy"));
+    if (it.kind === "image") return api.copyFile(it.path).then(() => say("Copied to clipboard"), fail("Copy", again));
+    return api.copyFiles([it.path]).then(() => say("Copied the file: paste it into a chat or an upload box"), fail("Copy", again));
   };
-  const edit = (it: LibraryItem) => void api.openEditor(it.path).catch(fail("Opening"));
-  const capture = (kind: CaptureKind) => void api.startCapture(kind, "quick").catch(fail("Capture"));
+  const openLabel = (it: LibraryItem | null) => (it?.kind === "video" ? "Open in player" : "Open in editor");
+  const edit = (it: LibraryItem) => void api.openEditor(it.path).catch(fail(openLabel(it), () => edit(it)));
+  const capture = (kind: CaptureKind) => void api.startCapture(kind, "quick").catch(fail("Capture", () => capture(kind)));
+  const stop = () => void api.stopRecording().catch(fail("Stop", stop));
   const openLibrary = () => {
     void api.showLibrary();
     close();
   };
 
+  const setActive = (ticket: string | null): Promise<void> =>
+    api.setActiveTicket(ticket).then(
+      () => setSettings((s) => (s ? { ...s, activeTicket: ticket } : s)),
+      fail("Changing the ticket", () => void setActive(ticket)),
+    );
+  const createTicket = (name: string): Promise<void> =>
+    api.createTicket(name).then(setActive, fail("Creating the ticket", () => void createTicket(name)));
+  const move = (it: LibraryItem, ticket: string | null): Promise<void> =>
+    api.moveItem(it.path, ticket).then((next) => {
+      setSelected((s) => (s === it.path ? next : s));
+      say(`Moved to ${ticket ?? "Inbox"}`);
+      refresh();
+    }, fail("Move", () => void move(it, ticket)));
+
+  const openMove = (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    // The panel is a fixed window: the menu opens upward and holds as many destinations as fit above the button.
+    const fit = Math.floor((r.top - 4 - 6 - MENU_FRAME) / MENU_ROW);
+    const rows = Math.max(1, Math.min(tickets.length + 1, fit));
+    setMenu({ x: r.left, y: r.top - 4 - (rows * MENU_ROW + MENU_FRAME), flipFrom: r.right, rows, focus: e.detail === 0 });
+  };
+  const moveEntries = (it: LibraryItem, rows: number): MenuEntry[] => {
+    const here = it.ticket ?? null;
+    const destinations = [{ label: "Inbox", value: null as string | null }, ...tickets.map((t) => ({ label: t.name, value: t.name }))];
+    return destinations.slice(0, rows).map((d) => ({
+      label: d.label,
+      hint: d.value === here ? "current" : undefined,
+      disabled: d.value === here,
+      onSelect: () => void move(it, d.value),
+    }));
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-      else if (e.ctrlKey && e.key.toLowerCase() === "c" && current) void copy(current);
-      else if (e.key === "Enter" && current) edit(current);
+      // The ticket field and a focused button keep their own keys.
+      if (e.defaultPrevented || isTextEntry(e.target)) return;
+      if (e.key === "Escape") {
+        if (problem) setProblem(null);
+        else close();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "c" && current) void copy(current);
+      else if (e.key === "Enter" && current && !isOnButton(e.target)) edit(current);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const ticket = settings?.activeTicket ?? "Inbox";
   const hotkey = (h: string | undefined) => (h ? ` (${prettyHotkey(h)})` : "");
   /** Today's captures show their time; older ones their day, since the grid has no day headings. */
   const when = (ms: number) => (dayLabel(ms) === "Today" ? timeLabel(ms) : dayLabel(ms));
 
-  const tile = (it: LibraryItem) => {
+  const shown = items.slice(0, saving ? LIMIT - 1 : LIMIT);
+  const has = (path: string | null) => !!path && shown.some((i) => i.path === path);
+  /** The one tile in the Tab order: the one the keyboard was on, else the selected one, else the newest. */
+  const rover = has(focusPath) ? focusPath : has(selected) ? selected : (shown[0]?.path ?? null);
+  const tileKey = (index: number, it: LibraryItem) => (e: React.KeyboardEvent) => {
+    const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS } as Record<string, number>)[e.key];
+    if (step) {
+      e.preventDefault();
+      const next = Math.min(Math.max(index + step, 0), shown.length - 1);
+      grid.current?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus();
+    } else if (e.key === " " || (e.key === "Enter" && it.path !== selected)) {
+      // Enter on the selected tile goes on to the window: it opens it, as Enter does anywhere in the panel.
+      e.preventDefault();
+      e.stopPropagation();
+      setSelected(it.path);
+    }
+  };
+
+  const tile = (it: LibraryItem, index: number) => {
     const video = it.kind === "video";
     const limit = over(it);
     return (
       <div
         key={it.path}
         className="quick-tile"
+        role="option"
+        aria-label={captureTitle(it)}
         aria-selected={it.path === selected}
+        tabIndex={it.path === rover ? 0 : -1}
         data-fresh={it.path === quick?.path || undefined}
         draggable
         onDragStart={drag(it)}
+        onFocus={() => setFocusPath(it.path)}
+        onKeyDown={tileKey(index, it)}
         onClick={() => setSelected(it.path)}
         onDoubleClick={() => edit(it)}
-        title={`${captureTitle(it)} · ${it.ticket ?? "Inbox"}\nDrag into a chat, a ticket or a folder · Double-click to edit`}
+        title={`${captureTitle(it)} · ${it.ticket ?? "Inbox"}\nDrag into a chat, a ticket or a folder · Double-click to ${openLabel(it).toLowerCase()}`}
       >
         <div className="quick-thumb">
           <img src={api.thumbUrl(it)} alt="" loading="lazy" decoding="async" draggable={false} />
@@ -155,40 +235,57 @@ export function QuickPanel() {
   return (
     <div className="quick" onMouseEnter={() => setHeld(true)} onMouseMove={() => held || setHeld(true)}>
       <header className="quick-head">
-        <span className="quick-ticket" title={`New captures go to ${ticket}`}>
-          <Ticket size={15} />
-          <span>{ticket}</span>
-        </span>
+        <div className="quick-dest">
+          <span className="quick-dest-label">New captures go to</span>
+          <TicketPicker
+            active={settings?.activeTicket ?? null}
+            tickets={tickets}
+            onPick={(t) => void setActive(t)}
+            onCreate={(name) => void createTicket(name)}
+          />
+        </div>
+        {/* Too narrow for the full phrases: the short words show, the full phrase is the name and tooltip. */}
         <div className="quick-actions">
-          <button className="btn primary" onClick={() => capture("region")} title={`Capture an area${hotkey(settings?.hotkeyRegion)}`}>
+          <button
+            className="btn primary"
+            onClick={() => capture("region")}
+            aria-label="Capture area"
+            title={`Capture area${hotkey(settings?.hotkeyRegion)}`}
+          >
             <Scan size={14} /> Area
           </button>
           <button
             className="btn"
             onClick={() => capture("fullscreen")}
-            title={`Capture the screen under the mouse${hotkey(settings?.hotkeyFullscreen)}`}
+            aria-label="Capture screen"
+            title={`Capture screen${hotkey(settings?.hotkeyFullscreen)}`}
           >
             <Monitor size={14} /> Screen
           </button>
           {recording ? (
-            <button className="btn rec-stop-btn" onClick={() => void api.stopRecording().catch(fail("Stop"))} title="Stop and save the recording">
+            <button className="btn rec-stop-btn" onClick={stop} title="Stop and save the recording">
               <Square size={12} fill="currentColor" /> Stop
             </button>
           ) : (
-            <button className="btn" onClick={() => capture("record-region")} title={`Record an area${hotkey(settings?.hotkeyRecord)}`}>
+            <button
+              className="btn"
+              onClick={() => capture("record-region")}
+              aria-label="Record area"
+              title={`Record area${hotkey(settings?.hotkeyRecord)}`}
+            >
               <span className="rec-dot-mark" aria-hidden /> Record
             </button>
           )}
         </div>
-        <button className="icon-btn" title="Open the library" onClick={openLibrary}>
+        <button className="icon-btn" title="Open the library" aria-label="Open the library" onClick={openLibrary}>
           <LayoutGrid size={16} />
         </button>
-        <button className="icon-btn" title="Close (Esc)" onClick={close}>
+        <button className="icon-btn" title="Close" aria-label="Close" onClick={close}>
           <X size={16} />
         </button>
       </header>
 
-      <div className="quick-grid" ref={grid}>
+      <div className="quick-grid" ref={grid} role="listbox" aria-label="Captures">
         {saving && (
           <div className="quick-tile saving" data-fresh>
             <div className="quick-thumb">
@@ -199,7 +296,7 @@ export function QuickPanel() {
             </div>
           </div>
         )}
-        {items.slice(0, saving ? LIMIT - 1 : LIMIT).map(tile)}
+        {shown.map(tile)}
         {items.length === 0 && !saving && <div className="quick-empty">No captures yet. Capture an area or the screen.</div>}
         {items.length >= LIMIT && (
           <button className="quick-more" onClick={openLibrary}>
@@ -210,8 +307,8 @@ export function QuickPanel() {
 
       <footer className="quick-foot">
         {note ? (
-          <div className={note.error ? "quick-note error" : "quick-note"} title={note.text}>
-            {note.text}
+          <div className="quick-note" role="status" title={note}>
+            {note}
           </div>
         ) : current ? (
           <div className="quick-text">
@@ -233,18 +330,43 @@ export function QuickPanel() {
         ) : (
           <div className="quick-text quick-sub">Click a capture, or drag it into a chat or a ticket</div>
         )}
-        <button className="btn" disabled={!current} onClick={() => current && void copy(current)} title="Copy (Ctrl+C)">
+        <button className="btn" disabled={!current} onClick={openMove} aria-haspopup="menu" title="Move to">
+          <FolderInput size={14} /> Move to
+        </button>
+        <button
+          className="btn"
+          disabled={!current}
+          onClick={() => current && void copy(current)}
+          title={current?.kind === "video" ? "Copy file" : "Copy screenshot"}
+        >
           <Copy size={14} /> Copy
         </button>
         <button
           className="btn"
           disabled={!current}
           onClick={() => current && edit(current)}
-          title={current?.kind === "video" ? "Play and trim (Enter)" : "Mark it up in the editor (Enter)"}
+          aria-label={openLabel(current)}
+          title={openLabel(current)}
         >
           <Pencil size={14} /> Edit
         </button>
       </footer>
+
+      {problem && (
+        <div className="notices">
+          <ProblemNotice problem={problem} onClose={() => setProblem(null)} />
+        </div>
+      )}
+      {menu && current && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          flipFrom={menu.flipFrom}
+          autoFocus={menu.focus}
+          entries={moveEntries(current, menu.rows)}
+          onClose={closeMenu}
+        />
+      )}
 
       {counting && (
         <div

@@ -151,18 +151,19 @@
   border-color: var(--warn);
   background: rgba(245, 158, 11, 0.2);
 }
+/* A 24 px grip centred on the selection's 2 px border line. */
 .sel-edge {
   position: absolute;
   top: -2px;
   bottom: -2px;
-  width: 10px;
+  width: 24px;
   cursor: ew-resize;
 }
 .sel-edge.start {
-  left: -6px;
+  left: -13px;
 }
 .sel-edge.end {
-  right: -6px;
+  right: -13px;
 }
 .playhead {
   position: absolute;
@@ -178,9 +179,52 @@
   font-variant-numeric: tabular-nums;
 }
 
+.video-over {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--warn-text);
+}
+
+.video-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--backdrop);
+}
+.video-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 4px 20px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px var(--shadow);
+}
+.video-dialog h2 {
+  margin: 14px 0;
+  font-size: 16px;
+}
+.video-dialog p {
+  margin: 0 0 14px;
+  line-height: 1.5;
+}
+.video-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 @media (max-width: 760px) {
   .video-editor .btn .label,
-  .video-keep {
+  .video-hint {
     display: none;
   }
 }

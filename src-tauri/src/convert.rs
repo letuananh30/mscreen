@@ -5,8 +5,8 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde::Serialize;
@@ -690,12 +690,21 @@ pub fn segments_graph(segments: &[(u64, u64)], audio: bool) -> String {
 }
 
 /// Keeps the given parts of a video, in order, and drops the rest. Re-encoded, so every cut lands on
-/// the exact frame rather than the nearest keyframe.
-pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], output: &Path, cancel: &AtomicBool) -> Result<()> {
+/// the exact frame rather than the nearest keyframe. `on_share` hears how much of the new video is
+/// written (0.0-1.0).
+pub fn keep_segments(
+    ffmpeg: &Path,
+    input: &Path,
+    segments: &[(u64, u64)],
+    output: &Path,
+    on_share: &dyn Fn(f64),
+    cancel: &AtomicBool,
+) -> Result<()> {
     let segments = normalize_segments(segments);
     if segments.is_empty() {
         return Err("Nothing would be left of the video".into());
     }
+    let total_ms: u64 = segments.iter().map(|(a, b)| b - a).sum();
     let audio = has_audio(ffmpeg, input);
     let mut cmd = command(ffmpeg);
     cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"])
@@ -704,9 +713,10 @@ pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], outpu
         .args(if audio { &["-map", "[a]"][..] } else { &[][..] })
         .args(H264)
         .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"])
+        .args(["-progress", "pipe:1", "-nostats"])
         .arg(output)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
     crate::jobs::tie_to_app(&child);
@@ -719,6 +729,20 @@ pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], outpu
         }
         buf
     });
+    // Read on its own thread too, so the loop below keeps polling the cancel flag between reports.
+    let written_us = Arc::new(AtomicU64::new(0));
+    let stdout_pipe = child.stdout.take();
+    let reader = Arc::clone(&written_us);
+    thread::spawn(move || {
+        let Some(pipe) = stdout_pipe else { return };
+        for line in BufReader::new(pipe).lines().map_while(std::io::Result::ok) {
+            let us = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="));
+            if let Some(us) = us.and_then(|v| v.trim().parse::<u64>().ok()) {
+                reader.store(us, Ordering::SeqCst);
+            }
+        }
+    });
+    let report = || on_share((written_us.load(Ordering::SeqCst) as f64 / 1000.0 / total_ms as f64).clamp(0.0, 1.0));
     let bail = |mut child: std::process::Child, error: String| {
         let _ = child.kill();
         let _ = child.wait();
@@ -731,12 +755,16 @@ pub fn keep_segments(ffmpeg: &Path, input: &Path, segments: &[(u64, u64)], outpu
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(std::time::Duration::from_millis(150)),
+            Ok(None) => {
+                report();
+                thread::sleep(std::time::Duration::from_millis(150));
+            }
             Err(e) => return bail(child, format!("FFmpeg did not finish: {e}")),
         }
     };
     let stderr = stderr.join().unwrap_or_default();
     if status.success() && output.is_file() {
+        on_share(1.0);
         return Ok(());
     }
     let _ = fs::remove_file(output);
@@ -847,11 +875,15 @@ mod tests {
 
         // Keep 0-0.5 s and 1.5-3 s: the middle second is cut out.
         let cut = tmp.path().join("cut.mp4");
-        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], &cut, &AtomicBool::new(false)).unwrap();
+        let shares = Mutex::new(Vec::new());
+        let on_share = |s: f64| shares.lock().unwrap().push(s);
+        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], &cut, &on_share, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1900..2150).contains(&ms), "cut to {ms} ms");
         assert!(has_audio(&ffmpeg, &cut));
-        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], &cut, &AtomicBool::new(false)).is_err());
+        let shares = shares.into_inner().unwrap();
+        assert!(shares.windows(2).all(|w| w[0] <= w[1]) && shares.last() == Some(&1.0), "{shares:?}");
+        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], &cut, &|_| {}, &AtomicBool::new(false)).is_err());
 
         // A silent video is cut without an audio branch in the graph.
         let silent = tmp.path().join("silent.mp4");
@@ -862,7 +894,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(ok.success() && !has_audio(&ffmpeg, &silent));
-        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], &cut, &AtomicBool::new(false)).unwrap();
+        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], &cut, &|_| {}, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1100..1300).contains(&ms), "silent cut to {ms} ms");
     }

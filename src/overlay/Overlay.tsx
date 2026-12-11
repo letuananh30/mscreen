@@ -11,6 +11,11 @@ interface Pt {
 }
 
 const DRAG_THRESHOLD = 4;
+/** A press that moves more than this is not a click; one that also ends under MIN_AREA is a slip, ignored. */
+const CLICK_SLOP = 1;
+const MIN_AREA = 8;
+/** The backend refuses a smaller recording; the overlay says so first and stays up. */
+const MIN_RECORD = 16;
 /** The mouse rests this long on a window before the overlay looks for a scrollable area under it. */
 const SCROLL_LOOKUP_MS = 150;
 
@@ -45,6 +50,10 @@ export function Overlay() {
   const [progress, setProgress] = useState<ScrollProgress | null>(null);
   /** The running scrolling capture turns the wheel under the mouse: the mouse has to stay still. */
   const [byWheel, setByWheel] = useState(false);
+  /** An area released too small to record: it stays outlined, with the reason, until the next press. */
+  const [refused, setRefused] = useState<Rect | null>(null);
+  /** The sound a recording will take, from the settings; null when none. */
+  const [sound, setSound] = useState<string | null>(null);
   const lookup = useRef(0);
   const finished = useRef(false);
   /** A selection made before the screens were grabbed; it is sent once they are. */
@@ -61,6 +70,7 @@ export function Overlay() {
         setScrollable(null);
         setProgress(null);
         setByWheel(false);
+        setRefused(null);
       }
       sessionRef.current = next;
       setSession(next);
@@ -108,6 +118,20 @@ export function Overlay() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Fetched after the first paint, so the overlay shows as fast as before; the hint gains the line when it comes.
+  const record = !!session?.record;
+  const sessionId = session?.id;
+  useEffect(() => {
+    if (!record) return setSound(null);
+    let live = true;
+    api.getSettings().then((s) => {
+      const on = [s.recordMicrophone && "Microphone on", s.recordSystemAudio && "Computer sound on"].filter(Boolean);
+      if (live) setSound(on.length ? on.join(" · ") : null);
+    }, () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [record, sessionId]);
 
   // Over a window, look for a scrollable area under the mouse once it rests; screenshots only.
   const offerScroll = !!session?.ready && !!session.frozen && !session.record && !session.scrolling && !cleared;
@@ -140,8 +164,10 @@ export function Overlay() {
   const windowAt = (p: Pt): OverlayWindow | undefined => session.windows.find((w) => inside(w, p));
 
   const moved = (a: Pt, c: Pt) => Math.abs(a.x - c.x) >= DRAG_THRESHOLD || Math.abs(a.y - c.y) >= DRAG_THRESHOLD;
+  const slipped = (a: Pt, c: Pt) => Math.abs(a.x - c.x) > CLICK_SLOP || Math.abs(a.y - c.y) > CLICK_SLOP;
   const dragging = !!(dragStart && cursor && moved(dragStart, cursor));
-  const hovered = !dragStart && cursor ? windowAt(toDesk(cursor)) : undefined;
+  const hovered = !dragStart && !refused && cursor ? windowAt(toDesk(cursor)) : undefined;
+  const tooSmall = (r: Rect) => session.record && (Math.round(r.width) < MIN_RECORD || Math.round(r.height) < MIN_RECORD);
 
   /** A drag, or the window under the mouse, cut to the monitor it is on: what the capture will hold. */
   let sel: Rect | null = null;
@@ -150,6 +176,8 @@ export function Overlay() {
     const c = toDesk(cursor);
     const m = session.monitors[monitorAt(a)];
     sel = m ? intersect(normRect(a.x, a.y, c.x, c.y), m) : null;
+  } else if (refused && !dragStart) {
+    sel = refused;
   } else if (hovered && cursor) {
     const m = session.monitors[monitorAt(toDesk(cursor))];
     sel = m ? intersect(hovered, m) : null;
@@ -158,21 +186,29 @@ export function Overlay() {
 
   const onMouseUp = (e: React.MouseEvent) => {
     if (e.button !== 0 || !dragStart) return;
+    const up = { x: e.clientX, y: e.clientY };
     const start = toDesk(dragStart);
-    const end = toDesk({ x: e.clientX, y: e.clientY });
+    const end = toDesk(up);
     setDragStart(null);
     const monitor = monitorAt(start);
     const m = session.monitors[monitor];
     if (!m) return;
     let result: OverlayResult | null = null;
-    if (moved(dragStart, { x: e.clientX, y: e.clientY })) {
+    if (moved(dragStart, up)) {
       const rect = intersect(normRect(start.x, start.y, end.x, end.y), m);
-      const under = rect && windowAt({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      if (rect) result = { monitor, rect, kind: "region", windowTitle: under?.title ?? null, appName: under?.app || null };
+      if (!rect) return;
+      if (tooSmall(rect)) return setRefused(rect);
+      if (rect.width < MIN_AREA || rect.height < MIN_AREA) return;
+      const under = windowAt({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+      result = { monitor, rect, kind: "region", windowTitle: under?.title ?? null, appName: under?.app || null };
+    } else if (slipped(dragStart, up)) {
+      // A hand that slipped while pressing: neither an area nor a click on the window under it.
+      return;
     } else if (session.ready) {
       // A click picks the window under it, or the whole monitor; the window list comes with the screens.
       const w = windowAt(start);
       const rect = w ? intersect(w, m) : m;
+      if (rect && tooSmall(rect)) return setRefused(rect);
       if (rect) {
         result = w
           ? { monitor, rect, kind: "window", windowTitle: w.title, appName: w.app || null }
@@ -200,7 +236,7 @@ export function Overlay() {
         {hint && (
           <div className="overlay-hint" style={{ left: hint.x + hint.width / 2, top: hint.y + 16 }}>
             {progress
-              ? `Capturing as it scrolls · ${progress.frames} ${progress.frames === 1 ? "frame" : "frames"} · ${progress.length} px · ${byWheel ? "Keep the mouse still · " : ""}Esc to stop`
+              ? `Capturing as it scrolls · ${progress.frames} ${progress.frames === 1 ? "frame" : "frames"} · ${progress.length} px · ${byWheel ? "Keep the mouse still · " : ""}Esc to stop here and keep it`
               : "Finding the scrolling area…"}
           </div>
         )}
@@ -226,11 +262,12 @@ export function Overlay() {
 
   return (
     <div
-      className="overlay"
+      className={session.record ? "overlay record" : "overlay"}
       onMouseDown={(e) => {
         if (e.button === 2) return finish(null);
         if (e.button !== 0) return;
         const p = { x: e.clientX, y: e.clientY };
+        setRefused(null);
         setDragStart(p);
         setCursor(p);
       }}
@@ -256,8 +293,13 @@ export function Overlay() {
       {selCss ? (
         <div className="overlay-sel" style={{ left: selCss.x, top: selCss.y, width: selCss.width, height: selCss.height }}>
           <span className="overlay-size" style={{ top: selCss.y > 28 ? -26 : 4 }}>
+            {session.record && <b className="overlay-rec">REC</b>}
             {Math.round(sel!.width)} × {Math.round(sel!.height)}
-            {hovered && !dragging ? ` · ${hovered.title}` : ""}
+            {tooSmall(sel!)
+              ? ` · Too small to record (min ${MIN_RECORD} px)`
+              : hovered && !dragging
+                ? ` · Click: this window · ${hovered.title}`
+                : ""}
           </span>
         </div>
       ) : (
@@ -268,12 +310,12 @@ export function Overlay() {
           <div className="overlay-scroll-actions" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
             {scrollArea.vertical && (
               <button onClick={() => startScroll(false)} title="Capture the whole area, scrolling it from top to bottom">
-                <ArrowDown size={14} /> Scroll capture
+                <ArrowDown size={14} /> Scroll capture down
               </button>
             )}
             {scrollArea.horizontal && (
               <button onClick={() => startScroll(true)} title="Capture the whole area, scrolling it from left to right">
-                <ArrowRight size={14} /> Scroll capture
+                <ArrowRight size={14} /> Scroll capture across
               </button>
             )}
           </div>
@@ -285,15 +327,21 @@ export function Overlay() {
           <div className="cross-v" style={{ left: cursor.x }} />
         </>
       )}
-      {hint && !dragging && (
+      {/* While dragging, only a recording keeps its hint: what is about to be recorded, sound included. */}
+      {hint && (!dragging || session.record) && (
         <div className="overlay-hint" style={{ left: hint.x + hint.width / 2, top: hint.y + 16 }}>
-          {session.record
-            ? "Drag the area to record · Click a window · Esc to cancel"
-            : "Drag to capture an area · Click a window · Esc to cancel"}
-          <span className="overlay-target">
-            {session.copyOnly ? "Copies to the clipboard, saves to " : "Saves to "}
-            <b>{session.ticket ?? "Inbox"}</b>
-          </span>
+          {dragging
+            ? "Record area"
+            : session.record
+              ? "Drag the area to record · Click a window · Esc to cancel"
+              : "Drag to capture an area · Click a window · Esc to cancel"}
+          {session.record && sound && <span className="overlay-target">{sound}</span>}
+          {!dragging && (
+            <span className="overlay-target">
+              {session.copyOnly ? "Copies to the clipboard, saves to " : "Saves to "}
+              <b>{session.ticket ?? "Inbox"}</b>
+            </span>
+          )}
         </div>
       )}
     </div>

@@ -32,6 +32,19 @@
   pointer-events: none;
 }
 
+/* Picking an area to record: the danger colour tells it from a screenshot at a glance. */
+.overlay.record .overlay-sel {
+  outline-color: var(--danger);
+}
+.overlay-rec {
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--danger-fill);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 /* The area a scrolling capture is grabbing: the page scrolls inside it, on the live screen. */
 .overlay-sel.scrolling {
   outline: 2px solid var(--accent);
@@ -40,8 +53,10 @@
 /* A scrollable area under the mouse, and the buttons that capture all of it. */
 .overlay-scroll {
   position: absolute;
-  outline: 1px dashed rgba(255, 255, 255, 0.85);
+  /* White dashes on a dark line: one of the two shows on any page. */
+  outline: 1px dashed #fff;
   outline-offset: -1px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.8);
   pointer-events: none;
 }
 .overlay-scroll-actions {
@@ -61,8 +76,8 @@
   padding: 0 12px;
   border: none;
   border-radius: 15px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
@@ -86,10 +101,12 @@
   white-space: nowrap;
 }
 
+/* A light line between dark edges: visible on a dimmed white page and on a black one. */
 .cross-h,
 .cross-v {
   position: absolute;
-  background: rgba(79, 140, 255, 0.7);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
   pointer-events: none;
 }
 .cross-h {
@@ -110,6 +127,7 @@
   border-radius: var(--radius);
   background: rgba(0, 0, 0, 0.78);
   color: #fff;
+  white-space: nowrap;
   pointer-events: none;
 }
 .overlay-target {

@@ -15,6 +15,7 @@
 }
 
 .rec-dot {
+  flex: none;
   width: 10px;
   height: 10px;
   border-radius: 50%;
@@ -33,30 +34,42 @@
 }
 
 .rec-time {
+  flex: none;
   min-width: 44px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 /* The number the user acts on: stop before the tracker refuses the file. */
 .rec-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
   min-width: 52px;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
+  white-space: nowrap;
   color: var(--muted);
+}
+.rec-size.near {
+  color: var(--text);
 }
 .rec-size.over {
   color: var(--warn-text);
   font-weight: 600;
 }
 
+/* On is a filled chip in the accent colour, off a slashed icon: told apart without colour too. */
 .rec-src {
   display: inline-flex;
+  flex: none;
+  padding: 3px;
+  border-radius: 4px;
   color: var(--muted);
-  opacity: 0.6;
 }
 .rec-src.on {
-  color: var(--text);
-  opacity: 1;
+  background: var(--accent-weak);
+  color: var(--accent);
 }
 .rec-ticket {
   max-width: 120px;
@@ -71,19 +84,20 @@
 }
 .rec-warn {
   display: inline-flex;
+  flex: none;
   color: var(--warn);
 }
 
 .btn.rec-stop {
   height: 28px;
   padding: 0 10px;
-  background: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
   color: var(--on-accent);
 }
 .btn.rec-stop:hover:not(:disabled) {
   filter: brightness(1.1);
-  border-color: var(--danger);
+  border-color: var(--danger-fill);
 }
 
 .rec-frame {

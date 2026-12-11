@@ -1,9 +1,9 @@
 import type Konva from "konva";
 import { useMemo, useState } from "react";
 import { Arrow, Circle, Ellipse, Group, Image as KImage, Label, Line, Rect, Tag, Text } from "react-konva";
-import type { PixelateShape, Shape } from "../types";
+import type { HighlightShape, PixelateShape, RedactShape, Shape } from "../types";
 import { contrastText, translateShape } from "./geometry";
-import { pixelateRegion } from "./pixelate";
+import { averageLuma, pixelateRegion } from "./pixelate";
 
 export const TEXT_FONT = "Segoe UI";
 export const TEXT_WEIGHT = "600";
@@ -21,6 +21,8 @@ interface Props {
   interactive: boolean;
   hidden: boolean;
   zoom: number;
+  /** The redactions, which a pixelate box must not sample. */
+  redacts: RedactShape[];
   onSelect(id: string): void;
   onChange(next: Shape): void;
   onEditText(id: string): void;
@@ -30,7 +32,8 @@ interface Props {
 
 type KEvent = Konva.KonvaEventObject<Event>;
 
-export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect, onChange, onEditText, onSnapDrag }: Props) {
+export function ShapeNode(props: Props) {
+  const { shape: s, image, interactive, hidden, zoom, redacts, onSelect, onChange, onEditText, onSnapDrag } = props;
   /** Box shapes snap while dragged. Ellipses are positioned by their centre, the others by their corner. */
   const snapOnDrag = (e: KEvent, centred = false) => {
     if (!onSnapDrag || !("width" in s)) return;
@@ -154,17 +157,12 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
       );
     case "highlight":
       return (
-        <Rect
-          {...common}
-          x={s.x}
-          y={s.y}
-          width={s.width}
-          height={s.height}
-          fill={s.fill}
-          opacity={0.45}
-          globalCompositeOperation="multiply"
-          onDragMove={(e) => snapOnDrag(e)}
-          onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
+        <HighlightNode
+          shape={s}
+          image={image}
+          common={common}
+          onSnap={(e) => snapOnDrag(e)}
+          onChange={onChange}
           onTransformEnd={boxTransformEnd}
         />
       );
@@ -187,6 +185,7 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
         <PixelateNode
           shape={s}
           image={image}
+          redacts={redacts}
           common={common}
           onSnap={(e) => snapOnDrag(e)}
           onChange={onChange}
@@ -256,8 +255,8 @@ export function ShapeNode({ shape: s, image, interactive, hidden, zoom, onSelect
   }
 }
 
-interface PixelateProps {
-  shape: PixelateShape;
+interface BoxNodeProps<T> {
+  shape: T;
   image: HTMLImageElement;
   common: Record<string, unknown>;
   onChange(next: Shape): void;
@@ -265,14 +264,43 @@ interface PixelateProps {
   onSnap(e: KEvent): void;
 }
 
+/** Below this average luma, multiply would darken dark content into nothing, so the highlight lightens it instead. */
+const DARK_LUMA = 0.4;
+
+/** A highlighter: darkens light content and lightens dark content, so it shows on both and hides neither. */
+function HighlightNode({ shape: s, image, common, onChange, onTransformEnd, onSnap }: BoxNodeProps<HighlightShape>) {
+  const blend = useMemo(
+    () => (averageLuma(image, { x: s.x, y: s.y, width: s.width, height: s.height }) < DARK_LUMA ? "screen" : "multiply"),
+    [image, s.x, s.y, s.width, s.height],
+  );
+  return (
+    <Rect
+      {...common}
+      x={s.x}
+      y={s.y}
+      width={s.width}
+      height={s.height}
+      fill={s.fill}
+      opacity={0.45}
+      globalCompositeOperation={blend}
+      onDragMove={onSnap}
+      onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
+      onTransformEnd={onTransformEnd}
+    />
+  );
+}
+
 /** Recomputes its blocks while dragging so the area under the box stays hidden. */
-function PixelateNode({ shape: s, image, common, onChange, onTransformEnd, onSnap }: PixelateProps) {
+function PixelateNode(props: BoxNodeProps<PixelateShape> & { redacts: RedactShape[] }) {
+  const { shape: s, image, redacts, common, onChange, onTransformEnd, onSnap } = props;
   const [live, setLive] = useState<{ x: number; y: number } | null>(null);
   const x = live?.x ?? s.x;
   const y = live?.y ?? s.y;
+  // Blocks are averages: one that straddles a redaction's edge would carry some of what it hides.
+  const coversKey = JSON.stringify(redacts.map((r) => [r.x, r.y, r.width, r.height, r.fill]));
   const canvas = useMemo(
-    () => pixelateRegion(image, { x, y, width: s.width, height: s.height }, s.pixelSize),
-    [image, x, y, s.width, s.height, s.pixelSize],
+    () => pixelateRegion(image, { x, y, width: s.width, height: s.height }, s.pixelSize, redacts),
+    [image, x, y, s.width, s.height, s.pixelSize, coversKey],
   );
   return (
     <KImage

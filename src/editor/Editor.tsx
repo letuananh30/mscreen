@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
 import { isTextEntry } from "../lib/dom";
 import { useNotices } from "../lib/notices";
+import { ProblemNotice, reasonOf, useProblem } from "../lib/Problem";
 import { useRevealWhen } from "../lib/reveal";
 import type { LoadedCapture, Rect, Shape, ToolId } from "../types";
 import { EditorStage, zoomAround, type DocState, type View } from "./EditorStage";
@@ -17,6 +18,7 @@ import "./editor.css";
 type SaveState = "saved" | "dirty" | "saving" | "error";
 
 const SAVE_RETRY_MS = 3000;
+const SAVE_FAILED = "Could not save your changes";
 
 const SAVE_LABEL: Record<SaveState, string> = {
   saved: "Saved",
@@ -64,8 +66,10 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const [spaceDown, setSpaceDown] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [toast, setToast] = useState<string | null>(null);
-  /** The caption as typed; it goes into the history (and the file) when the field loses focus. */
+  const { problem, setProblem, fail } = useProblem();
+  /** The caption as typed: autosaved like any edit, and one undo step when the field loses focus. */
   const [captionDraft, setCaptionDraft] = useState("");
+  const captionCancelled = useRef(false);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
@@ -79,6 +83,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const saveTimer = useRef<number | undefined>(undefined);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   const saveFailing = useRef(false);
+  const saveError = useRef("");
   const toastTimer = useRef<number | undefined>(undefined);
 
   const imgW = image?.naturalWidth ?? 0;
@@ -88,8 +93,8 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const selected = doc.shapes.find((s) => s.id === selectedId);
 
   // Save and export run from timers and event listeners, so they read the latest state through this ref.
-  const latest = useRef({ cap, doc, bounds });
-  latest.current = { cap, doc, bounds };
+  const latest = useRef({ cap, doc, bounds, caption: captionDraft.trim() });
+  latest.current = { cap, doc, bounds, caption: captionDraft.trim() };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -102,27 +107,37 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     const stage = stageRef.current;
     const layer = contentRef.current;
     if (!stage || !layer) throw new Error("Editor is not ready");
-    const { doc: d, bounds: b } = latest.current;
+    const { doc: d, bounds: b, caption } = latest.current;
     const canvas = renderLayer(stage, layer, roundRect(b));
-    return canvasToPng(d.captionOnImage ? withCaption(canvas, d.caption) : canvas);
+    return canvasToPng(d.captionOnImage ? withCaption(canvas, caption) : canvas);
   };
 
   const doSave = () => {
     saveChain.current = saveChain.current.then(async () => {
-      const { cap: c, doc: d } = latest.current;
+      const { cap: c, doc: d, caption } = latest.current;
       if (!dirty.current || !c) return;
       dirty.current = false;
       setSaveState("saving");
       try {
         const png = await exportCurrent();
-        const doc = { ...c.doc, shapes: d.shapes, crop: d.crop, caption: d.caption, captionOnImage: d.captionOnImage };
+        const doc = { ...c.doc, shapes: d.shapes, crop: d.crop, caption, captionOnImage: d.captionOnImage };
         await api.saveCapture(c.path, doc, png);
+        if (saveFailing.current) setProblem((p) => (p?.title === SAVE_FAILED ? null : p));
         saveFailing.current = false;
         setSaveState(dirty.current ? "dirty" : "saved");
       } catch (e) {
         dirty.current = true;
         setSaveState("error");
-        if (!saveFailing.current) showToast(`Save failed, retrying: ${e}`);
+        saveError.current = reasonOf(e);
+        // Shown once per failing streak and kept until closed; the status bar keeps saying it after that.
+        if (!saveFailing.current) {
+          setProblem({
+            title: SAVE_FAILED,
+            detail: saveError.current,
+            next: "mscreen keeps trying every few seconds. Keep this window open until the status says Saved.",
+            retry: () => void flush(),
+          });
+        }
         saveFailing.current = true;
         // A file locked by another program is usually released soon; keep trying until it saves.
         window.clearTimeout(saveTimer.current);
@@ -135,6 +150,39 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const flush = () => {
     window.clearTimeout(saveTimer.current);
     return doSave();
+  };
+
+  const scheduleSave = () => {
+    dirty.current = true;
+    setSaveState("dirty");
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(doSave, 600);
+  };
+
+  /**
+   * Saves before the editor lets go of this capture; true when everything is saved. Otherwise the work
+   * stays open with a problem that offers to try again or to `leave` without the unsaved changes.
+   */
+  const saveBeforeLeaving = async (again: () => void, discardLabel: string, leave: () => void) => {
+    await flush();
+    // An edit made while that save ran is still unsaved.
+    if (dirty.current && !saveFailing.current) await flush();
+    if (!dirty.current) return true;
+    setProblem({
+      title: SAVE_FAILED,
+      detail: saveError.current,
+      retry: again,
+      other: {
+        label: discardLabel,
+        run: () => {
+          window.clearTimeout(saveTimer.current);
+          dirty.current = false;
+          saveFailing.current = false;
+          leave();
+        },
+      },
+    });
+    return false;
   };
 
   // Load (or switch to) a capture.
@@ -183,17 +231,13 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   useEffect(() => {
     if (hist.version === seenVersion.current) return;
     seenVersion.current = hist.version;
-    dirty.current = true;
-    setSaveState("dirty");
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(doSave, 600);
+    scheduleSave();
   });
 
   // The backend asks an open editor to switch images instead of opening a second window.
   const openRef = useRef(async (_p: string) => {});
   openRef.current = async (p: string) => {
-    await flush();
-    setPath(p);
+    if (await saveBeforeLeaving(() => void openRef.current(p), "Open without saving", () => setPath(p))) setPath(p);
   };
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -217,22 +261,30 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     };
   }, []);
 
-  // Saves, brings the library forward and closes the editor (closing saves again, a no-op once clean).
-  const backToLibrary = async () => {
-    await flush();
-    await api.showLibrary();
-    if (isTauri) await getCurrentWindow().close();
+  const closeUnsaved = () => {
+    if (isTauri) void getCurrentWindow().destroy();
   };
 
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
+  // Saves, brings the library forward and closes the editor (closing saves again, a no-op once clean).
+  const backToLibrary = async () => {
+    const leave = async () => {
+      await api.showLibrary();
+      if (isTauri) await getCurrentWindow().close();
+    };
+    const discard = () => void api.showLibrary().then(closeUnsaved);
+    if (await saveBeforeLeaving(() => void backToLibrary(), "Close without saving", discard)) await leave();
+  };
+
+  const leaveRef = useRef(saveBeforeLeaving);
+  leaveRef.current = saveBeforeLeaving;
   useEffect(() => {
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
     let gone = false;
+    const again = () => void getCurrentWindow().close();
     void getCurrentWindow()
-      .onCloseRequested(async () => {
-        await flushRef.current();
+      .onCloseRequested(async (event) => {
+        if (!(await leaveRef.current(again, "Close without saving", closeUnsaved))) event.preventDefault();
       })
       .then((u) => (gone ? u() : (unlisten = u)));
     return () => {
@@ -305,7 +357,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
       showToast("Copied to clipboard");
       void flush();
     } catch (e) {
-      showToast(`Copy failed: ${e}`);
+      fail("Copy", () => void copy())(e);
     }
   };
 
@@ -357,8 +409,20 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   };
 
   const commitCaption = () => {
+    if (captionCancelled.current) {
+      captionCancelled.current = false;
+      return;
+    }
     const caption = captionDraft.trim();
     hist.commit((d) => (d.caption === caption ? d : { ...d, caption }));
+  };
+
+  // Esc puts back the caption as it was before this edit; the typing was already autosaved, so save again.
+  const cancelCaption = () => {
+    captionCancelled.current = true;
+    if (captionDraft === doc.caption) return;
+    setCaptionDraft(doc.caption);
+    scheduleSave();
   };
 
   // Undo and redo can change the caption under the field.
@@ -372,9 +436,15 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   // Re-attached every render so the handlers always see current state.
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
-      if (isTextEntry(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      if (mod && key === "s") {
+        e.preventDefault();
+        void flush();
+        return;
+      }
+      if (isTextEntry(e.target)) return;
+      if (e.key === "Escape" && problem) return setProblem(null);
       if (e.key === " ") {
         e.preventDefault();
         setSpaceDown(true);
@@ -385,7 +455,6 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
           z: e.shiftKey ? hist.redo : hist.undo,
           y: hist.redo,
           c: () => void copy(),
-          s: () => void flush(),
           "0": () => zoom("fit"),
           "1": () => zoom("actual"),
           "=": () => zoom("in"),
@@ -469,23 +538,37 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         ) : (
           <div className="placeholder">{loadError ?? (path ? "Loading" : "No image selected")}</div>
         )}
-        {image && cap && doc.captionOnImage && doc.caption && !cropDraft && (
-          <CaptionPreview caption={doc.caption} bounds={bounds} view={view} />
+        {image && cap && doc.captionOnImage && captionDraft.trim() && !cropDraft && (
+          <CaptionPreview caption={captionDraft.trim()} bounds={bounds} view={view} />
         )}
-        {toast && <div className="toast">{toast}</div>}
+        <div className="notices">
+          {problem && <ProblemNotice problem={problem} onClose={() => setProblem(null)} />}
+          {toast && (
+            <div className="toast" role="status">
+              {toast}
+            </div>
+          )}
+        </div>
       </div>
       {cap && (
         <div className="caption-bar">
           <input
+            type="text"
             className="caption-input"
             value={captionDraft}
             placeholder="Caption: what this screenshot shows (saved in the file)"
-            onChange={(e) => setCaptionDraft(e.target.value)}
+            title="Enter keeps the caption, Esc puts back what was there"
+            onChange={(e) => {
+              setCaptionDraft(e.target.value);
+              scheduleSave();
+            }}
             onBlur={commitCaption}
             onKeyDown={(e) => {
+              // An IME (Vietnamese Telex, for one) takes Enter and Esc to finish a word; they are not ours then.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") {
-                setCaptionDraft(doc.caption);
+                cancelCaption();
                 e.currentTarget.blur();
               }
             }}

@@ -1,9 +1,11 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FolderOpen, Images, Pause, Play, RotateCcw, Scissors, Undo2 } from "lucide-react";
+import { FolderOpen, Images, Pause, Play, RotateCcw, Save, Scissors, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
-import { isTextEntry } from "../lib/dom";
+import { useDialogFocus } from "../lib/dialog";
+import { isOnButton, isTextEntry } from "../lib/dom";
 import { useNotices } from "../lib/notices";
+import { ProblemNotice, reasonOf, useProblem } from "../lib/Problem";
 import { useRevealWhen } from "../lib/reveal";
 import "./video.css";
 
@@ -48,11 +50,27 @@ export function keptRanges(removed: Range[], duration: number): Range[] {
   return kept.filter(([a, b]) => b - a > 0.001);
 }
 
+function megabytes(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 type Drag =
   | { kind: "scrub" }
   | { kind: "pending"; anchor: number; x: number }
   | { kind: "select"; anchor: number }
   | { kind: "edge"; edge: 0 | 1 };
+
+/** Where the window goes when the user leaves the open video. */
+type Leave = { kind: "library" } | { kind: "open"; path: string } | { kind: "close" };
+
+/** The edited copy just saved, and what it was made from, so the cut can still be adjusted. */
+interface Saved {
+  original: string;
+  cuts: Range[];
+  copy: string;
+  size: number | null;
+  limitMb: number;
+}
 
 /** Plays a screen recording and saves a copy with any parts cut out. */
 export function VideoEditor({ initialPath }: { initialPath: string | null }) {
@@ -72,6 +90,20 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const [videoSize, setVideoSize] = useState<[number, number]>([0, 0]);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { problem, setProblem, fail } = useProblem();
+  /** Percent of the edited copy written, while saving. */
+  const [progress, setProgress] = useState<number | null>(null);
+  /** Leaving was asked for while cuts are unsaved: the question is on screen. */
+  const [asking, setAsking] = useState<Leave | null>(null);
+  const askRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(askRef, !!asking);
+  /** Where to go once the save underway has finished. */
+  const afterSave = useRef<Leave | null>(null);
+  /** The user has answered: the window may close without asking again. */
+  const leaveAnswered = useRef(false);
+  const [saved, setSaved] = useState<Saved | null>(null);
+  /** Cuts to put back on the next video opened: the original's, when going back to it. */
+  const restoreCuts = useRef<Range[] | null>(null);
   /** The first frame is decoded: the window can be shown without a blank flash. */
   const [frameReady, setFrameReady] = useState(false);
   useRevealWhen(frameReady || !!error || !path);
@@ -85,10 +117,41 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   useNotices(showToast);
 
   // The backend asks an open player to switch videos instead of opening a second window.
+  const leaveRef = useRef<(to: Leave) => boolean>(() => false);
+  const pathRef = useRef(path);
+  pathRef.current = path;
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let gone = false;
-    void api.on<string>("video-open", (p) => setPath(p)).then((u) => (gone ? u() : (unlisten = u)));
+    const onOpen = (p: string) => p !== pathRef.current && leaveRef.current({ kind: "open", path: p });
+    void api.on<string>("video-open", onOpen).then((u) => (gone ? u() : (unlisten = u)));
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void api
+      .on<number>("cut-progress", (p) => setProgress((prev) => (prev === null ? null : Math.max(prev, p))))
+      .then((u) => (gone ? u() : (unlisten = u)));
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void getCurrentWindow()
+      .onCloseRequested((e) => {
+        if (!leaveAnswered.current && leaveRef.current({ kind: "close" })) e.preventDefault();
+      })
+      .then((u) => (gone ? u() : (unlisten = u)));
     return () => {
       gone = true;
       unlisten?.();
@@ -100,12 +163,14 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let gone = false;
-    const onRenamed = ({ from, to }: Renamed) =>
+    const onRenamed = ({ from, to }: Renamed) => {
+      setSaved((s) => s && { ...s, copy: s.copy === from ? to : s.copy, original: s.original === from ? to : s.original });
       setPath((p) => {
         if (p !== from) return p;
         renamed.current = true;
         return to;
       });
+    };
     void api.on<Renamed>("capture-renamed", onRenamed).then((u) => (gone ? u() : (unlisten = u)));
     return () => {
       gone = true;
@@ -124,7 +189,8 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     setDuration(0);
     setTime(0);
     setPlaying(false);
-    setRemoved([]);
+    setRemoved(restoreCuts.current ?? []);
+    restoreCuts.current = null;
     setHistory([]);
     setSel(null);
     setError(null);
@@ -236,33 +302,94 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     setSel(null);
   };
 
+  const go = async (to: Leave) => {
+    if (to.kind === "open") return setPath(to.path);
+    videoRef.current?.pause();
+    if (to.kind === "library") await api.showLibrary();
+    leaveAnswered.current = true;
+    if (isTauri) await getCurrentWindow().close();
+  };
+
   const save = async () => {
-    if (!path || removed.length === 0 || saving) return;
+    if (!path || removed.length === 0 || saving || duration === 0) return;
+    const source = path;
+    const cuts = removed;
     setSaving(true);
+    setProgress(0);
+    setProblem(null);
     videoRef.current?.pause();
     try {
       const keep = kept.map(([a, b]) => [Math.round(a * 1000), Math.round(b * 1000)] as [number, number]);
-      const next = await api.cutVideo(path, keep);
+      const next = await api.cutVideo(source, keep);
       showToast(`Saved ${fileName(next)}; the original is kept`);
+      const then = afterSave.current;
+      afterSave.current = null;
+      if (then) return void go(then);
+      setSaved({ original: source, cuts, copy: next, size: null, limitMb: 0 });
       setPath(next);
+      void Promise.all([api.listLibrary(), api.getSettings()])
+        .then(([listing, settings]) => {
+          const size = listing.items.find((i) => i.path === next)?.size ?? null;
+          setSaved((s) => (s?.copy === next ? { ...s, size, limitMb: settings.attachmentLimitMb } : s));
+        })
+        .catch(() => {});
     } catch (e) {
-      showToast(String(e).includes("Cancelled") ? "Save stopped; the original is untouched" : `Saving failed: ${e}`);
+      // Leaving waited for the save; with the cuts still unsaved, the next attempt asks again.
+      afterSave.current = null;
+      if (reasonOf(e).includes("Cancelled")) showToast("Save stopped; the original is untouched");
+      else fail("Saving the edited copy", () => void saveRef.current())(e);
     } finally {
       setSaving(false);
+      setProgress(null);
     }
   };
 
-  const backToLibrary = async () => {
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  /** Asks first when cuts are unsaved; returns whether leaving is held back for now. */
+  const leave = (to: Leave): boolean => {
+    if (saving) {
+      afterSave.current = to;
+      if (to.kind === "close") showToast("The window closes once the edited copy is saved");
+      return true;
+    }
+    if (removed.length === 0) {
+      if (to.kind !== "close") void go(to);
+      return false;
+    }
     videoRef.current?.pause();
-    await api.showLibrary();
-    if (isTauri) await getCurrentWindow().close();
+    setAsking(to);
+    return true;
+  };
+  leaveRef.current = leave;
+
+  const answer = (choice: "save" | "discard" | "stay") => {
+    const to = asking;
+    setAsking(null);
+    if (!to || choice === "stay") return;
+    if (choice === "discard") return void go(to);
+    afterSave.current = to;
+    void save();
+  };
+
+  const backToOriginal = () => {
+    if (!saved) return;
+    restoreCuts.current = saved.cuts;
+    setSaved(null);
+    setPath(saved.original);
   };
 
   // Space play/pause · ←/→ one frame (Shift: one second) · Delete cut the selection · Ctrl+Z undo ·
   // I/O start or end the selection at the playhead · Esc clear the selection · Ctrl+S save.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (asking) {
+        if (e.key === "Escape") setAsking(null);
+        return;
+      }
       if (isTextEntry(e.target)) return;
+      if ((e.key === " " || e.key === "Enter") && isOnButton(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       const big = e.shiftKey ? 1 : STEP;
       if (e.key === " ") {
@@ -271,7 +398,10 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
       } else if (e.key === "ArrowLeft") seek(time - big);
       else if (e.key === "ArrowRight") seek(time + big);
       else if (e.key === "Delete" || e.key === "Backspace") cutSelection();
-      else if (e.key === "Escape") setSel(null);
+      else if (e.key === "Escape") {
+        if (problem) setProblem(null);
+        else setSel(null);
+      }
       else if (!mod && e.key === "0") setActualSize((a) => !a);
       else if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -352,7 +482,12 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   return (
     <div className="video-editor">
       <div className="video-toolbar">
-        <button className="btn" onClick={() => void backToLibrary()} title="Go back to the library">
+        <button
+          className="btn"
+          onClick={() => leave({ kind: "library" })}
+          disabled={saving}
+          title="Go back to the library"
+        >
           <Images size={16} />
           <span className="label">Library</span>
         </button>
@@ -372,18 +507,13 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         <button className="icon-btn" onClick={() => void api.reveal(path)} title="Show in folder">
           <FolderOpen size={18} />
         </button>
-        {saving && (
-          <button className="btn" onClick={() => void api.cancelJob("cut")} title="Stop saving; the original is untouched">
-            Cancel
-          </button>
-        )}
         <button
           className="btn primary"
-          disabled={removed.length === 0 || saving}
+          disabled={removed.length === 0 || saving || duration === 0}
           onClick={() => void save()}
           title="Save the recording without the cut parts, as a new file (Ctrl+S)"
         >
-          <Scissors size={16} />
+          <Save size={16} />
           <span className="label">{saving ? "Saving" : "Save edited copy"}</span>
         </button>
       </div>
@@ -441,11 +571,27 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           <button className="icon-btn" onClick={undo} disabled={history.length === 0} title="Undo (Ctrl+Z)">
             <Undo2 size={16} />
           </button>
-          <span className="video-keep muted">
-            {removed.length
-              ? `Keeping ${stamp(keptLength)} of ${stamp(duration)} · ${removed.length} ${removed.length === 1 ? "cut" : "cuts"}`
-              : "Drag on the timeline to select a part to cut · ←/→ steps a frame · I and O set the edges"}
-          </span>
+          {removed.length > 0 ? (
+            <span className="video-keep muted">
+              Keeping {stamp(keptLength)} of {stamp(duration)} · {removed.length} {removed.length === 1 ? "cut" : "cuts"}
+            </span>
+          ) : saved?.copy === path ? (
+            <>
+              <span className="video-keep muted">Edited copy{saved.size !== null && ` · ${megabytes(saved.size)}`}</span>
+              {saved.size !== null && saved.limitMb > 0 && saved.size > saved.limitMb * 1024 * 1024 && (
+                <span className="video-over" title={`The tracker takes files up to ${saved.limitMb} MB`}>
+                  <TriangleAlert size={14} /> Over {saved.limitMb} MB
+                </span>
+              )}
+              <button className="btn" onClick={backToOriginal} title="Open the original again, with the same cuts marked">
+                Back to the original
+              </button>
+            </>
+          ) : (
+            <span className="video-keep video-hint muted">
+              Drag on the timeline to select a part to cut · ←/→ steps a frame · I and O set the edges
+            </span>
+          )}
         </div>
 
         <div className="timeline-wrap" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)}>
@@ -470,7 +616,49 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         </div>
       </div>
 
-      {toast && <div className="toast">{toast}</div>}
+      {asking && (
+        <div className="video-dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setAsking(null)}>
+          <div className="video-dialog" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-text" ref={askRef}>
+            <h2 id="leave-title">Save the cuts as an edited copy?</h2>
+            <p id="leave-text">
+              {removed.length} {removed.length === 1 ? "cut is" : "cuts are"} marked but not saved. The original recording
+              stays as it is either way.
+            </p>
+            <div className="video-dialog-foot">
+              <button className="btn" onClick={() => answer("stay")} title="Esc">
+                Keep editing
+              </button>
+              <button className="btn danger" onClick={() => answer("discard")}>
+                Discard cuts
+              </button>
+              <button className="btn primary" onClick={() => answer("save")}>
+                <Save size={14} /> Save edited copy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="notices">
+        {problem && <ProblemNotice problem={problem} onClose={() => setProblem(null)} />}
+        {saving && (
+          <div className="toast" role="status">
+            Saving the edited copy
+            <button className="btn toast-cancel" onClick={() => void api.cancelJob("cut")} title="Stop saving; the original is untouched">
+              Cancel
+            </button>
+            {progress !== null && (
+              <>
+                <span className="toast-pct">{progress}%</span>
+                <div className="toast-bar" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+                  <div style={{ width: `${progress}%` }} />
+                </div>
+              </>
+            )}
+          </div>
+        )}
+        {toast && <div className="toast">{toast}</div>}
+      </div>
     </div>
   );
 }

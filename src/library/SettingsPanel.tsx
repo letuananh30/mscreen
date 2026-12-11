@@ -1,6 +1,8 @@
 import { FileOutput, Keyboard, SlidersHorizontal, Video, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { useDialogFocus } from "../lib/dialog";
+import { ProblemNotice, useProblem } from "../lib/Problem";
 import type { HotkeyStatus, Settings, ThemePref } from "../types";
 
 const PRESETS = [
@@ -24,17 +26,34 @@ export function prettyHotkey(v: string): string {
 }
 
 const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);
+/** Keys no app types with, so they may be a hotkey on their own. */
+const LONE_KEY = /^(F([1-9]|1\d|2[0-4])|PrintScreen)$/;
 
-function HotkeyField({ value, onChange }: { value: string; onChange(v: string): void }) {
+function HotkeyField({
+  label,
+  value,
+  onChange,
+  note,
+}: {
+  label: string;
+  value: string;
+  onChange(v: string): void;
+  /** Why this hotkey is not working, or will not. */
+  note?: string | null;
+}) {
   const [recording, setRecordingState] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const recordingRef = useRef(false);
+  const noteId = useId();
   const options = PRESETS.includes(value) ? PRESETS : [value, ...PRESETS];
+  const shown = refused ?? note;
 
   // While recording, the app's own hotkeys are released; otherwise pressing PrtScn would start a capture.
   const setRecording = (on: boolean) => {
     if (recordingRef.current === on) return;
     recordingRef.current = on;
     setRecordingState(on);
+    setRefused(null);
     void api.setHotkeysPaused(on);
   };
   useEffect(
@@ -45,9 +64,17 @@ function HotkeyField({ value, onChange }: { value: string; onChange(v: string): 
   );
 
   const record = (e: React.KeyboardEvent) => {
+    const mod = e.ctrlKey || e.altKey || e.metaKey;
+    if (e.key === "Tab" && !mod) return setRecording(false);
+    // Marked as handled, so the panel's own Escape does not close it as well.
     e.preventDefault();
     if (e.key === "Escape") return setRecording(false);
     if (MODIFIER_KEYS.has(e.key)) return;
+    // A hotkey is taken from every app: a plain or shifted letter could no longer be typed anywhere.
+    if (!mod && !LONE_KEY.test(e.code)) {
+      const typed = `${e.shiftKey ? "Shift + " : ""}${prettyHotkey(e.code)}`;
+      return setRefused(`“${typed}” would stop working for typing: add Ctrl or Alt`);
+    }
     const parts: string[] = [];
     if (e.ctrlKey) parts.push("Ctrl");
     if (e.altKey) parts.push("Alt");
@@ -59,30 +86,54 @@ function HotkeyField({ value, onChange }: { value: string; onChange(v: string): 
   };
 
   return (
-    <div className="hotkey-field">
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.map((p) => (
-          <option key={p} value={p}>
-            {prettyHotkey(p)}
-          </option>
-        ))}
-      </select>
-      <button
-        className="btn"
-        onClick={() => setRecording(true)}
-        onBlur={() => setRecording(false)}
-        onKeyDown={recording ? record : undefined}
-        onKeyUp={recording ? (e) => e.code === "PrintScreen" && record(e) : undefined}
-      >
-        {recording ? "Press the keys" : "Set key"}
-      </button>
-    </div>
+    <>
+      <label className="field">
+        <span>{label}</span>
+        <span className="hotkey-field">
+          <select value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={shown ? noteId : undefined}>
+            {options.map((p) => (
+              <option key={p} value={p}>
+                {prettyHotkey(p)}
+              </option>
+            ))}
+          </select>
+          <button
+            className="btn"
+            aria-describedby={shown ? noteId : undefined}
+            onClick={() => setRecording(true)}
+            onBlur={() => setRecording(false)}
+            onKeyDown={recording ? record : undefined}
+            onKeyUp={recording ? (e) => e.code === "PrintScreen" && record(e) : undefined}
+          >
+            {recording ? "Press the keys" : "Set key"}
+          </button>
+        </span>
+      </label>
+      {shown && (
+        <p className="hint error" id={noteId} role={refused ? "alert" : undefined}>
+          {shown}
+        </p>
+      )}
+    </>
   );
 }
 
-type Tab = "general" | "hotkeys" | "recording" | "export";
+const HOTKEYS = [
+  { key: "hotkeyRegion", status: "region", label: "Capture area" },
+  { key: "hotkeyRegionCopy", status: "regionCopy", label: "Capture area to clipboard" },
+  { key: "hotkeyFullscreen", status: "fullscreen", label: "Capture screen" },
+  { key: "hotkeyRecord", status: "record", label: "Record area" },
+] as const;
 
-const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
+/** Another action that has the same key in the draft; the backend refuses it too, but only after Save. */
+function sharedWith(draft: Settings, key: (typeof HOTKEYS)[number]["key"]): string | null {
+  const other = HOTKEYS.find((h) => h.key !== key && draft[h.key].toLowerCase() === draft[key].toLowerCase());
+  return other ? `${other.label} uses this key too` : null;
+}
+
+export type SettingsTab = "general" | "hotkeys" | "recording" | "export";
+
+const TABS: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "hotkeys", label: "Hotkeys", icon: Keyboard },
   { id: "recording", label: "Recording", icon: Video },
@@ -91,74 +142,147 @@ const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
 
 interface Props {
   settings: Settings;
+  /** The tab it opens on. */
+  initialTab?: SettingsTab;
+  /** Hotkeys that failed already, shown at their fields from the start. */
+  hotkeyStatus?: HotkeyStatus | null;
   onClose(): void;
   onSaved(s: Settings, status: HotkeyStatus): void;
 }
 
-export function SettingsPanel({ settings, onClose, onSaved }: Props) {
+const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record);
+
+export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus = null, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState(settings);
-  const [tab, setTab] = useState<Tab>("general");
+  // What is stored, to tell whether closing would throw changes away.
+  const [stored, setStored] = useState(settings);
+  const [savedOnce, setSavedOnce] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [moveExisting, setMoveExisting] = useState(true);
   const rootChanged = draft.libraryRoot.trim() !== settings.libraryRoot;
-  const [status, setStatus] = useState<HotkeyStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<HotkeyStatus | null>(hasErrors(hotkeyStatus) ? hotkeyStatus : null);
+  const { problem, setProblem, fail } = useProblem();
+  const [saving, setSaving] = useState<"save" | "move" | null>(null);
+  const [askDiscard, setAskDiscard] = useState(false);
   const [microphones, setMicrophones] = useState<string[]>([]);
+  const ref = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLElement>(null);
+  const backTo = useRef<HTMLElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const ids = useId();
+  useDialogFocus(ref);
   useEffect(() => {
     api.listMicrophones().then(setMicrophones, () => undefined);
   }, []);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const hotkeyErrors = !!(status?.region || status?.regionCopy || status?.fullscreen || status?.record);
+  const hotkeyErrors = hasErrors(status);
+  const changed = JSON.stringify(draft) !== JSON.stringify(stored);
+
+  const close = () => {
+    if (saving) return;
+    if (!changed) return onClose();
+    backTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setAskDiscard(true);
+  };
+  const keepEditing = () => setAskDiscard(false);
+  useEffect(() => {
+    if (askDiscard) return;
+    const to = backTo.current;
+    backTo.current = null;
+    // Cancel itself was swapped out for the question, so a new Cancel takes the focus back.
+    if (to?.isConnected) to.focus();
+    else if (to) cancelRef.current?.focus();
+  }, [askDiscard]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      // A control that used the key (the hotkey recorder) marks it handled.
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (askDiscard) keepEditing();
+      else if (problem) setProblem(null);
+      else close();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  });
 
   const save = async () => {
-    setSaving(true);
-    setError(null);
+    const move = rootChanged && moveExisting;
+    setSaving(move ? "move" : "save");
+    setProblem(null);
+    setAskDiscard(false);
     try {
-      const saved = await api.saveSettings(draft, rootChanged && moveExisting);
+      // The ticket is not set here: one picked elsewhere while the panel was open must survive the save.
+      const saved = await api.saveSettings({ ...draft, activeTicket: settings.activeTicket }, move);
       const st = await api.hotkeyStatus();
       onSaved(saved, st);
-      if (st.region || st.regionCopy || st.fullscreen || st.record) {
+      if (hasErrors(st)) {
+        setDraft(saved);
+        setStored(saved);
+        setSavedOnce(true);
         setStatus(st);
         setTab("hotkeys");
       } else onClose();
     } catch (e) {
-      setError(String(e));
+      fail("Saving the settings", () => void saveLatest.current())(e);
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   };
+  // Try again saves what the panel shows then, not the draft that failed.
+  const saveLatest = useRef(save);
+  saveLatest.current = save;
 
   const browse = async () => {
     const folder = await api.pickFolder(draft.libraryRoot);
     if (folder) set("libraryRoot", folder);
   };
 
+  const onTabKey = (e: React.KeyboardEvent, i: number) => {
+    const to =
+      e.key === "ArrowDown" ? (i + 1) % TABS.length
+      : e.key === "ArrowUp" ? (i - 1 + TABS.length) % TABS.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? TABS.length - 1
+      : null;
+    if (to === null) return;
+    e.preventDefault();
+    setTab(TABS[to].id);
+    tabsRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+  };
+
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal settings" role="dialog" aria-label="Settings">
+    <div
+      className="modal-backdrop"
+      ref={ref}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        // Keeps the focus where it is, or on Keep editing once that shows.
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="modal settings" role="dialog" aria-label="Settings" aria-busy={!!saving}>
         <div className="modal-head">
           <h2>Settings</h2>
-          <button className="icon-btn" onClick={onClose} title="Close">
+          <button className="icon-btn" onClick={close} disabled={!!saving} title="Close">
             <X size={18} />
           </button>
         </div>
 
         <div className="settings-body">
-          <nav className="settings-tabs" role="tablist" aria-orientation="vertical">
-            {TABS.map((t) => (
+          <nav className="settings-tabs" role="tablist" aria-orientation="vertical" ref={tabsRef}>
+            {TABS.map((t, i) => (
               <button
                 key={t.id}
                 role="tab"
+                id={`${ids}-tab-${t.id}`}
                 className="nav-item"
                 aria-selected={tab === t.id}
-                aria-current={tab === t.id}
+                aria-controls={`${ids}-page`}
+                tabIndex={tab === t.id ? 0 : -1}
                 onClick={() => setTab(t.id)}
+                onKeyDown={(e) => onTabKey(e, i)}
               >
                 <t.icon size={16} /> {t.label}
                 {t.id === "hotkeys" && hotkeyErrors && <span className="tab-alert" title="A hotkey could not be set" />}
@@ -166,13 +290,20 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
             ))}
           </nav>
 
-          <div className="settings-page" role="tabpanel">
+          <div className="settings-page" role="tabpanel" id={`${ids}-page`} aria-labelledby={`${ids}-tab-${tab}`}>
             {tab === "general" && (
               <>
                 <section>
-                  <h3>Library folder</h3>
+                  <h3>
+                    <label htmlFor={`${ids}-root`}>Library folder</label>
+                  </h3>
                   <div className="row">
-                    <input type="text" value={draft.libraryRoot} onChange={(e) => set("libraryRoot", e.target.value)} />
+                    <input
+                      type="text"
+                      id={`${ids}-root`}
+                      value={draft.libraryRoot}
+                      onChange={(e) => set("libraryRoot", e.target.value)}
+                    />
                     <button className="btn" onClick={() => void browse()}>
                       Browse
                     </button>
@@ -183,7 +314,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                       Move my existing captures to the new folder
                     </label>
                   ) : (
-                    <p className="hint">Each ticket is a sub-folder. Captures without a ticket go to “_inbox”.</p>
+                    <p className="hint">Each ticket is a sub-folder. Captures without a ticket go to the Inbox.</p>
                   )}
                 </section>
 
@@ -208,7 +339,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                       {draft.quickPanel && (
                         <select
                           aria-label="How long the quick panel stays"
-                          title="Counted from the capture, paused while the mouse is over the panel"
+                          title="Counted from the capture; once the mouse goes over the panel, it stays until closed"
                           value={draft.quickPanelSeconds}
                           onChange={(e) => set("quickPanelSeconds", Number(e.target.value))}
                         >
@@ -263,27 +394,19 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
 
             {tab === "hotkeys" && (
               <section>
-                <label className="field">
-                  <span>Capture an area</span>
-                  <HotkeyField value={draft.hotkeyRegion} onChange={(v) => set("hotkeyRegion", v)} />
-                </label>
-                {status?.region && <p className="hint error">{status.region}</p>}
-                <label className="field">
-                  <span>Capture an area to the clipboard</span>
-                  <HotkeyField value={draft.hotkeyRegionCopy} onChange={(v) => set("hotkeyRegionCopy", v)} />
-                </label>
-                {status?.regionCopy && <p className="hint error">{status.regionCopy}</p>}
-                <p className="hint">Saves to the library too, but skips the editor: paste it straight into the ticket.</p>
-                <label className="field">
-                  <span>Capture the whole screen</span>
-                  <HotkeyField value={draft.hotkeyFullscreen} onChange={(v) => set("hotkeyFullscreen", v)} />
-                </label>
-                {status?.fullscreen && <p className="hint error">{status.fullscreen}</p>}
-                <label className="field">
-                  <span>Record an area</span>
-                  <HotkeyField value={draft.hotkeyRecord} onChange={(v) => set("hotkeyRecord", v)} />
-                </label>
-                {status?.record && <p className="hint error">{status.record}</p>}
+                {HOTKEYS.map((h) => (
+                  <Fragment key={h.key}>
+                    <HotkeyField
+                      label={h.label}
+                      value={draft[h.key]}
+                      onChange={(v) => set(h.key, v)}
+                      note={sharedWith(draft, h.key) ?? status?.[h.status]}
+                    />
+                    {h.key === "hotkeyRegionCopy" && (
+                      <p className="hint">Saves to the library too, but skips the editor: paste it straight into the ticket.</p>
+                    )}
+                  </Fragment>
+                ))}
                 <label className="check">
                   <input
                     type="checkbox"
@@ -293,9 +416,9 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                   Win+Shift+S captures an area with mscreen instead of Snipping Tool
                 </label>
                 <p className="hint">
-                  Turn this on when the screenshot key opens Snipping Tool anyway: keyboard software such as Logi
-                  Options+ turns that key into Win+Shift+S. If PrtScn does nothing, Windows may be using it for Snipping
-                  Tool: Settings → Accessibility → Keyboard → turn off “Use the Print screen key to open screen capture”.
+                  Turn this on if the screenshot key still opens Snipping Tool (software such as Logi Options+ sends
+                  Win+Shift+S); if PrtScn does nothing, turn off Windows Settings → Accessibility → Keyboard → “Use the
+                  Print screen key to open screen capture”.
                 </p>
               </section>
             )}
@@ -310,20 +433,20 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                   />
                   Record computer sound
                 </label>
-                <div className="field">
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={draft.recordMicrophone}
-                      onChange={(e) => set("recordMicrophone", e.target.checked)}
-                    />
-                    Record the microphone
-                  </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={draft.recordMicrophone}
+                    onChange={(e) => set("recordMicrophone", e.target.checked)}
+                  />
+                  Record the microphone
+                </label>
+                <label className="field">
+                  <span>Microphone</span>
                   <select
                     value={draft.microphoneName ?? ""}
                     disabled={!draft.recordMicrophone}
                     onChange={(e) => set("microphoneName", e.target.value || null)}
-                    title="Which microphone"
                   >
                     <option value="">Windows default</option>
                     {draft.microphoneName && !microphones.includes(draft.microphoneName) && (
@@ -335,7 +458,7 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                       </option>
                     ))}
                   </select>
-                </div>
+                </label>
                 <label className="field">
                   <span>Countdown before recording</span>
                   <select value={draft.recordCountdown} onChange={(e) => set("recordCountdown", Number(e.target.value))}>
@@ -380,9 +503,9 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
                   </span>
                 </label>
                 <p className="hint">
-                  For JPEG, WebP, AVIF and WebM it is the encoder's quality. MP4, MKV and MOV keep about that share of
-                  the recording's size (85% gives a file about 85% as big), at the same size and frame rate; at 100%
-                  they keep the recording as it is. PNG, BMP, TIFF and WebP lossless always keep every pixel.
+                  JPEG, WebP, AVIF and WebM use it as the encoder's quality; MP4, MKV and MOV keep about that share of
+                  the file size at the same resolution and frame rate (100% keeps the recording as it is); PNG, BMP,
+                  TIFF and lossless WebP keep every pixel.
                 </p>
                 <label className="field">
                   <span>Attachment limit of the tracker</span>
@@ -405,14 +528,38 @@ export function SettingsPanel({ settings, onClose, onSaved }: Props) {
           </div>
         </div>
 
+        {problem && (
+          <div className="notices">
+            <ProblemNotice problem={problem} onClose={() => setProblem(null)} />
+          </div>
+        )}
         <div className="modal-foot">
-          {error && <p className="hint error foot-error">{error}</p>}
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={saving} onClick={() => void save()}>
-            {saving ? "Saving" : "Save"}
-          </button>
+          {askDiscard ? (
+            // Keyed, so these are new buttons and Keep editing takes the focus rather than reusing Cancel's.
+            <Fragment key="ask">
+              <p className="foot-note">Discard changes?</p>
+              <button className="btn" autoFocus onClick={keepEditing}>
+                Keep editing
+              </button>
+              <button className="btn danger" onClick={onClose}>
+                Discard
+              </button>
+            </Fragment>
+          ) : (
+            <Fragment key="edit">
+              {saving === "move" && (
+                <p className="foot-note" role="status">
+                  Moving the library…
+                </p>
+              )}
+              <button className="btn" ref={cancelRef} onClick={close} disabled={!!saving}>
+                {savedOnce && !changed ? "Close" : "Cancel"}
+              </button>
+              <button className="btn primary" disabled={!!saving} onClick={() => void save()}>
+                {saving ? "Saving" : "Save"}
+              </button>
+            </Fragment>
+          )}
         </div>
       </div>
     </div>

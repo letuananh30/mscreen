@@ -1,5 +1,8 @@
 import {
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Ellipsis,
   ExternalLink,
   FileOutput,
   Folder,
@@ -26,14 +29,16 @@ import {
 } from "lucide-react";
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
-import { isTextEntry } from "../lib/dom";
+import { useDialogFocus } from "../lib/dialog";
+import { isOnButton, isTextEntry } from "../lib/dom";
 import { fold } from "../lib/fold";
 import { useNotices } from "../lib/notices";
+import { ProblemNotice, reasonOf, useProblem } from "../lib/Problem";
 import { sanitizeTicket } from "../lib/ticket";
 import { clock } from "../recorder/RecorderBar";
 import type { ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { prettyHotkey, SettingsPanel } from "./SettingsPanel";
+import { prettyHotkey, SettingsPanel, type SettingsTab } from "./SettingsPanel";
 import { TicketPicker } from "./TicketPicker";
 import "./library.css";
 
@@ -170,6 +175,66 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+function captureMatches(it: LibraryItem, q: string): boolean {
+  return fold(`${it.name} ${it.ticket ?? "inbox"} ${it.windowTitle ?? ""} ${it.caption ?? ""}`).includes(q);
+}
+
+function exportMatches(x: ExportItem, q: string): boolean {
+  return fold(`${x.name} ${x.folder ? folderLabel(x.folder) : ""} ${x.format}`).includes(q);
+}
+
+/** The Details view sorts by any of its columns; the other views always show the newest first. */
+interface Sort {
+  id: Column["id"];
+  desc: boolean;
+}
+const NEWEST_FIRST: Sort = { id: "modified", desc: true };
+
+function captureSortKey(it: LibraryItem, id: Column["id"]): string | number {
+  switch (id) {
+    case "name":
+      return it.name;
+    case "type":
+      return it.kind;
+    case "where":
+      return it.ticket ?? "Inbox";
+    case "window":
+      return it.windowTitle ?? "";
+    case "size":
+      return it.size;
+    case "modified":
+      return it.modifiedMs;
+  }
+}
+
+function exportSortKey(x: ExportItem, id: Column["id"]): string | number {
+  switch (id) {
+    case "name":
+      return x.name;
+    case "type":
+      return x.format;
+    case "where":
+      return x.folder ? folderLabel(x.folder) : "Exports";
+    case "window":
+      return "";
+    case "size":
+      return x.size;
+    case "modified":
+      return x.modifiedMs;
+  }
+}
+
+const NAME_ORDER = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function sortBy<T>(list: T[], key: (x: T) => string | number, desc: boolean): T[] {
+  return [...list].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    const order = typeof ka === "number" && typeof kb === "number" ? ka - kb : NAME_ORDER.compare(String(ka), String(kb));
+    return desc ? -order : order;
+  });
+}
+
 
 export function dayLabel(ms: number): string {
   const d = new Date(ms);
@@ -188,6 +253,26 @@ export function timeLabel(ms: number): string {
 /** A caption says best what a capture shows; then a name the user gave it; then the window it came from. */
 export function captureTitle(it: LibraryItem): string {
   return it.caption ?? (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
+}
+
+/** The backdrop of a small dialog: the focus moves into it, Tab stays in it, and goes back to the opener after. */
+function DialogBackdrop({ onClose, children }: { onClose(): void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Taken while rendering: by the time an effect runs, autoFocus inside has already moved the focus.
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  useDialogFocus(ref);
+  useEffect(() => {
+    const box = ref.current;
+    return () => {
+      // Only once the dialog is really gone: Strict Mode runs this while it is still on screen.
+      if (!box?.isConnected && opener?.isConnected) opener.focus();
+    };
+  }, [opener]);
+  return (
+    <div className="modal-backdrop" ref={ref} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      {children}
+    </div>
+  );
 }
 
 export function useEvent<T>(event: Parameters<typeof api.on>[0], cb: (payload: T) => void) {
@@ -221,24 +306,39 @@ export function Library() {
       // Storage can be unavailable; the view still changes until the library reloads.
     }
   };
+  const [sort, setSort] = useState<Sort>(NEWEST_FIRST);
+  const sorting = view === "details" ? sort : NEWEST_FIRST;
+  /** Day headings only make sense while the order is by time. */
+  const byDay = sorting.id === "modified";
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<string[]>([]);
   // The card a Shift+click range starts from.
   const anchor = useRef<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /** The open menu of the selection: all of it on a right-click, one part of it under a button of the title row. */
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    flipFrom?: number;
+    part: "all" | "export" | "move";
+    focus?: boolean;
+  } | null>(null);
+  /** The picture a Details row shows larger while the mouse is on its small one. */
+  const [preview, setPreview] = useState<{ src: string; left: number; top: number } | null>(null);
   const [ticketMenu, setTicketMenu] = useState<{ x: number; y: number; name: string } | null>(null);
   /** The ticket waiting for the user to confirm its deletion. */
   const [confirmTicket, setConfirmTicket] = useState<string | null>(null);
   /** Captures or exported files waiting for the user to confirm their deletion. */
   const [pendingDelete, setPendingDelete] = useState<{ paths: string[]; dontAsk: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const running = useRef(false);
   /** The job the busy toast's Cancel button stops, when it can be stopped. */
   const [busyKind, setBusyKind] = useState<"export" | "compress" | null>(null);
   /** Percent done of the export under way; null when none is. */
   const [progress, setProgress] = useState<number | null>(null);
   /** The capture or exported file being renamed: its name without the extension, which stays. */
   const [renaming, setRenaming] = useState<{ path: string; original: string; name: string; ext: string } | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  /** The Settings tab it is open on; null when closed. */
+  const [showSettings, setShowSettings] = useState<SettingsTab | null>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -249,24 +349,25 @@ export function Library() {
     toastTimer.current = window.setTimeout(() => setToast(null), msg.length > 60 ? 4000 : 2200);
   };
 
-  const fail = (what: string) => (e: unknown) => showToast(`${what} failed: ${e}`);
+  const { problem, setProblem, fail } = useProblem();
   useNotices(showToast);
   const limitMb = settings?.attachmentLimitMb ?? 0;
   const overLimit = (size: number) => (limitMb > 0 && size > limitMb * 1024 * 1024 ? `Over ${limitMb} MB` : undefined);
 
-  const refresh = useCallback(async () => {
+  const refresh: () => Promise<void> = useCallback(async () => {
     try {
       const [lib, exp] = await Promise.all([api.listLibrary(), api.listExports()]);
       setListing(lib);
       setExports(exp);
     } catch (e) {
-      showToast(`Could not read the library: ${e}`);
+      setProblem({ title: "Could not read the library", detail: reasonOf(e), retry: () => void refresh() });
     }
   }, []);
+  const loadSettings = (): void => void api.getSettings().then(setSettings, fail("Loading settings", loadSettings));
 
   useEffect(() => {
     void refresh();
-    api.getSettings().then(setSettings, fail("Loading settings"));
+    loadSettings();
     api.hotkeyStatus().then(setHotkeys, () => undefined);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
@@ -288,25 +389,27 @@ export function Library() {
     });
   });
   useEvent<Settings>("settings-changed", (s) => setSettings(s));
-  useEvent("open-settings", () => setShowSettings(true));
+  useEvent("open-settings", () => setShowSettings("general"));
   const [recording, setRecording] = useState(false);
   useEffect(() => {
     api.recordingStatus().then((s) => setRecording(s.active), () => undefined);
   }, []);
   useEvent<boolean>("recording-changed", (on) => setRecording(on));
   useEvent<number>("export-progress", (p) => setProgress((prev) => (prev === null ? null : Math.max(prev, p))));
+  // A row that goes away under the mouse never reports the mouse leaving it.
+  useEffect(() => setPreview(null), [view, scope, listing, exports]);
 
   const { items, tickets } = listing;
   const inboxCount = useMemo(() => items.filter((i) => i.ticket === null).length, [items]);
 
+  const needle = fold(query.trim());
   const visible = useMemo(() => {
-    const q = fold(query.trim());
-    return items.filter((it) => {
+    const list = items.filter((it) => {
       if (scope !== ALL && (scope === INBOX ? it.ticket !== null : it.ticket !== scope)) return false;
-      if (!q) return true;
-      return fold(`${it.name} ${it.ticket ?? "inbox"} ${it.windowTitle ?? ""} ${it.caption ?? ""}`).includes(q);
+      return !needle || captureMatches(it, needle);
     });
-  }, [items, scope, query]);
+    return sorting === NEWEST_FIRST ? list : sortBy(list, (it) => captureSortKey(it, sorting.id), sorting.desc);
+  }, [items, scope, needle, sorting]);
 
   const inExports = scope === EXPORTS || scope.startsWith(`${EXPORTS}/`);
   const exportFolder = scope.startsWith(`${EXPORTS}/`) ? scope.slice(EXPORTS.length + 1) : null;
@@ -323,20 +426,29 @@ export function Library() {
     return [...map.values()].sort((a, b) => b.modifiedMs - a.modifiedMs);
   }, [exports]);
   /** The top level of Exports shows its folders; a search there looks inside all of them instead. */
-  const showFolders = scope === EXPORTS && !query.trim();
+  const showFolders = scope === EXPORTS && !needle;
   const visibleExports = useMemo(() => {
-    const q = fold(query.trim());
-    return exports.filter((x) => {
+    const list = exports.filter((x) => {
       if (exportFolder !== null) {
         if (x.folder !== exportFolder) return false;
-      } else if (!q && x.folder !== null) {
+      } else if (!needle && x.folder !== null) {
         return false;
       }
-      return !q || fold(`${x.name} ${x.folder ? folderLabel(x.folder) : ""} ${x.format}`).includes(q);
+      return !needle || exportMatches(x, needle);
     });
-  }, [exports, query, exportFolder]);
+    return sorting === NEWEST_FIRST ? list : sortBy(list, (x) => exportSortKey(x, sorting.id), sorting.desc);
+  }, [exports, needle, exportFolder, sorting]);
   /** The cards on screen, in order: captures, or the files in the exports folder. */
   const shown: { path: string; modifiedMs: number }[] = inExports ? visibleExports : visible;
+  /** What the search would find outside the scope on screen; counted only when it finds nothing in it. */
+  const elsewhere =
+    !needle || shown.length > 0
+      ? 0
+      : exportFolder !== null
+        ? exports.filter((x) => exportMatches(x, needle)).length
+        : !inExports && scope !== ALL
+          ? items.filter((it) => captureMatches(it, needle)).length
+          : 0;
 
   const selectedPaths = useMemo(() => {
     const set = new Set(selection);
@@ -346,6 +458,7 @@ export function Library() {
     !inExports && selectedPaths.length === 1 ? visible.find((i) => i.path === selectedPaths[0]) : undefined;
   /** What the cards on screen are called, for menus and messages. */
   const itemWord = inExports ? "file" : "capture";
+  const selecting = selectedPaths.length > 0;
 
   const selectOnly = (path: string | null) => {
     setSelection(path ? [path] : []);
@@ -374,7 +487,13 @@ export function Library() {
   const openMenu = (path: string, e: React.MouseEvent) => {
     e.preventDefault();
     if (!selection.includes(path)) selectOnly(path);
-    setMenu({ x: e.clientX, y: e.clientY });
+    setMenu({ x: e.clientX, y: e.clientY, part: "all" });
+  };
+  /** Drops a part of the selection's menu from a button of the title row. */
+  const dropMenu = (part: "all" | "export" | "move") => (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    // A click with no detail came from the keyboard: the menu then takes the focus, so the arrow keys work in it.
+    setMenu({ x: r.left, y: r.bottom + 4, flipFrom: r.right, part, focus: e.detail === 0 });
   };
 
   const setActive = async (ticket: string | null) => {
@@ -382,7 +501,7 @@ export function Library() {
       await api.setActiveTicket(ticket);
       setSettings((s) => (s ? { ...s, activeTicket: ticket } : s));
     } catch (e) {
-      fail("Changing the ticket")(e);
+      fail("Changing the ticket", () => void setActive(ticket))(e);
     }
   };
 
@@ -395,22 +514,27 @@ export function Library() {
       setScope(created);
       await refresh();
     } catch (e) {
-      fail("Creating the ticket")(e);
+      fail("Creating the ticket", () => void createTicket(typed))(e);
     }
   };
 
-  const open = (path: string) => api.openEditor(path).catch(fail("Opening"));
-  const copy = (paths: string[]) => {
+  const open = (path: string): Promise<void> => api.openEditor(path).catch(fail("Opening", () => void open(path)));
+  const copy = (paths: string[]): Promise<void> => {
+    const again = () => void copy(paths);
     // Exports and recordings cannot go on the clipboard as a screenshot: copy the file itself.
     const single = paths.length === 1 && !inExports ? items.find((i) => i.path === paths[0]) : undefined;
     if (single?.kind === "image") {
-      return api.copyFile(paths[0]).then(() => showToast("Copied to clipboard"), fail("Copy"));
+      return api.copyFile(paths[0]).then(() => showToast("Copied to clipboard"), fail("Copy", again));
     }
     return api
       .copyFiles(paths)
-      .then(() => showToast(`Copied ${plural(paths.length, "file")}: paste into a folder, upload box or chat`), fail("Copy"));
+      .then(() => showToast(`Copied ${plural(paths.length, "file")}: paste into a folder, upload box or chat`), fail("Copy", again));
   };
-  const reveal = (paths: string[]) => api.reveal(paths).catch(fail("Show in folder"));
+  const reveal = (paths: string | string[]): Promise<void> =>
+    api.reveal(paths).catch(fail("Show in folder", () => void reveal(paths)));
+  const startCapture = (mode: Parameters<typeof api.startCapture>[0], what: string): void =>
+    void api.startCapture(mode).catch(fail(what, () => startCapture(mode, what)));
+  const stopRecording = (): void => void api.stopRecording().catch(fail("Stop", stopRecording));
 
   const startRename = (path: string) => {
     const [stem, ext] = splitExt(fileOf(path));
@@ -429,7 +553,8 @@ export function Library() {
       showToast(`Renamed to ${fileOf(next)}`);
       await refresh();
     } catch (e) {
-      fail("Rename")(e);
+      // Trying again reopens the field with the name as typed, since the name is what has to change.
+      fail("Rename", () => setRenaming(r))(e);
     }
   };
   /** Delete asks first unless the user turned that off (here with "Don't ask again", or in Settings). */
@@ -447,41 +572,51 @@ export function Library() {
         await api.setConfirmDelete(false);
         setSettings((s) => (s ? { ...s, confirmDelete: false } : s));
       } catch (e) {
-        fail("Saving the setting")(e);
+        fail("Saving the setting", undefined, "Delete will keep asking; turn that off in Settings instead.")(e);
       }
     }
     await removeNow(p.paths);
   };
+  /** Says what a batch did when part of it failed, and offers to try the rest again. */
+  const failSome = (what: string, failed: string[], total: number, error: unknown, retry: () => void) =>
+    setProblem({
+      title: failed.length === total ? `${what} failed` : `${what} failed for ${failed.length} of ${plural(total, itemWord)}`,
+      detail: reasonOf(error),
+      retry,
+    });
   const removeNow = async (paths: string[]) => {
-    let done = 0;
+    const failed: string[] = [];
     let error: unknown = null;
     for (const p of paths) {
       try {
         await api.deleteItem(p);
-        done++;
       } catch (e) {
+        failed.push(p);
         error = e;
       }
     }
+    const done = paths.length - failed.length;
     selectOnly(null);
-    if (error) fail("Delete")(error);
-    else showToast(done === 1 ? "Moved to Recycle Bin" : `${plural(done, itemWord)} moved to Recycle Bin`);
+    if (failed.length) failSome("Delete", failed, paths.length, error, () => void removeNow(failed));
+    if (done > 0) showToast(done === 1 ? "Moved to Recycle Bin" : `${plural(done, itemWord)} moved to Recycle Bin`);
     await refresh();
   };
   const move = async (paths: string[], ticket: string | null) => {
     const moved: string[] = [];
+    const failed: string[] = [];
     let error: unknown = null;
     for (const p of paths) {
       try {
         moved.push(await api.moveItem(p, ticket));
       } catch (e) {
+        failed.push(p);
         error = e;
       }
     }
     setSelection(moved);
     anchor.current = moved[0] ?? null;
-    if (error) fail("Move")(error);
-    else showToast(`Moved ${moved.length === 1 ? "" : `${plural(moved.length, "capture")} `}to ${ticket ?? "Inbox"}`);
+    if (failed.length) failSome("Move", failed, paths.length, error, () => void move(failed, ticket));
+    if (moved.length) showToast(`Moved ${moved.length === 1 ? "" : `${plural(moved.length, "capture")} `}to ${ticket ?? "Inbox"}`);
     await refresh();
   };
 
@@ -494,7 +629,7 @@ export function Library() {
       if (settings?.activeTicket === name) setSettings((s) => (s ? { ...s, activeTicket: null } : s));
       showToast(`Ticket ${name} moved to Recycle Bin`);
     } catch (e) {
-      fail("Deleting the ticket")(e);
+      fail("Deleting the ticket", () => void deleteTicket(name))(e);
     }
     await refresh();
   };
@@ -514,19 +649,22 @@ export function Library() {
 
   /** Runs one long operation at a time, with a message that stays up until it ends. */
   const runBusy = async (message: string, job: () => Promise<void>, cancelKind: "export" | "compress" | null = null) => {
-    if (busy) return;
+    // The ref, not the state: "Try again" on a problem calls in from an older render.
+    if (running.current) return;
+    running.current = true;
     setBusy(message);
     setBusyKind(cancelKind);
     try {
       await job();
     } finally {
+      running.current = false;
       setBusy(null);
       setBusyKind(null);
     }
   };
 
   const exportAs = async (paths: string[], format: ExportFormat) => {
-    if (paths.length === 0 || busy) return;
+    if (paths.length === 0 || running.current) return;
     const label = [...EXPORT_FORMATS, ...videoFormats(settings?.exportQuality ?? 80)].find((f) => f.id === format)?.label ?? format;
     await runBusy(
       `Exporting ${plural(paths.length, "capture")} as ${label}`,
@@ -540,14 +678,16 @@ export function Library() {
           const stopped = report.failed.some((f) => f.error === "Cancelled");
           if (stopped) {
             showToast(`Export stopped: ${plural(report.written.length, "capture")} written`);
-          } else if (report.failed.length) {
-            showToast(`Exported ${report.written.length}, ${report.failed.length} failed: ${report.failed[0].error}`);
           } else {
-            showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
+            if (report.failed.length) {
+              const rest = report.failed.map((f) => f.path);
+              failSome("Export", rest, paths.length, report.failed[0].error, () => void exportAs(rest, format));
+            }
+            if (report.written.length) showToast(`Exported ${plural(report.written.length, "capture")} as ${label} to ${where}`);
           }
           await refresh();
         } catch (e) {
-          fail("Export")(e);
+          fail("Export", () => void exportAs(paths, format))(e);
         } finally {
           setProgress(null);
         }
@@ -564,26 +704,34 @@ export function Library() {
         try {
           const r = await api.compressImages(paths);
           const saved = r.bytesBefore - r.bytesAfter;
-          const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
           if (r.failed.some((f) => f.error === "Cancelled")) {
             showToast(`Compress stopped: ${plural(r.compressed + r.unchanged, "capture")} done`);
-          } else if (saved > 0) {
+            return;
+          }
+          if (r.failed.length) {
+            const rest = r.failed.map((f) => f.path);
+            failSome("Compress", rest, paths.length, r.failed[0].error, () => void compress(rest));
+          }
+          if (saved > 0) {
             const pct = Math.round((saved / r.bytesBefore) * 100);
-            showToast(`Saved ${formatBytes(saved)} (${pct}%) on ${plural(r.compressed, "capture")}, pixels unchanged${failed}`);
+            showToast(`Saved ${formatBytes(saved)} (${pct}%) on ${plural(r.compressed, "capture")}, pixels unchanged`);
           } else if (!r.failed.length) {
             showToast(paths.length === 1 ? "Already as small as it gets" : "Already as small as they get");
-          } else {
-            showToast(`Compress failed: ${r.failed[0].error}`);
           }
         } catch (e) {
-          fail("Compress")(e);
+          fail("Compress", () => void compress(paths))(e);
         }
       },
       "compress",
     );
   };
 
-  const menuEntries = (): MenuEntry[] => {
+  /** What Copy puts on the clipboard, in the words of the menu and of the button's tooltip. */
+  const copyLabel = (n: number) =>
+    n > 1 ? `Copy ${n} files` : inExports || current?.kind === "video" ? "Copy file" : "Copy screenshot";
+
+  /** The menu of the selection, and the two parts of it that the title row's buttons drop on their own. */
+  const selectionMenu = (): Record<"all" | "export" | "move", MenuEntry[]> => {
     const paths = selectedPaths;
     const n = paths.length;
     const rename: MenuEntry = {
@@ -594,8 +742,8 @@ export function Library() {
       onSelect: () => startRename(paths[0]),
     };
     if (inExports) {
-      return [
-        { label: n === 1 ? "Copy file" : `Copy ${n} files`, icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
+      const all: MenuEntry[] = [
+        { label: copyLabel(n), icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
         { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
         rename,
         "separator",
@@ -607,6 +755,7 @@ export function Library() {
           onSelect: () => void remove(paths),
         },
       ];
+      return { all, export: [], move: [] };
     }
     const here = current ? (current.ticket ?? INBOX) : null;
     const destinations = [{ value: INBOX, label: "Inbox" }, ...tickets.map((t) => ({ value: t.name, label: t.name }))];
@@ -614,7 +763,17 @@ export function Library() {
     const videos = chosen.filter((i) => i.kind === "video").length;
     const mixed = videos > 0 && videos < chosen.length;
     const formats = videos > 0 ? videoFormats(settings?.exportQuality ?? 80) : EXPORT_FORMATS;
-    return [
+    const exportTo = formats.flatMap((f, i): MenuEntry[] => [
+      ...(f.rare && !formats[i - 1]?.rare ? (["separator"] as const) : []),
+      { label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) },
+    ]);
+    const moveTo: MenuEntry[] = destinations.map((d) => ({
+      label: d.label,
+      hint: d.value === here ? "current" : undefined,
+      disabled: d.value === here,
+      onSelect: () => void move(paths, d.value === INBOX ? null : d.value),
+    }));
+    const all: MenuEntry[] = [
       {
         label: current?.kind === "video" ? "Open in player" : "Open in editor",
         icon: current?.kind === "video" ? Play : ExternalLink,
@@ -622,12 +781,7 @@ export function Library() {
         disabled: !current,
         onSelect: () => current && void open(current.path),
       },
-      {
-        label: n > 1 ? `Copy ${n} files` : current?.kind === "video" ? "Copy file" : "Copy screenshot",
-        icon: Copy,
-        hint: "Ctrl+C",
-        onSelect: () => void copy(paths),
-      },
+      { label: copyLabel(n), icon: Copy, hint: "Ctrl+C", onSelect: () => void copy(paths) },
       { label: "Show in folder", icon: FolderOpen, onSelect: () => void reveal(paths) },
       rename,
       "separator",
@@ -636,10 +790,7 @@ export function Library() {
         icon: FileOutput,
         hint: mixed ? "screenshots or recordings, not both" : undefined,
         disabled: mixed,
-        submenu: formats.flatMap((f, i): MenuEntry[] => [
-          ...(f.rare && !formats[i - 1]?.rare ? (["separator"] as const) : []),
-          { label: f.label, hint: f.hint, onSelect: () => void exportAs(paths, f.id) },
-        ]),
+        submenu: exportTo,
       },
       {
         label: "Compress (no quality loss)",
@@ -648,16 +799,7 @@ export function Library() {
         disabled: videos > 0,
         onSelect: () => void compress(paths),
       },
-      {
-        label: "Move to",
-        icon: FolderInput,
-        submenu: destinations.map((d) => ({
-          label: d.label,
-          hint: d.value === here ? "current" : undefined,
-          disabled: d.value === here,
-          onSelect: () => void move(paths, d.value === INBOX ? null : d.value),
-        })),
-      },
+      { label: "Move to", icon: FolderInput, submenu: moveTo },
       "separator",
       {
         label: n === 1 ? "Delete" : `Delete ${n} captures`,
@@ -667,6 +809,9 @@ export function Library() {
         onSelect: () => void remove(paths),
       },
     ];
+    // The button cannot grey out with a reason beside it, so its menu gives the reason instead.
+    const exportPart: MenuEntry[] = mixed ? [{ label: "Screenshots or recordings, not both", disabled: true }] : exportTo;
+    return { all, export: exportPart, move: moveTo };
   };
 
   useEffect(() => {
@@ -694,13 +839,15 @@ export function Library() {
         setSelection(shown.map((i) => i.path));
         return;
       }
-      if (e.key === "Escape") return selectOnly(null);
+      if (e.key === "Escape") return problem ? setProblem(null) : selectOnly(null);
       if (e.key === "Delete" && selectedPaths.length) return void remove(selectedPaths);
       if (mod && e.key.toLowerCase() === "c" && selectedPaths.length) {
         e.preventDefault();
         return void copy(selectedPaths);
       }
-      if (e.key === "Enter" && current) void open(current.path);
+      // Enter on a button presses that button; it opens the selection only from a capture or from no control at all.
+      const onOtherButton = isOnButton(e.target) && !(e.target as Element).closest(".card, .row");
+      if (e.key === "Enter" && current && !onOtherButton) void open(current.path);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -713,6 +860,35 @@ export function Library() {
   const hotkeyErrors = [hotkeys?.region, hotkeys?.regionCopy, hotkeys?.fullscreen, hotkeys?.record].filter(Boolean) as string[];
   const scopeTitle =
     scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
+  /** The scope comes first, so a narrow field still says where it looks. */
+  const searchHint = inExports
+    ? exportFolder !== null
+      ? `Search in ${folderLabel(exportFolder)} by name or format`
+      : "Search exports by name, folder or format"
+    : scope === ALL
+      ? "Search all captures by caption, name, ticket or window"
+      : `Search in ${scopeTitle} by caption, name or window`;
+  const typed = query.trim();
+  /** Why nothing is on screen, in the words of the place the user is looking at. */
+  const emptyText = inExports
+    ? exports.length === 0
+      ? "No exports yet. Select captures and choose Export as: the copies land here, in a folder per ticket."
+      : typed
+        ? exportFolder !== null
+          ? `Nothing in ${folderLabel(exportFolder)} matches “${typed}”.`
+          : `No exported file matches “${typed}”.`
+        : "This folder is empty."
+    : items.length === 0
+      ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
+      : typed
+        ? scope === ALL
+          ? `No capture matches “${typed}”.`
+          : `Nothing in ${scope === INBOX ? "the Inbox" : scope} matches “${typed}”.`
+        : scope === INBOX
+          ? "The Inbox is empty."
+          : settings?.activeTicket === scope
+            ? `No captures in ${scope} yet. New captures go here: press ${prettyHotkey(settings.hotkeyRegion)}.`
+            : `No captures in ${scope} yet.`;
   const noun = (n: number) => (n === 1 ? itemWord : `${itemWord}s`);
   const folderCards = showFolders ? exportFolders : [];
   const countLabel =
@@ -749,7 +925,7 @@ export function Library() {
       sub: [title === it.name ? it.windowTitle : it.name, video ? type : null, formatBytes(it.size), over].filter(Boolean).join(" · "),
       chip: scope === ALL ? (it.ticket ?? "Inbox") : null,
       modifiedMs: it.modifiedMs,
-      group: dayLabel(it.modifiedMs),
+      group: byDay ? dayLabel(it.modifiedMs) : "",
       size: it.size,
       cells: { name: it.name, type, where: it.ticket ?? "Inbox", window: it.windowTitle ?? "" },
       open: () => void open(it.path),
@@ -776,7 +952,7 @@ export function Library() {
       sub: [it.format, formatBytes(it.size), overLimit(it.size)].filter(Boolean).join(" · "),
       chip: exportFolder === null ? where : null,
       modifiedMs: it.modifiedMs,
-      group: dayLabel(it.modifiedMs),
+      group: byDay ? dayLabel(it.modifiedMs) : "",
       size: it.size,
       cells: { name: it.name, type: it.format, where, window: "" },
       open: () => void reveal([it.path]),
@@ -812,7 +988,7 @@ export function Library() {
   for (const e of entries) {
     const last = sections[sections.length - 1];
     if (last?.group === e.group) last.entries.push(e);
-    else sections.push({ group: e.group, heading: e.group, entries: [e] });
+    else sections.push({ group: e.group, heading: e.group || null, entries: [e] });
   }
   // Folders alone need no heading; it only sets them apart from the files below.
   if (sections.length === 1 && sections[0].group === FOLDERS_GROUP) sections[0].heading = null;
@@ -842,7 +1018,7 @@ export function Library() {
         ev.preventDefault();
         if (!e.draggable) return;
         const paths = selection.includes(path) ? selection : [path];
-        void api.startDrag(paths).catch(fail("Drag"));
+        void api.startDrag(paths).catch(fail("Drag", undefined, "Drag it again, or copy it with Ctrl+C and paste it."));
       },
       onClick: (ev: React.MouseEvent) => clickCard(path, ev),
       onContextMenu: (ev: React.MouseEvent) => openMenu(path, ev),
@@ -850,8 +1026,17 @@ export function Library() {
       title: e.tooltip,
     };
   };
+  const showPreview = (src: string) => (ev: React.MouseEvent<HTMLElement>) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    // Beside the small picture, and never off the bottom of the window.
+    setPreview({ src, left: r.right + 8, top: Math.max(8, Math.min(r.top - 80, window.innerHeight - 216)) });
+  };
   const thumbTile = (e: Entry, iconSize: number) => (
-    <div className={e.thumbClass ? `thumb ${e.thumbClass}` : "thumb"}>
+    <div
+      className={e.thumbClass ? `thumb ${e.thumbClass}` : "thumb"}
+      onMouseEnter={view === "details" && e.thumb ? showPreview(e.thumb) : undefined}
+      onMouseLeave={view === "details" ? () => setPreview(null) : undefined}
+    >
       {e.thumb ? (
         <img src={e.thumb} loading="lazy" decoding="async" alt="" draggable={false} />
       ) : (
@@ -875,53 +1060,50 @@ export function Library() {
   return (
     <div className="library">
       <header className="lib-header">
-        <button
-          className="btn primary"
-          onClick={() => api.startCapture("region").catch(fail("Capture"))}
-          title="Capture an area"
-        >
-          <Scan size={16} /> Capture area
-          {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyRegion)}</kbd>}
-        </button>
-        <button
-          className="btn"
-          onClick={() => api.startCapture("fullscreen").catch(fail("Capture"))}
-          title="Capture the whole screen under the mouse"
-        >
-          <Monitor size={16} /> Capture screen
-          {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyFullscreen)}</kbd>}
-        </button>
-        {recording ? (
-          <button className="btn rec-stop-btn" onClick={() => api.stopRecording().catch(fail("Stop"))} title="Stop and save the recording">
-            <Square size={12} fill="currentColor" /> Stop recording
+        <div className="lib-header-side">
+          <button className="btn primary" onClick={() => startCapture("region", "Capture")} title="Capture an area">
+            <Scan size={16} /> Capture area
+            {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyRegion)}</kbd>}
           </button>
-        ) : (
+        </div>
+        <div className="lib-header-main">
           <button
             className="btn"
-            onClick={() => api.startCapture("record-region").catch(fail("Record"))}
-            title="Record an area of the screen"
+            onClick={() => startCapture("fullscreen", "Capture")}
+            title="Capture the whole screen under the mouse"
           >
-            <span className="rec-dot-mark" aria-hidden /> Record area
-            {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyRecord)}</kbd>}
+            <Monitor size={16} /> Capture screen
+            {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyFullscreen)}</kbd>}
           </button>
-        )}
-        <input
-          type="search"
-          className="search"
-          placeholder="Search by caption, name, ticket or window"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button className="icon-btn" title="Settings" onClick={() => setShowSettings(true)}>
-          <SettingsIcon size={18} />
-        </button>
+          {recording ? (
+            <button className="btn rec-stop-btn" onClick={stopRecording} title="Stop and save the recording">
+              <Square size={12} fill="currentColor" /> Stop recording
+            </button>
+          ) : (
+            <button className="btn" onClick={() => startCapture("record-region", "Record")} title="Record an area of the screen">
+              <span className="rec-dot-mark" aria-hidden /> Record area
+              {settings && <kbd className="btn-kbd">{prettyHotkey(settings.hotkeyRecord)}</kbd>}
+            </button>
+          )}
+          <input
+            type="search"
+            className="search"
+            aria-label={searchHint}
+            placeholder={searchHint}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button className="icon-btn" title="Settings" onClick={() => setShowSettings("general")}>
+            <SettingsIcon size={18} />
+          </button>
+        </div>
       </header>
 
       {hotkeyErrors.length > 0 && (
         <div className="banner">
           <TriangleAlert size={16} />
           <span>{hotkeyErrors.join(" · ")}</span>
-          <button className="btn" onClick={() => setShowSettings(true)}>
+          <button className="btn" onClick={() => setShowSettings("hotkeys")}>
             Change hotkeys
           </button>
         </div>
@@ -999,7 +1181,7 @@ export function Library() {
         </aside>
 
         <main className="lib-main">
-          <div className="lib-main-head">
+          <div className={selecting ? "lib-main-head selecting" : "lib-main-head"}>
             <h1>
               {exportFolder !== null ? (
                 <>
@@ -1013,50 +1195,84 @@ export function Library() {
                 scopeTitle
               )}
             </h1>
-            <span className="muted">{countLabel}</span>
-            {inExports && exports.length > 0 && exportsDir && (
-              <button className="btn" onClick={() => api.reveal(exportsDir).catch(fail("Show in folder"))}>
-                <FolderOpen size={14} /> Show in Explorer
-              </button>
-            )}
-            {scope !== ALL && scope !== INBOX && !inExports && settings?.activeTicket !== scope && (
-              <button className="btn" onClick={() => void setActive(scope)}>
-                <Pin size={14} /> Capture into this ticket
-              </button>
-            )}
-            <div className="view-switch" role="group" aria-label="View">
-              {VIEWS.map((v) => (
-                <button
-                  key={v.id}
-                  className="icon-btn"
-                  aria-pressed={view === v.id}
-                  aria-label={v.label}
-                  title={v.label}
-                  onClick={() => chooseView(v.id)}
-                >
-                  <v.icon size={16} />
-                </button>
-              ))}
+            <span className={selecting ? "head-count" : "head-count muted"}>
+              {selecting ? `${selectedPaths.length} selected` : countLabel}
+            </span>
+            <div className="head-actions">
+              {selecting ? (
+                <div className="sel-actions" role="toolbar" aria-label={`Selected ${noun(selectedPaths.length)}`}>
+                  <button
+                    className="btn"
+                    title={`${copyLabel(selectedPaths.length)} (Ctrl+C)`}
+                    onClick={() => void copy(selectedPaths)}
+                  >
+                    <Copy size={14} /> Copy
+                  </button>
+                  {!inExports && (
+                    <>
+                      <button className="btn" aria-label="Export as" aria-haspopup="menu" title="Export as" onClick={dropMenu("export")}>
+                        <FileOutput size={14} />
+                        <span className="btn-label">Export as</span>
+                      </button>
+                      <button className="btn" aria-label="Move to" aria-haspopup="menu" title="Move to" onClick={dropMenu("move")}>
+                        <FolderInput size={14} />
+                        <span className="btn-label">Move to</span>
+                      </button>
+                    </>
+                  )}
+                  <button className="btn danger" aria-label="Delete" title="Delete (Del)" onClick={() => remove(selectedPaths)}>
+                    <Trash2 size={14} />
+                    <span className="btn-label">Delete</span>
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label="More actions"
+                    aria-haspopup="menu"
+                    title="More actions"
+                    onClick={dropMenu("all")}
+                  >
+                    <Ellipsis size={16} />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {inExports && exports.length > 0 && exportsDir && (
+                    <button className="btn" onClick={() => void reveal(exportsDir)}>
+                      <FolderOpen size={14} /> Show in folder
+                    </button>
+                  )}
+                  {scope !== ALL && scope !== INBOX && !inExports && settings?.activeTicket !== scope && (
+                    <button className="btn" onClick={() => void setActive(scope)}>
+                      <Pin size={14} /> Send new captures here
+                    </button>
+                  )}
+                </>
+              )}
+              <div className="view-switch" role="group" aria-label="View">
+                {VIEWS.map((v) => (
+                  <button
+                    key={v.id}
+                    className="icon-btn"
+                    aria-pressed={view === v.id}
+                    aria-label={v.label}
+                    title={v.label}
+                    onClick={() => chooseView(v.id)}
+                  >
+                    <v.icon size={16} />
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           {sections.length === 0 ? (
             <div className="empty">
-              {inExports
-                ? exports.length === 0
-                  ? "No exports yet. Right-click captures and choose Export as: the copies land here, in a folder per ticket."
-                  : exportFolder !== null && !query.trim()
-                    ? "This folder is empty."
-                    : "Nothing matches."
-                : items.length === 0
-                  ? `No captures yet. Press ${prettyHotkey(settings?.hotkeyRegion ?? "PrintScreen")} or click “Capture area”.`
-                  : query.trim()
-                    ? "Nothing matches."
-                    : scope === INBOX
-                      ? "The Inbox is empty."
-                      : settings?.activeTicket === scope
-                        ? `No captures in ${scope} yet. New captures go here: press ${prettyHotkey(settings.hotkeyRegion)}.`
-                        : `No captures in ${scope} yet.`}
+              <span>{emptyText}</span>
+              {elsewhere > 0 && (
+                <button className="btn" onClick={() => setScope(inExports ? EXPORTS : ALL)}>
+                  Show {elsewhere} {elsewhere === 1 ? "match" : "matches"} in all {inExports ? "exports" : "captures"}
+                </button>
+              )}
             </div>
           ) : view === "thumbs" || view === "small" ? (
             <div className={view === "small" ? "grid small" : "grid"} onClick={deselectOnBlank}>
@@ -1066,8 +1282,8 @@ export function Library() {
                   {s.entries.map((e) => (
                     <button key={e.key} className={e.path === null ? "card folder-card" : "card"} {...entryProps(e)}>
                       {thumbTile(e, e.path === null ? 48 : 40)}
-                      <div className="meta">{e.meta}</div>
                       <div className="title">{e.title}</div>
+                      <div className="meta">{e.meta}</div>
                     </button>
                   ))}
                 </Fragment>
@@ -1100,11 +1316,22 @@ export function Library() {
             >
               <div className="row head">
                 <span />
-                {columns.map((c) => (
-                  <span key={c.id} className={c.end ? "end" : undefined}>
-                    {c.label}
-                  </span>
-                ))}
+                {columns.map((c) => {
+                  const sorted = sort.id === c.id;
+                  const Arrow = sort.desc ? ChevronDown : ChevronUp;
+                  return (
+                    <button
+                      key={c.id}
+                      className={`col-head${c.end ? " end" : ""}${sorted ? " sorted" : ""}`}
+                      title={sorted ? `Sorted by ${c.label}: click to reverse` : `Sort by ${c.label}`}
+                      // Text reads A to Z first; sizes and times start from the largest and the newest.
+                      onClick={() => setSort({ id: c.id, desc: sorted ? !sort.desc : c.id === "size" || c.id === "modified" })}
+                    >
+                      {c.label}
+                      {sorted && <Arrow size={12} aria-label={sort.desc ? "descending" : "ascending"} />}
+                    </button>
+                  );
+                })}
               </div>
               {sections.map((s) => (
                 <Fragment key={s.group}>
@@ -1129,7 +1356,9 @@ export function Library() {
       {showSettings && settings && (
         <SettingsPanel
           settings={settings}
-          onClose={() => setShowSettings(false)}
+          initialTab={showSettings}
+          hotkeyStatus={hotkeys}
+          onClose={() => setShowSettings(null)}
           onSaved={(s, status) => {
             setSettings(s);
             setHotkeys(status);
@@ -1137,14 +1366,24 @@ export function Library() {
           }}
         />
       )}
-      {menu && selectedPaths.length > 0 && (
-        <ContextMenu x={menu.x} y={menu.y} entries={menuEntries()} onClose={closeMenu} />
+      {menu && selecting && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          flipFrom={menu.flipFrom}
+          autoFocus={menu.focus}
+          entries={selectionMenu()[menu.part]}
+          onClose={closeMenu}
+        />
+      )}
+      {preview && view === "details" && (
+        <img className="thumb-preview" src={preview.src} alt="" style={{ left: preview.left, top: preview.top }} />
       )}
       {ticketMenu && (
         <ContextMenu x={ticketMenu.x} y={ticketMenu.y} entries={ticketMenuEntries(ticketMenu.name)} onClose={closeTicketMenu} />
       )}
       {confirmTicket !== null && (
-        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setConfirmTicket(null)}>
+        <DialogBackdrop onClose={() => setConfirmTicket(null)}>
           <div className="modal confirm" role="alertdialog" aria-label="Delete ticket">
             <div className="modal-head">
               <h2>Delete ticket {confirmTicket}?</h2>
@@ -1165,10 +1404,10 @@ export function Library() {
               </button>
             </div>
           </div>
-        </div>
+        </DialogBackdrop>
       )}
       {pendingDelete && (
-        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setPendingDelete(null)}>
+        <DialogBackdrop onClose={() => setPendingDelete(null)}>
           <div className="modal confirm" role="alertdialog" aria-label="Delete">
             <div className="modal-head">
               <h2>
@@ -1200,10 +1439,10 @@ export function Library() {
               </button>
             </div>
           </div>
-        </div>
+        </DialogBackdrop>
       )}
       {renaming && (
-        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setRenaming(null)}>
+        <DialogBackdrop onClose={() => setRenaming(null)}>
           <form
             className="modal confirm"
             role="dialog"
@@ -1212,6 +1451,7 @@ export function Library() {
               e.preventDefault();
               void commitRename();
             }}
+            onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}
           >
             <div className="modal-head">
               <h2>Rename</h2>
@@ -1224,7 +1464,6 @@ export function Library() {
                 value={renaming.name}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
-                onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}
               />
               {renaming.ext && <span className="muted">{renaming.ext}</span>}
             </div>
@@ -1237,30 +1476,33 @@ export function Library() {
               </button>
             </div>
           </form>
-        </div>
+        </DialogBackdrop>
       )}
-      {(busy || toast) && (
-        <div className="toast">
-          {busy ?? toast}
-          {busy && busyKind && (
-            <button
-              className="btn toast-cancel"
-              onClick={() => void api.cancelJob(busyKind)}
-              title="Stop here; files already written stay"
-            >
-              Cancel
-            </button>
-          )}
-          {busy && progress !== null && (
-            <>
-              <span className="toast-pct">{progress}%</span>
-              <div className="toast-bar" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-                <div style={{ width: `${progress}%` }} />
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      <div className="notices">
+        {problem && <ProblemNotice problem={problem} onClose={() => setProblem(null)} />}
+        {(busy || toast) && (
+          <div className="toast" role="status">
+            {busy ?? toast}
+            {busy && busyKind && (
+              <button
+                className="btn toast-cancel"
+                onClick={() => void api.cancelJob(busyKind)}
+                title="Stop here; files already written stay"
+              >
+                Cancel
+              </button>
+            )}
+            {busy && progress !== null && (
+              <>
+                <span className="toast-pct">{progress}%</span>
+                <div className="toast-bar" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+                  <div style={{ width: `${progress}%` }} />
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

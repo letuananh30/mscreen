@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ToolId } from "../types";
-import { COLORS, FONT_SIZES, HIGHLIGHTS, WIDTHS, type StyleState } from "./style";
+import { COLOR_NAMES, COLORS, FONT_SIZES, HIGHLIGHTS, WIDTHS, type StyleState } from "./style";
 
 interface ToolDef {
   id: ToolId;
@@ -55,6 +55,9 @@ const TOOL_GROUPS: ToolId[][] = [
   ["crop"],
 ];
 
+const PIXELATE_HINT = "Pixelate blurs, and blur can be undone: for secrets use Redact";
+const REDACT_HINT = "Redact covers for good: solid black in every saved copy";
+
 export type ToolStyleKind = "stroke" | "text" | "step" | "highlight" | "none";
 
 interface Props {
@@ -81,6 +84,19 @@ export function Toolbar(p: Props) {
   const colors = p.styleKind === "highlight" ? HIGHLIGHTS : COLORS;
   const current = p.styleKind === "highlight" ? p.style.highlight : p.style.color;
   const setColor = (c: string) => p.onStyle(p.styleKind === "highlight" ? { highlight: c } : { color: c });
+  // The empty style area teaches the privacy tools at the moment they are picked up. It takes the
+  // spacer's room and cuts the words short, so the toolbar never grows a second row and moves the image.
+  const hint =
+    p.tool === "pixelate" ? (
+      <div className="tool-hint warn" title={PIXELATE_HINT}>
+        <TriangleAlert size={14} />
+        <span>{PIXELATE_HINT}</span>
+      </div>
+    ) : p.tool === "redact" ? (
+      <div className="tool-hint" title={REDACT_HINT}>
+        <span>{REDACT_HINT}</span>
+      </div>
+    ) : null;
 
   return (
     <div className="toolbar">
@@ -128,14 +144,7 @@ export function Toolbar(p: Props) {
           </button>
         </div>
       ) : p.styleKind === "none" ? (
-        // The empty style area teaches the privacy tools at the moment they are picked up.
-        p.tool === "pixelate" ? (
-          <div className="tool-hint warn">
-            <TriangleAlert size={14} /> Pixelate blurs, and blur can be undone: for secrets use Redact
-          </div>
-        ) : p.tool === "redact" ? (
-          <div className="tool-hint">Redact covers for good: solid black in every saved copy</div>
-        ) : null
+        hint
       ) : (
         (
           <div className="tool-group">
@@ -145,12 +154,13 @@ export function Toolbar(p: Props) {
                 className="swatch"
                 style={{ background: c }}
                 aria-pressed={current.toLowerCase() === c}
-                title={c}
+                aria-label={COLOR_NAMES[c] ?? c}
+                title={COLOR_NAMES[c] ?? c}
                 onClick={() => setColor(c)}
               />
             ))}
             <label className="swatch custom" title="Custom color">
-              <input type="color" value={current} onChange={(e) => setColor(e.target.value)} />
+              <input type="color" aria-label="Custom color" value={current} onChange={(e) => setColor(e.target.value)} />
             </label>
             {p.styleKind === "stroke" && (
               <select
@@ -188,7 +198,7 @@ export function Toolbar(p: Props) {
         )
       )}
 
-      <div className="spacer" />
+      {!hint && <div className="spacer" />}
 
       <div className="tool-group">
         <button className="icon-btn" disabled={!p.canUndo} onClick={p.onUndo} title="Undo (Ctrl+Z)">
@@ -210,7 +220,8 @@ export function Toolbar(p: Props) {
         <div className="sep soft" />
         <button className="btn primary" onClick={p.onCopy} title="Copy screenshot (Ctrl+C)">
           <Copy size={16} />
-          <span className="label">Copy</span>
+          {/* No "label" class: Copy is the core path's last step and keeps its word at every width. */}
+          <span>Copy</span>
         </button>
       </div>
     </div>

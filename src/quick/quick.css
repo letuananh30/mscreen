@@ -19,21 +19,31 @@
   padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--border);
 }
-.quick-ticket {
-  display: inline-flex;
+.quick-dest {
+  display: flex;
   flex: 1;
   min-width: 0;
   align-items: center;
   gap: 8px;
-  color: var(--muted);
+  margin-right: 4px;
 }
-.quick-ticket span {
-  overflow: hidden;
-  color: var(--text-strong);
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
+.quick-dest-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
   white-space: nowrap;
+}
+.quick-dest .ticket-picker {
+  flex: 1;
+  min-width: 0;
+}
+.quick-dest .ticket-picker input {
+  text-overflow: ellipsis;
+}
+/* The field is narrow here: the list keeps a readable width and drops over the grid. */
+.quick-dest .ticket-options {
+  right: auto;
+  width: 240px;
 }
 .quick-actions {
   display: flex;
@@ -98,17 +108,18 @@
   bottom: 3px;
   gap: 2px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 11px;
 }
+/* Top corner: at 11 px it would run into a long recording's length badge along the bottom of a small tile. */
 .quick-limit {
   position: absolute;
   left: 3px;
-  bottom: 3px;
+  top: 3px;
   padding: 0 4px;
   border-radius: 3px;
   background: var(--warn);
   color: #111;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
 }
 .quick-caption {
@@ -178,8 +189,12 @@
   color: var(--accent);
   font-size: 12px;
 }
-.quick-note.error {
-  color: var(--danger-text);
+
+/* A problem stays above the footer, inside the panel's fixed window. */
+.quick .notices {
+  left: 8px;
+  right: 8px;
+  bottom: 60px;
 }
 
 .quick-spinner {

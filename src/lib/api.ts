@@ -31,6 +31,7 @@ export type AppEvent =
   | "settings-changed"
   | "recording-changed"
   | "export-progress"
+  | "cut-progress"
   | "capture-renamed"
   | "notice"
   | "quick-changed"

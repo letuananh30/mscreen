@@ -1,10 +1,10 @@
-import type { Rect } from "../types";
+import type { Rect, RedactShape } from "../types";
 
 /**
  * Renders `r` of `img` as coarse blocks. Downscaling happens in halving steps so each block is
  * a real average of its pixels: bilinear sampling in a single big step can leave text readable.
  */
-export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number): HTMLCanvasElement {
+export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number, covers: RedactShape[] = []): HTMLCanvasElement {
   const w = Math.max(1, Math.round(r.width));
   const h = Math.max(1, Math.round(r.height));
   const targetW = Math.max(1, Math.ceil(w / blockSize));
@@ -13,7 +13,12 @@ export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number
   let src: HTMLCanvasElement = document.createElement("canvas");
   src.width = w;
   src.height = h;
-  src.getContext("2d")!.drawImage(img, r.x, r.y, r.width, r.height, 0, 0, w, h);
+  const sg = src.getContext("2d")!;
+  sg.drawImage(img, r.x, r.y, r.width, r.height, 0, 0, w, h);
+  for (const c of covers) {
+    sg.fillStyle = c.fill;
+    sg.fillRect((c.x - r.x) * (w / r.width), (c.y - r.y) * (h / r.height), c.width * (w / r.width), c.height * (h / r.height));
+  }
 
   while (src.width / 2 >= targetW && src.height / 2 >= targetH) {
     const next = document.createElement("canvas");
@@ -35,4 +40,27 @@ export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number
   g.imageSmoothingEnabled = false;
   g.drawImage(small, 0, 0, w, h);
   return out;
+}
+
+/** The average brightness of `r` in `img`, 0 (black) to 1 (white); 1 when the pixels cannot be read. */
+export function averageLuma(img: HTMLImageElement, r: Rect): number {
+  const x = Math.max(0, r.x);
+  const y = Math.max(0, r.y);
+  const w = Math.min(img.naturalWidth, r.x + r.width) - x;
+  const h = Math.min(img.naturalHeight, r.y + r.height) - y;
+  if (w < 1 || h < 1) return 1;
+  const n = 16;
+  const c = document.createElement("canvas");
+  c.width = n;
+  c.height = n;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, x, y, w, h, 0, 0, n, n);
+  try {
+    const d = g.getImageData(0, 0, n, n).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    return sum / (n * n * 255);
+  } catch {
+    return 1;
+  }
 }
