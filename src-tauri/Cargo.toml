@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Screenshot, annotate and organize captures by ticket"
 authors = ["mscreen"]
 edition = "2024"
+license = "MIT"
+publish = false
 
 [lib]
 # The `_lib` suffix keeps the lib name distinct from the bin name (cargo issue 8519 on Windows).

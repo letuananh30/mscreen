@@ -1,0 +1,66 @@
+# What the Rust dependency tree may contain. Checked by cargo-deny in .github/workflows/security.yml.
+
+# Only the target mscreen ships on. Crates that other platforms would pull in are not part of the app.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+yanked = "deny"
+# An unmaintained crate deep in the tree is not a vulnerability; one mscreen depends on directly is a decision.
+unmaintained = "workspace"
+ignore = [
+    # Unmaintained, not vulnerable. mscreen uses it for local timestamps in file names and captions only;
+    # it is to be replaced by jiff or time, and this entry goes with it.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; used for local timestamps only, replacement pending" },
+]
+
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+# mscreen works offline and sends nothing anywhere. No HTTP, WebSocket or TLS client may enter the build;
+# adding one (an updater, say) means removing it from this list, where the change is plain to see.
+deny = [
+    { crate = "attohttpc" },
+    { crate = "curl" },
+    { crate = "h2" },
+    { crate = "h3" },
+    { crate = "hyper" },
+    { crate = "isahc" },
+    { crate = "native-tls" },
+    { crate = "openssl" },
+    { crate = "quinn" },
+    { crate = "reqwest" },
+    { crate = "rustls" },
+    { crate = "schannel" },
+    { crate = "surf" },
+    { crate = "tauri-plugin-http" },
+    { crate = "tauri-plugin-updater" },
+    { crate = "tauri-plugin-upload" },
+    { crate = "tauri-plugin-websocket" },
+    { crate = "tokio-tungstenite" },
+    { crate = "tungstenite" },
+    { crate = "ureq" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
