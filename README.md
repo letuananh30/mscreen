@@ -14,6 +14,8 @@ Capture a bug, mark it up, file it under its ticket. A Windows screenshot and sc
 
 Everything stays on your PC. mscreen has no account, no telemetry and no update check.
 
+**[Website and step-by-step guide](https://letuananh30.github.io/mscreen/)**
+
 ## Download
 
 Get the installer from the [latest release](https://github.com/letuananh30/mscreen/releases/latest). It needs Windows 10 or 11, 64-bit, and installs for your user only, without administrator rights.

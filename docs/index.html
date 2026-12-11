@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mscreen: capture a bug, mark it up, file it under its ticket</title>
+    <meta
+      name="description"
+      content="A free, open-source screenshot and screen-recording app for Windows, made for developers and QA. Capture, mark up, record and organize by ticket. Everything stays on your PC."
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="canonical" href="https://letuananh30.github.io/mscreen/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="mscreen: capture a bug, mark it up, file it under its ticket" />
+    <meta
+      property="og:description"
+      content="A free, open-source screenshot and screen-recording app for Windows, made for developers and QA."
+    />
+    <meta property="og:url" content="https://letuananh30.github.io/mscreen/" />
+    <meta property="og:image" content="https://letuananh30.github.io/mscreen/img/editor.webp" />
+    <link rel="icon" href="img/favicon.png" type="image/png" />
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="#top">
+          <img src="img/icon.webp" alt="" width="28" height="28" />
+          mscreen
+        </a>
+        <nav class="site-nav" aria-label="On this page">
+          <a href="#guide">Guide</a>
+          <a href="#keys">Keys</a>
+          <a href="#safe">Is it safe?</a>
+          <a href="#support">Support</a>
+          <a href="https://github.com/letuananh30/mscreen">GitHub</a>
+        </nav>
+        <a class="btn primary small" href="https://github.com/letuananh30/mscreen/releases/latest">Download</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="hero wrap" id="top">
+        <h1>Capture the bug. Mark it up. File it under its ticket.</h1>
+        <p class="lead">
+          mscreen is a free, open-source screenshot and screen-recording app for Windows, made for developers and QA.
+          Everything stays on your PC.
+        </p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/letuananh30/mscreen/releases/latest">Download for Windows</a>
+          <a class="btn" href="#guide">See how it works</a>
+        </div>
+        <p class="fineprint">Windows 10 and 11, 64-bit · MIT license · No account</p>
+
+        <figure class="shot">
+          <img
+            src="img/editor.webp"
+            width="2560"
+            height="1680"
+            alt="The mscreen editor: a screenshot of a web page with its error message boxed, two failing rows numbered, an arrow, and the email and phone columns blacked out."
+          />
+          <figcaption>The editor. Every picture on this page shows mscreen itself, with sample captures.</figcaption>
+        </figure>
+      </div>
+
+      <section aria-labelledby="what-title">
+        <div class="wrap">
+          <h2 id="what-title">Made for the minute after you hit a bug</h2>
+          <p class="section-lead">
+            You were doing something else. mscreen gets the evidence into the ticket and lets you go back to it.
+          </p>
+          <ul class="benefits">
+            <li>
+              <h3>Capture from a hotkey</h3>
+              <p>An area, a window, the whole screen, or a page that scrolls. The screen freezes while you choose.</p>
+            </li>
+            <li>
+              <h3>Say what is wrong</h3>
+              <p>Arrows, numbered steps, text and highlights. Redact what must not be shown; the original is kept.</p>
+            </li>
+            <li>
+              <h3>Record what a picture cannot show</h3>
+              <p>Record an area with computer sound or a microphone, cut parts out, export MP4, WebM or GIF.</p>
+            </li>
+            <li>
+              <h3>Find it by ticket</h3>
+              <p>One folder per ticket. File names carry the ticket and the time, so they still make sense later.</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="guide" aria-labelledby="guide-title">
+        <div class="wrap">
+          <h2 id="guide-title">From bug to ticket, step by step</h2>
+          <p class="section-lead">Ten steps cover everything mscreen does. The first five get a marked-up screenshot into your ticket.</p>
+
+          <ol class="steps">
+            <li class="step">
+              <div class="step-text">
+                <h3>Install it</h3>
+                <p>
+                  Download the installer from the
+                  <a href="https://github.com/letuananh30/mscreen/releases/latest">latest release</a> and run it. It
+                  installs for your user only and needs no administrator rights.
+                </p>
+                <p class="note">
+                  The installer is not code-signed yet, so Windows says "Windows protected your PC". Choose
+                  <strong>More info</strong>, then <strong>Run anyway</strong>. To be sure of the file first,
+                  <a href="https://github.com/letuananh30/mscreen#check-your-download">check your download</a>.
+                </p>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/library.webp"
+                    width="2200"
+                    height="1440"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The mscreen Library after a few captures: capture buttons along the top, tickets in the sidebar, and screenshots as cards."
+                  />
+                  <figcaption>What you will have a few captures from now.</figcaption>
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Say which ticket you are on</h3>
+                <p>
+                  mscreen opens on its Library. Type the ticket key in <strong>New captures go to</strong>, or press
+                  <kbd>Ctrl</kbd>+<kbd>T</kbd>.
+                </p>
+                <ul>
+                  <li>From now on every capture is saved in that ticket's folder, with the ticket in its file name.</li>
+                  <li>With no ticket, captures go to the <strong>Inbox</strong>.</li>
+                  <li>mscreen keeps running in the system tray. Right-click its icon to capture, record, change ticket or quit.</li>
+                </ul>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/ticket.webp"
+                    width="2200"
+                    height="1440"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The ticket box open in the Library sidebar, listing AX-1234, AX-1250, AX-1301 and the Inbox."
+                  />
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Capture</h3>
+                <p>Press <kbd>PrtScn</kbd>. The screen freezes: drag over the area, or click a window. <kbd>Esc</kbd> cancels.</p>
+                <ul>
+                  <li><kbd>Ctrl</kbd>+<kbd>PrtScn</kbd> captures the whole screen under the mouse.</li>
+                  <li>
+                    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>PrtScn</kbd> captures an area straight to the clipboard. It is
+                    saved in the Library too, but skips the editor.
+                  </li>
+                  <li>
+                    For a page longer than the screen, rest the mouse over the part that scrolls and choose to capture
+                    it whole, top to bottom or left to right.
+                  </li>
+                </ul>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/capture.webp"
+                    width="1280"
+                    height="800"
+                    loading="lazy"
+                    decoding="async"
+                    alt="A frozen screen dimmed, with a selected area of 1004 by 428 pixels around an error message and a table."
+                  />
+                  <figcaption>The area you drag is shown at full brightness, with its size.</figcaption>
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Mark it up</h3>
+                <p>The capture opens in the editor. Pick a tool, or press its key:</p>
+                <ul>
+                  <li><kbd>A</kbd> arrow, <kbd>R</kbd> rectangle, <kbd>E</kbd> ellipse, <kbd>L</kbd> line, <kbd>P</kbd> pen</li>
+                  <li><kbd>S</kbd> step number, <kbd>T</kbd> text, <kbd>H</kbd> highlight</li>
+                  <li><kbd>X</kbd> redact, which hides for good</li>
+                  <li>Pixelate blurs, and is not safe for secrets: use redact for those</li>
+                  <li><kbd>C</kbd> crop, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo</li>
+                </ul>
+                <p>
+                  Write a caption under the picture: it is saved inside the file. Your edits never touch the original;
+                  mscreen keeps it.
+                </p>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/editor.webp"
+                    width="2560"
+                    height="1680"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The editor toolbar with its tools and colours, above a screenshot marked with a box, an arrow, two step numbers and two redactions."
+                  />
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Put it in the ticket</h3>
+                <p>
+                  <strong>Copy</strong>, or <kbd>Ctrl</kbd>+<kbd>C</kbd>, puts the screenshot on the clipboard. Paste it
+                  into the ticket or the chat.
+                </p>
+                <ul>
+                  <li>
+                    <strong>Export as</strong> makes a copy as PNG, JPEG, WebP, AVIF, BMP or TIFF. Copies land in
+                    <strong>Exports</strong>, in a folder per ticket.
+                  </li>
+                  <li><strong>Move to</strong> files a capture under another ticket.</li>
+                  <li><strong>Delete</strong> sends it to the Recycle Bin.</li>
+                </ul>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/export.webp"
+                    width="2200"
+                    height="1440"
+                    loading="lazy"
+                    decoding="async"
+                    alt="A screenshot selected in the Library, with Copy, Export as, Move to and Delete above it and the list of export formats open."
+                  />
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Find it again</h3>
+                <p>
+                  Search finds a capture by its caption, its name, its ticket or the window it was taken from. The
+                  sidebar lists your tickets; click one to see only its captures.
+                </p>
+                <p>Choose between thumbnails, small thumbnails, a list and details at the top right.</p>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/search.webp"
+                    width="2200"
+                    height="1440"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The Library with edge typed in the search box, showing the one capture taken from Microsoft Edge."
+                  />
+                  <figcaption>Searching for the window a capture came from.</figcaption>
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Record the screen</h3>
+                <p>Press <kbd>Shift</kbd>+<kbd>PrtScn</kbd> and drag the area to record.</p>
+                <ul>
+                  <li>A countdown shows what is recorded with the picture: microphone, computer sound, and the ticket.</li>
+                  <li>While it records, a bar shows the time and the size of the file.</li>
+                  <li>Press <strong>Stop</strong>, or the hotkey again, to finish.</li>
+                </ul>
+                <p>
+                  Recordings are saved as MP4 next to your screenshots. The microphone is off until you turn it on in
+                  Settings, Recording.
+                </p>
+              </div>
+              <div class="step-media">
+                <figure class="shot narrow">
+                  <img
+                    src="img/countdown.webp"
+                    width="1040"
+                    height="600"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The countdown at 3, with a muted microphone icon, a speaker icon and the ticket AX-1234."
+                  />
+                </figure>
+                <figure class="shot narrow">
+                  <img
+                    src="img/recorder.webp"
+                    width="920"
+                    height="92"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The recording bar: 1:23, 4.8 MB, microphone off, computer sound on, ticket AX-1234, and a Stop button."
+                  />
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Cut a recording</h3>
+                <p>Double-click a recording to open it. Drag on the timeline to select a part, then choose <strong>Cut</strong>.</p>
+                <ul>
+                  <li><kbd>←</kbd> and <kbd>→</kbd> step one frame; <kbd>I</kbd> and <kbd>O</kbd> set the edges of the selection.</li>
+                  <li><strong>Save edited copy</strong> writes a new file without the cut parts. Your recording stays as it was.</li>
+                </ul>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/video.webp"
+                    width="2200"
+                    height="1520"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The recording editor with a part of the timeline selected, from 2.5 to 4.1 seconds, and the Cut button beside it."
+                  />
+                  <figcaption>A sample recording with a part selected to cut.</figcaption>
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Combine screenshots</h3>
+                <p>
+                  Select several screenshots with <kbd>Ctrl</kbd>+click and choose <strong>Combine</strong>. Lay them out
+                  side by side, top to bottom, in a grid, or with the first one large.
+                </p>
+                <p>Set the spacing and the background. The result is saved as a new screenshot in the ticket.</p>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/combine.webp"
+                    width="2200"
+                    height="1440"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The Combine dialog with three screenshots side by side, and choices for layout, size, spacing and background."
+                  />
+                </figure>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="step-text">
+                <h3>Make it yours</h3>
+                <p>Open <strong>Settings</strong> from the gear in the Library or from the tray icon.</p>
+                <ul>
+                  <li><strong>Hotkeys:</strong> change any of the four capture keys.</li>
+                  <li><strong>After a capture:</strong> open the editor, show the quick panel, or only save.</li>
+                  <li><strong>Recording:</strong> microphone, computer sound, countdown and frames per second.</li>
+                  <li><strong>General:</strong> the Library folder, the theme, and starting with Windows.</li>
+                </ul>
+                <p class="note">
+                  If <kbd>PrtScn</kbd> does nothing, turn off "Use the Print screen key to open screen capture" in Windows
+                  Settings, Accessibility, Keyboard. If the screenshot key still opens Snipping Tool, turn on the
+                  Win+Shift+S option shown here.
+                </p>
+              </div>
+              <div class="step-media">
+                <figure class="shot">
+                  <img
+                    src="img/hotkeys.webp"
+                    width="2200"
+                    height="1440"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Settings, Hotkeys: a key for Capture area, Capture area to clipboard, Capture screen and Record area, and the Win+Shift+S option."
+                  />
+                </figure>
+                <figure class="shot">
+                  <img
+                    src="img/quick.webp"
+                    width="1800"
+                    height="1080"
+                    loading="lazy"
+                    decoding="async"
+                    alt="The quick panel: the ticket box, capture buttons, recent captures as a grid, and Move to, Copy and Edit below."
+                  />
+                  <figcaption>
+                    The quick panel: your latest captures in a small window. Click one, or drag it into a chat or a
+                    ticket.
+                  </figcaption>
+                </figure>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="keys" aria-labelledby="keys-title">
+        <div class="wrap">
+          <h2 id="keys-title">Keys at a glance</h2>
+          <p class="section-lead">The keys as mscreen ships. The first four can be changed in Settings, Hotkeys.</p>
+          <table class="keys">
+            <thead>
+              <tr>
+                <th scope="col">Key</th>
+                <th scope="col">What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><kbd>PrtScn</kbd></td>
+                <td>Capture an area or a window</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>+<kbd>PrtScn</kbd></td>
+                <td>Capture the whole screen under the mouse</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>PrtScn</kbd></td>
+                <td>Capture an area straight to the clipboard</td>
+              </tr>
+              <tr>
+                <td><kbd>Shift</kbd>+<kbd>PrtScn</kbd></td>
+                <td>Record an area; press again to stop</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>+<kbd>T</kbd></td>
+                <td>Choose the ticket, in the Library</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>+<kbd>C</kbd></td>
+                <td>Copy the selected capture</td>
+              </tr>
+              <tr>
+                <td><kbd>Del</kbd></td>
+                <td>Delete the selected capture to the Recycle Bin</td>
+              </tr>
+              <tr>
+                <td><kbd>Esc</kbd></td>
+                <td>Cancel a capture or a countdown</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="safe" aria-labelledby="safe-title">
+        <div class="wrap">
+          <h2 id="safe-title">Is it safe to install?</h2>
+          <p class="section-lead">
+            mscreen sees your screen and can record your microphone, so nothing here asks you to take its word. Each
+            claim is checked by a machine, in public, and links to where you can see it.
+          </p>
+          <ul class="checks">
+            <li>
+              <h3>The code is open</h3>
+              <p>
+                All of it is <a href="https://github.com/letuananh30/mscreen">on GitHub</a> under the MIT license.
+              </p>
+            </li>
+            <li>
+              <h3>Releases are built in public</h3>
+              <p>
+                GitHub Actions builds every installer from a tagged commit, never on a personal computer, and signs a
+                <a href="https://github.com/letuananh30/mscreen/blob/main/.github/workflows/release.yml">build attestation</a>
+                you can verify.
+              </p>
+            </li>
+            <li>
+              <h3>Nothing leaves your PC</h3>
+              <p>
+                No account, no telemetry, no update check. No HTTP or TLS client is compiled into the app, and
+                <a href="https://github.com/letuananh30/mscreen/blob/main/src-tauri/deny.toml">the build fails if one is added</a>.
+              </p>
+            </li>
+            <li>
+              <h3>Dependencies are watched</h3>
+              <p>
+                Rust crates and npm packages are checked against the advisory databases
+                <a href="https://github.com/letuananh30/mscreen/actions/workflows/security.yml">on every change and every week</a>.
+              </p>
+            </li>
+            <li>
+              <h3>The code is scanned</h3>
+              <p>
+                <a href="https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml">CodeQL</a> analyses the Rust,
+                the TypeScript and the build workflows. gitleaks scans every commit for passwords and keys.
+              </p>
+            </li>
+            <li>
+              <h3>It is tested on Windows</h3>
+              <p>
+                The tests run on Windows
+                <a href="https://github.com/letuananh30/mscreen/actions/workflows/ci.yml">on every change</a>.
+              </p>
+            </li>
+          </ul>
+          <div class="limits">
+            <h3>What this does not prove</h3>
+            <ul>
+              <li>The installer is not code-signed yet, so Windows cannot confirm who published it.</li>
+              <li>Scanners find known kinds of problems. Nobody independent has audited the code.</li>
+            </ul>
+            <p>
+              You can check the file you downloaded against the release:
+              <a href="https://github.com/letuananh30/mscreen#check-your-download">how to check your download</a>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="support" aria-labelledby="support-title">
+        <div class="wrap">
+          <h2 id="support-title">Support mscreen</h2>
+          <p class="section-lead">mscreen is free and open source, made by one person. If it saves you time, here is how to help.</p>
+
+          <div class="support-grid">
+            <div class="card">
+              <h3>Star it on GitHub</h3>
+              <p>A star helps other developers find it.</p>
+              <a class="btn" href="https://github.com/letuananh30/mscreen">Open the repository</a>
+            </div>
+            <div class="card">
+              <h3>Report a bug or an idea</h3>
+              <p>Tell what you tried and what happened. A capture made with mscreen helps.</p>
+              <a class="btn" href="https://github.com/letuananh30/mscreen/issues/new">Open an issue</a>
+            </div>
+            <div class="card" id="support-coffee" hidden>
+              <h3>Buy me a coffee</h3>
+              <p>A one-time tip by card, from anywhere.</p>
+              <a class="btn primary" id="support-coffee-link" href="https://buymeacoffee.com/">Buy me a coffee</a>
+            </div>
+            <div class="card" id="support-momo" hidden>
+              <h3>MoMo</h3>
+              <p id="support-momo-text">Scan with the MoMo app.</p>
+            </div>
+          </div>
+
+          <div class="sponsors" id="sponsors" hidden>
+            <h3>Sponsors</h3>
+            <p>Thank you to the people and teams who support mscreen.</p>
+            <ul class="sponsor-list" id="sponsor-list"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>mscreen is open source under the MIT License.</p>
+        <ul>
+          <li><a href="https://github.com/letuananh30/mscreen">GitHub</a></li>
+          <li><a href="https://github.com/letuananh30/mscreen/releases">Releases</a></li>
+          <li><a href="https://github.com/letuananh30/mscreen/blob/main/SECURITY.md">Security policy</a></li>
+          <li><a href="https://github.com/letuananh30/mscreen/blob/main/THIRD-PARTY-NOTICES.md">Third-party software</a></li>
+        </ul>
+      </div>
+    </footer>
+
+    <script src="support.js"></script>
+    <script src="site.js"></script>
+  </body>
+</html>
