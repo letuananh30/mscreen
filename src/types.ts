@@ -88,7 +88,21 @@ export type Shape =
   | PixelateShape
   | RedactShape;
 
-export type CaptureKind = "region" | "window" | "fullscreen" | "import" | "video";
+export type CaptureKind = "region" | "window" | "fullscreen" | "import" | "video" | "combined";
+
+/** Screenshots put together into a new one, each at the top-left corner given in `positions` (same order). */
+export interface CombineRequest {
+  paths: string[];
+  positions: [number, number][];
+  width: number;
+  height: number;
+  /** RGBA, 0 to 255 each. */
+  background: [number, number, number, number];
+  /** Ticket folder of the new screenshot; null for the Inbox. */
+  ticket: string | null;
+  /** What its card shows until it is renamed. */
+  title: string | null;
+}
 
 export interface CaptureSource {
   kind: CaptureKind;

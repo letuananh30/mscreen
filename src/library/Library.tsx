@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   ChevronUp,
+  Combine,
   Copy,
   Ellipsis,
   ExternalLink,
@@ -29,7 +30,6 @@ import {
 } from "lucide-react";
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CaptureSaved, type LibraryListing } from "../lib/api";
-import { useDialogFocus } from "../lib/dialog";
 import { isOnButton, isTextEntry } from "../lib/dom";
 import { fold } from "../lib/fold";
 import { useNotices } from "../lib/notices";
@@ -39,6 +39,8 @@ import { clock } from "../recorder/RecorderBar";
 import type { ExportFormat, ExportItem, HotkeyStatus, LibraryItem, Settings } from "../types";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { prettyHotkey, SettingsPanel, type SettingsTab } from "./SettingsPanel";
+import { CombineDialog, combineTicketFor } from "./CombineDialog";
+import { DialogBackdrop } from "./DialogBackdrop";
 import { TicketPicker } from "./TicketPicker";
 import "./library.css";
 
@@ -255,26 +257,6 @@ export function captureTitle(it: LibraryItem): string {
   return it.caption ?? (DEFAULT_NAME.test(it.name) ? (it.windowTitle ?? it.name) : it.name);
 }
 
-/** The backdrop of a small dialog: the focus moves into it, Tab stays in it, and goes back to the opener after. */
-function DialogBackdrop({ onClose, children }: { onClose(): void; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  // Taken while rendering: by the time an effect runs, autoFocus inside has already moved the focus.
-  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
-  useDialogFocus(ref);
-  useEffect(() => {
-    const box = ref.current;
-    return () => {
-      // Only once the dialog is really gone: Strict Mode runs this while it is still on screen.
-      if (!box?.isConnected && opener?.isConnected) opener.focus();
-    };
-  }, [opener]);
-  return (
-    <div className="modal-backdrop" ref={ref} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      {children}
-    </div>
-  );
-}
-
 export function useEvent<T>(event: Parameters<typeof api.on>[0], cb: (payload: T) => void) {
   const ref = useRef(cb);
   ref.current = cb;
@@ -337,6 +319,8 @@ export function Library() {
   const [progress, setProgress] = useState<number | null>(null);
   /** The capture or exported file being renamed: its name without the extension, which stays. */
   const [renaming, setRenaming] = useState<{ path: string; original: string; name: string; ext: string } | null>(null);
+  /** The screenshots in the Combine dialog while it is open. */
+  const [combining, setCombining] = useState<LibraryItem[] | null>(null);
   /** The Settings tab it is open on; null when closed. */
   const [showSettings, setShowSettings] = useState<SettingsTab | null>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
@@ -459,6 +443,22 @@ export function Library() {
   /** What the cards on screen are called, for menus and messages. */
   const itemWord = inExports ? "file" : "capture";
   const selecting = selectedPaths.length > 0;
+
+  /** Screenshots picked that can be combined: two or more, and no recordings among them. */
+  const combinable = useMemo(() => {
+    if (inExports) return [];
+    const set = new Set(selectedPaths);
+    const chosen = visible.filter((i) => set.has(i.path));
+    return chosen.length >= 2 && chosen.every((i) => i.kind === "image") ? chosen : [];
+  }, [inExports, visible, selectedPaths]);
+  const combineTicket = (shots: LibraryItem[]) => combineTicketFor(shots, settings?.activeTicket ?? null);
+  const combined = async (path: string, count: number, ticket: string | null) => {
+    setCombining(null);
+    await refresh();
+    selectOnly(path);
+    showToast(`Combined ${count} screenshots into a new one in ${ticket ?? "Inbox"}`);
+    if (settings?.openEditorAfterCapture) void open(path);
+  };
 
   const selectOnly = (path: string | null) => {
     setSelection(path ? [path] : []);
@@ -793,6 +793,13 @@ export function Library() {
         submenu: exportTo,
       },
       {
+        label: "Combine into one image",
+        icon: Combine,
+        hint: videos > 0 ? "screenshots only" : n < 2 ? "two or more" : undefined,
+        disabled: videos > 0 || n < 2,
+        onSelect: () => setCombining(chosen),
+      },
+      {
         label: "Compress (no quality loss)",
         icon: Shrink,
         hint: videos > 0 ? "screenshots only" : undefined,
@@ -1044,7 +1051,7 @@ export function Library() {
       )}
       {/* Lists and details show the length in words; the badge would cover their small pictures. */}
       {e.overLimit && (view === "thumbs" || view === "small") && (
-        <span className="limit-badge" title="Bigger than the tracker takes — right-click: Compress, or Export as JPEG">
+        <span className="limit-badge" title="Bigger than the tracker takes. Right-click to Compress, or Export as JPEG">
           {e.overLimit}
         </span>
       )}
@@ -1218,6 +1225,17 @@ export function Library() {
                         <FolderInput size={14} />
                         <span className="btn-label">Move to</span>
                       </button>
+                      {combinable.length > 0 && (
+                        <button
+                          className="btn"
+                          aria-label="Combine into one image"
+                          title="Combine into one image: side by side, top to bottom or in a grid"
+                          onClick={() => setCombining(combinable)}
+                        >
+                          <Combine size={14} />
+                          <span className="btn-label">Combine</span>
+                        </button>
+                      )}
                     </>
                   )}
                   <button className="btn danger" aria-label="Delete" title="Delete (Del)" onClick={() => remove(selectedPaths)}>
@@ -1440,6 +1458,16 @@ export function Library() {
             </div>
           </div>
         </DialogBackdrop>
+      )}
+      {combining && (
+        <CombineDialog
+          items={combining}
+          titleOf={captureTitle}
+          ticket={combineTicket(combining)}
+          onClose={() => setCombining(null)}
+          onCombined={(path, count) => void combined(path, count, combineTicket(combining))}
+          onError={(what, e) => fail(what, () => undefined)(e)}
+        />
       )}
       {renaming && (
         <DialogBackdrop onClose={() => setRenaming(null)}>

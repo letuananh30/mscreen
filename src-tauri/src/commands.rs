@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use percent_encoding::percent_decode_str;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::combine;
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
 use crate::flow::{self, Mode, Origin, OverlayResult, RecordingStatus};
 use crate::hotkeys::{self, HotkeyStatus};
@@ -510,4 +511,53 @@ pub fn start_drag(app: AppHandle, state: State<'_, AppState>, window: tauri::Web
         let _ = done.emit_to(label.as_str(), "drag-ended", ());
     })
     .map_err(|e| e.to_string())
+}
+
+/// Width and height of each picture, read from its header only, for laying out a combination.
+#[tauri::command(async)]
+pub fn image_sizes(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<Vec<(u32, u32)>> {
+    paths
+        .iter()
+        .map(|p| {
+            let file = checked(&state, p)?;
+            image::image_dimensions(&file).map_err(|e| format!("Could not read {}: {e}", file.display()))
+        })
+        .collect()
+}
+
+/// Screenshots to put together, and where: the library works out the layout, so the picture is exactly the preview.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CombineRequest {
+    paths: Vec<String>,
+    /// Top-left corner of each screenshot, in the order of `paths`.
+    positions: Vec<(u32, u32)>,
+    width: u32,
+    height: u32,
+    /// RGBA of the space around and between the screenshots.
+    background: [u8; 4],
+    /// The ticket folder the new screenshot goes into; `None` for the Inbox.
+    ticket: Option<String>,
+    /// What its card says until it is renamed.
+    title: Option<String>,
+}
+
+/// Puts screenshots together into a new one, saved in `request.ticket`; the screenshots used are left as they were.
+#[tauri::command(async)]
+pub fn combine_images(app: AppHandle, state: State<'_, AppState>, request: CombineRequest) -> CmdResult<String> {
+    let files = request.paths.iter().map(|p| checked(&state, p)).collect::<CmdResult<Vec<_>>>()?;
+    if files.iter().any(|f| library::is_video(f)) {
+        return Err("Only screenshots can be combined, not recordings".into());
+    }
+    let images = files
+        .iter()
+        .map(|f| image::open(f).map(|i| i.to_rgba8()).map_err(|e| format!("Could not read {}: {e}", f.display())))
+        .collect::<CmdResult<Vec<_>>>()?;
+    let picture = combine::compose(&images, &request.positions, request.width, request.height, request.background)?;
+    let ticket = request.ticket.map(|t| library::sanitize_ticket(&t)).filter(|t| !t.is_empty());
+    let sources: Vec<String> =
+        files.iter().map(|f| f.file_stem().unwrap_or_default().to_string_lossy().to_string()).collect();
+    let path = library::create_combined(&state.root(), ticket.as_deref(), &picture, request.title, &sources, chrono::Local::now())?;
+    changed(&app);
+    Ok(path.to_string_lossy().to_string())
 }

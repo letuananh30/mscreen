@@ -23,7 +23,8 @@ interface Props {
   zoom: number;
   /** The redactions, which a pixelate box must not sample. */
   redacts: RedactShape[];
-  onSelect(id: string): void;
+  /** `additive`: Shift or Ctrl was held, so the shape joins or leaves the selection instead of replacing it. */
+  onSelect(id: string, additive: boolean): void;
   onChange(next: Shape): void;
   onEditText(id: string): void;
   /** Snaps a box being dragged to its neighbours; returns where it should be, in image pixels. */
@@ -48,8 +49,12 @@ export function ShapeNode(props: Props) {
     listening: interactive,
     draggable: interactive,
     visible: !hidden,
-    onMouseDown: () => onSelect(s.id),
-    onDragStart: () => onSelect(s.id),
+    onMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) => {
+      if (e.evt.button !== 0) return;
+      const ev = e.evt;
+      onSelect(s.id, ev.shiftKey || ev.ctrlKey || ev.metaKey);
+    },
+    onDragStart: () => onSelect(s.id, false),
   };
 
   const movedBy = (e: KEvent) => {

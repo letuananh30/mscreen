@@ -1,0 +1,292 @@
+import { ChevronLeft, ChevronRight, Columns2, Grid2x2, LayoutPanelLeft, Rows2, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
+import type { LibraryItem } from "../types";
+import { compose, layoutsFor, type CombineLayout, type Size } from "./combineLayout";
+import { DialogBackdrop } from "./DialogBackdrop";
+
+const LAYOUTS: Record<CombineLayout, { label: string; icon: LucideIcon; hint: string }> = {
+  row: { label: "Side by side", icon: Columns2, hint: "In one row, left to right" },
+  column: { label: "Top to bottom", icon: Rows2, hint: "In one column, top to bottom" },
+  grid: { label: "Grid", icon: Grid2x2, hint: "In rows, as square as the count allows" },
+  feature: { label: "First large", icon: LayoutPanelLeft, hint: "The first on the left, the others stacked beside it" },
+};
+
+const SPACINGS = [
+  { label: "None", px: 0 },
+  { label: "Small", px: 8 },
+  { label: "Medium", px: 16 },
+  { label: "Large", px: 32 },
+];
+
+const BACKGROUNDS: { label: string; rgba: [number, number, number, number] }[] = [
+  { label: "White", rgba: [255, 255, 255, 255] },
+  { label: "Gray", rgba: [229, 231, 235, 255] },
+  { label: "Dark", rgba: [31, 35, 41, 255] },
+];
+
+/** Must match MAX_PIXELS in combine.rs. */
+const MAX_PIXELS = 120_000_000;
+/** Past this on a side, trackers and chat apps tend to shrink the picture until its text is unreadable. */
+const LARGE_SIDE = 8000;
+
+const STORE_KEY = "mscreen.combine";
+interface Choices {
+  layout: CombineLayout;
+  spacing: number;
+  background: number;
+}
+
+function storedChoices(): Choices {
+  const fallback: Choices = { layout: "row", spacing: 8, background: 0 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") as Partial<Choices>;
+    return {
+      layout: saved.layout && saved.layout in LAYOUTS ? saved.layout : fallback.layout,
+      spacing: SPACINGS.some((s) => s.px === saved.spacing) ? saved.spacing! : fallback.spacing,
+      background: BACKGROUNDS[saved.background ?? -1] ? saved.background! : fallback.background,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** A combination goes where its screenshots are when they share a ticket, else where new captures go. */
+export function combineTicketFor(shots: LibraryItem[], activeTicket: string | null): string | null {
+  const tickets = new Set(shots.map((i) => i.ticket));
+  return tickets.size === 1 ? [...tickets][0] : activeTicket;
+}
+
+interface Props {
+  /** The screenshots to combine, two or more, in the order they were picked. */
+  items: LibraryItem[];
+  /** What each one's card is called, for the order strip and the new screenshot's title. */
+  titleOf(item: LibraryItem): string;
+  /** The ticket the new screenshot goes into; null for the Inbox. */
+  ticket: string | null;
+  onClose(): void;
+  /** The new screenshot was saved at `path`. */
+  onCombined(path: string, count: number): void;
+  onError(what: string, e: unknown): void;
+  /** Size of the preview box; the quick panel passes a smaller one. */
+  preview?: { width: number; height: number };
+}
+
+/** Puts two or more screenshots together into a new one, with a preview of exactly what will be saved. */
+export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onError, preview = { width: 516, height: 260 } }: Props) {
+  // Oldest first: before and after read left to right, and top to bottom.
+  const [order, setOrder] = useState(() =>
+    [...items].sort((a, b) => (a.capturedAt ?? "").localeCompare(b.capturedAt ?? "") || a.modifiedMs - b.modifiedMs),
+  );
+  const [choices, setChoices] = useState<Choices>(storedChoices);
+  const [sizes, setSizes] = useState<Map<string, Size> | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+
+  useEffect(() => {
+    let gone = false;
+    api.imageSizes(items.map((i) => i.path)).then(
+      (list) => !gone && setSizes(new Map(items.map((it, i) => [it.path, list[i]]))),
+      (e) => !gone && setReadError(String(e)),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [items]);
+
+  const choose = (next: Partial<Choices>) => {
+    setChoices((c) => {
+      const merged = { ...c, ...next };
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(merged));
+      } catch {
+        // Not remembered for next time; the choice still applies now.
+      }
+      return merged;
+    });
+  };
+
+  const layouts = layoutsFor(order.length);
+  const layout = layouts.includes(choices.layout) ? choices.layout : "row";
+  const comp = useMemo(
+    () => (sizes ? compose(order.map((it) => sizes.get(it.path)!), layout, choices.spacing) : null),
+    [sizes, order, layout, choices.spacing],
+  );
+  const background = BACKGROUNDS[choices.background].rgba;
+  const tooBig = !!comp && comp.width * comp.height > MAX_PIXELS;
+  const large = !!comp && Math.max(comp.width, comp.height) > LARGE_SIDE;
+  const scale = comp ? Math.min(preview.width / comp.width, preview.height / comp.height, 1) : 1;
+
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= order.length) return;
+    setOrder((o) => {
+      const next = [...o];
+      [next[from], next[to]] = [next[to], next[from]];
+      return next;
+    });
+  };
+
+  const combine = async () => {
+    if (!comp || tooBig || working) return;
+    setWorking(true);
+    const first = titleOf(order[0]);
+    try {
+      const path = await api.combineImages({
+        paths: order.map((it) => it.path),
+        positions: comp.placed.map((p) => [p.x, p.y]),
+        width: comp.width,
+        height: comp.height,
+        background,
+        ticket,
+        title: `${first} + ${order.length - 1} more`,
+      });
+      onCombined(path, order.length);
+    } catch (e) {
+      setWorking(false);
+      onError("Combine", e);
+    }
+  };
+
+  return (
+    <DialogBackdrop onClose={onClose}>
+      <form
+        className="modal combine"
+        role="dialog"
+        aria-label={`Combine ${order.length} screenshots`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void combine();
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          // Esc ends here: the library and the quick panel use it to clear their own selection or close.
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        <div className="modal-head">
+          <h2>Combine {order.length} screenshots</h2>
+        </div>
+
+        <div className="combine-group" role="radiogroup" aria-label="Layout">
+          {layouts.map((id) => {
+            const L = LAYOUTS[id];
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={layout === id}
+                className="combine-layout"
+                title={L.hint}
+                onClick={() => choose({ layout: id })}
+              >
+                <L.icon size={20} strokeWidth={1.5} />
+                <span>{L.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="combine-options">
+          <div className="combine-option">
+            <span className="combine-label">Spacing</span>
+            <div className="combine-seg" role="radiogroup" aria-label="Spacing">
+              {SPACINGS.map((s) => (
+                <button
+                  key={s.px}
+                  type="button"
+                  role="radio"
+                  aria-checked={choices.spacing === s.px}
+                  title={s.px ? `${s.px} px between the screenshots and around them` : "Screenshots touch, no border"}
+                  onClick={() => choose({ spacing: s.px })}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="combine-option">
+            <span className="combine-label">Background</span>
+            <div className="combine-seg" role="radiogroup" aria-label="Background">
+              {BACKGROUNDS.map((b, i) => (
+                <button
+                  key={b.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={choices.background === i}
+                  onClick={() => choose({ background: i })}
+                >
+                  <span className="combine-swatch" style={{ background: `rgb(${b.rgba.slice(0, 3).join(",")})` }} />
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <ol className="combine-order" aria-label="Order">
+          {order.map((it, i) => (
+            <li key={it.path} title={titleOf(it)}>
+              <span className="combine-num">{i + 1}</span>
+              <img src={api.thumbUrl(it)} alt="" draggable={false} />
+              <span className="combine-moves">
+                <button type="button" className="icon-btn small" aria-label="Move earlier" title="Move earlier" disabled={i === 0} onClick={() => move(i, i - 1)}>
+                  <ChevronLeft size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn small"
+                  aria-label="Move later"
+                  title="Move later"
+                  disabled={i === order.length - 1}
+                  onClick={() => move(i, i + 1)}
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </span>
+            </li>
+          ))}
+        </ol>
+
+        <div className="combine-preview" style={{ height: preview.height }}>
+          {readError ? (
+            <span className="hint error">Could not read the screenshots: {readError}</span>
+          ) : !comp ? (
+            <span className="hint">Reading sizes</span>
+          ) : (
+            <div
+              className="combine-canvas"
+              style={{ width: comp.width * scale, height: comp.height * scale, background: `rgb(${background.slice(0, 3).join(",")})` }}
+            >
+              {comp.placed.map((p, i) => (
+                <img
+                  key={order[i].path}
+                  src={api.thumbUrl(order[i])}
+                  alt=""
+                  draggable={false}
+                  style={{ left: p.x * scale, top: p.y * scale, width: p.width * scale, height: p.height * scale }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          {/* Beside the buttons, so the size and the destination stay in view wherever the dialog scrolls. */}
+          <span className={tooBig ? "combine-summary error" : "combine-summary"}>
+            {comp && `${comp.width} × ${comp.height} px · nothing is resized · saved to ${ticket ?? "Inbox"}`}
+            {tooBig && ". Too big to make: pick fewer screenshots or another layout."}
+            {!tooBig && large && ". Very large: trackers may shrink it until small text is hard to read."}
+          </span>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary" autoFocus disabled={!comp || tooBig || working}>
+            {working ? "Combining" : "Combine"}
+          </button>
+        </div>
+      </form>
+    </DialogBackdrop>
+  );
+}

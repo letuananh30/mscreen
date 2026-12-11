@@ -451,13 +451,31 @@ pub fn create_capture(
     source: CaptureSource,
     now: DateTime<Local>,
 ) -> Result<PathBuf> {
+    write_new_capture(root, ticket, img, CaptureDoc::new(source, now), now)
+}
+
+/// A screenshot made by combining others (see combine.rs). It is a capture like any other, and its sidecar
+/// names the screenshots it came from, which are left as they were.
+pub fn create_combined(
+    root: &Path,
+    ticket: Option<&str>,
+    img: &RgbaImage,
+    title: Option<String>,
+    sources: &[String],
+    now: DateTime<Local>,
+) -> Result<PathBuf> {
+    let mut doc = CaptureDoc::new(CaptureSource { kind: "combined".into(), window_title: title, app_name: None }, now);
+    doc.extra.insert("combinedFrom".into(), Value::from(sources.to_vec()));
+    write_new_capture(root, ticket, img, doc, now)
+}
+
+fn write_new_capture(root: &Path, ticket: Option<&str>, img: &RgbaImage, doc: CaptureDoc, now: DateTime<Local>) -> Result<PathBuf> {
     let dir = ticket_dir(root, ticket);
     fs::create_dir_all(dir.join(META_DIR)).map_err(io_err(format!("Could not create {}", dir.display())))?;
     fs::create_dir_all(originals_dir(&dir)).map_err(io_err("Could not create the originals folder"))?;
     let stem = unique_stem(&dir, &capture_stem(ticket, now));
     let files = files_for(&dir.join(format!("{stem}.png")));
     let png = encode_png(img)?;
-    let doc = CaptureDoc::new(source, now);
     write_atomic(&files.original, &png)?;
     write_atomic(&files.image, &tag_png(&files.image, &png, &doc))?;
     write_doc(&files.doc, &doc)?;
@@ -945,6 +963,23 @@ mod tests {
         assert_eq!((loaded.width, loaded.height), (40, 30));
         assert_eq!(loaded.doc.source.window_title.as_deref(), Some("Chrome"));
         assert_eq!(ticket_of(&path).as_deref(), Some("AX-1"));
+    }
+
+    #[test]
+    fn a_combined_screenshot_is_a_capture_that_names_its_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sources = vec!["AX-1_2026-12-08_143001".to_string(), "AX-1_2026-12-08_143002".to_string()];
+        let path = create_combined(tmp.path(), Some("AX-1"), &img(20, 10), Some("Chrome + 1 more".into()), &sources, when(9))
+            .unwrap();
+        assert_eq!(path, tmp.path().join("AX-1").join("AX-1_2026-12-08_143009.png"));
+        let loaded = load(&path).unwrap();
+        assert_eq!((loaded.width, loaded.height), (20, 10));
+        assert_eq!(loaded.doc.source.kind, "combined");
+        assert_eq!(loaded.doc.source.window_title.as_deref(), Some("Chrome + 1 more"));
+        assert_eq!(loaded.doc.extra.get("combinedFrom"), Some(&Value::from(sources)));
+        let listed = list(tmp.path()).unwrap();
+        assert_eq!(listed.items.len(), 1);
+        assert_eq!(listed.items[0].kind, "image");
     }
 
     #[test]

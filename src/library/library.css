@@ -778,80 +778,6 @@
   border-top: 1px solid var(--border);
 }
 
-.context-menu {
-  position: fixed;
-  z-index: 60;
-  min-width: 200px;
-  padding: 4px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 10px 32px var(--shadow);
-}
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 30px;
-  padding: 0 10px 0 6px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.menu-item:hover,
-.menu-item:focus-visible,
-.menu-item[aria-expanded="true"] {
-  background: var(--accent-weak);
-}
-.menu-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-/* Muted, not faded: a disabled item often says why, and that must stay readable. */
-.menu-item[aria-disabled="true"] {
-  color: var(--muted);
-  cursor: default;
-}
-.menu-item[aria-disabled="true"] .menu-icon {
-  opacity: 0.6;
-}
-.menu-item[aria-disabled="true"]:hover {
-  background: transparent;
-}
-.menu-item.danger {
-  color: var(--danger-text);
-}
-.menu-icon {
-  display: inline-flex;
-  width: 18px;
-  justify-content: center;
-  color: var(--muted);
-}
-.menu-item.danger .menu-icon {
-  color: inherit;
-}
-.menu-label {
-  flex: 1;
-}
-.menu-hint {
-  margin-left: 16px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.menu-chevron {
-  margin-left: 8px;
-  color: var(--muted);
-}
-.menu-sep {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--border);
-}
-
 .thumb {
   position: relative;
 }
@@ -902,4 +828,157 @@
   min-width: 40px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* Combine dialog: layout tiles, two option rows, the order strip and a preview of the exact picture. */
+.modal.combine {
+  width: min(560px, calc(100vw - 32px));
+}
+.combine-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.combine-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.combine-layout:hover {
+  border-color: var(--border-strong);
+}
+.combine-layout[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--text-strong);
+}
+.combine-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-top: 14px;
+}
+.combine-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.combine-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.combine-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.combine-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+.combine-seg button:first-child {
+  border-left: 0;
+}
+.combine-seg button[aria-checked="true"] {
+  background: var(--accent-weak);
+  color: var(--text-strong);
+}
+.combine-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.combine-order {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0 0 4px;
+  list-style: none;
+  overflow-x: auto;
+}
+.combine-order li {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 96px;
+}
+.combine-order img {
+  width: 96px;
+  height: 60px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: var(--canvas);
+}
+.combine-num {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  text-align: center;
+}
+.combine-moves {
+  display: flex;
+  gap: 2px;
+}
+.combine-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 12px;
+  border-radius: 6px;
+  background: var(--canvas);
+}
+.combine-canvas {
+  position: relative;
+  box-shadow: 0 1px 4px var(--shadow);
+}
+.combine-canvas img {
+  position: absolute;
+  object-fit: fill;
+}
+.modal.combine .hint {
+  margin-top: 8px;
+}
+.combine-summary {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.combine-summary.error {
+  color: var(--danger-text);
+}
+/* Cancel and Combine stay in view when the dialog scrolls, as it does in the small quick panel. */
+.modal.combine .modal-foot {
+  position: sticky;
+  bottom: -16px;
+  margin-bottom: -16px;
+  padding-bottom: 16px;
+  background: var(--panel);
 }

@@ -19,6 +19,7 @@ import type {
   RecordingStatus,
   Settings,
   TicketInfo,
+  CombineRequest,
 } from "../types";
 import { createMockApi } from "./mock";
 
@@ -85,6 +86,10 @@ export interface Api {
   exportImages(paths: string[], format: ExportFormat): Promise<ExportReport>;
   listExports(): Promise<ExportItem[]>;
   compressImages(paths: string[]): Promise<CompressReport>;
+  /** Width and height of each picture, read from its file. */
+  imageSizes(paths: string[]): Promise<{ width: number; height: number }[]>;
+  /** Puts screenshots together into a new screenshot; the ones used stay as they were. Resolves to its path. */
+  combineImages(request: CombineRequest): Promise<string>;
   /** Stops the running job of this kind; what is already written stays. */
   cancelJob(kind: "export" | "compress" | "cut"): Promise<void>;
   getSettings(): Promise<Settings>;
@@ -174,6 +179,11 @@ function createTauriApi(): Api {
     exportImages: (paths, format) => invoke<ExportReport>("export_images", { paths, format }),
     listExports: () => invoke<ExportItem[]>("list_exports"),
     compressImages: (paths) => invoke<CompressReport>("compress_images", { paths }),
+    async imageSizes(paths) {
+      const sizes = await invoke<[number, number][]>("image_sizes", { paths });
+      return sizes.map(([width, height]) => ({ width, height }));
+    },
+    combineImages: (request) => invoke<string>("combine_images", { request }),
     cancelJob: (kind) => invoke("cancel_job", { kind }),
     getSettings: () => invoke<Settings>("get_settings"),
     saveSettings: (settings, moveExisting = false) => invoke<Settings>("save_settings", { settings, moveExisting }),

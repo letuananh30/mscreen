@@ -351,6 +351,26 @@ export function createMockApi(): Api {
       const before = paths.length * 300_000;
       return { compressed: paths.length, unchanged: 0, bytesBefore: before, bytesAfter: Math.round(before * 0.68), failed: [] };
     },
+    imageSizes: async (paths) => paths.map((p) => ({ width: get(p).width, height: get(p).height })),
+    async combineImages(request) {
+      const c = document.createElement("canvas");
+      c.width = request.width;
+      c.height = request.height;
+      const g = c.getContext("2d")!;
+      const [r, gr, b, a] = request.background;
+      g.fillStyle = `rgba(${r}, ${gr}, ${b}, ${a / 255})`;
+      g.fillRect(0, 0, c.width, c.height);
+      for (const [i, p] of request.paths.entries()) {
+        const e = get(p);
+        const img = new Image();
+        img.src = e.flatUrl ?? e.originalUrl;
+        await img.decode();
+        g.drawImage(img, request.positions[i][0], request.positions[i][1]);
+      }
+      const path = add(request.ticket, c.toDataURL("image/png"), c.width, c.height, newDoc("combined", request.title), new Date());
+      emit("library-changed");
+      return path;
+    },
     async cancelJob(kind) {
       if (kind === "cut") cutCancelled = true;
     },

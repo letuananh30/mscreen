@@ -1,4 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ClipboardPaste, Copy, CopyPlus, Image as ImageIcon, Scissors, SquareDashedMousePointer, Trash2 } from "lucide-react";
 import type Konva from "konva";
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
@@ -6,7 +7,9 @@ import { isTextEntry } from "../lib/dom";
 import { useNotices } from "../lib/notices";
 import { ProblemNotice, reasonOf, useProblem } from "../lib/Problem";
 import { useRevealWhen } from "../lib/reveal";
+import { ContextMenu, type MenuEntry } from "../library/ContextMenu";
 import type { LoadedCapture, Rect, Shape, ToolId } from "../types";
+import { copiesOf, PASTE_STEP, storeAnnotations, storedAnnotations } from "./annotationClipboard";
 import { EditorStage, zoomAround, type DocState, type View } from "./EditorStage";
 import { CAPTION_FONT, canvasToPng, captionLayout, renderLayer, withCaption } from "./exportPng";
 import { intersect, roundRect, translateShape } from "./geometry";
@@ -59,7 +62,11 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const doc = hist.present;
   const [tool, setTool] = useState<ToolId>("arrow");
   const [style, setStyle] = useState<StyleState>(loadStyle);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** The right-click menu, at a point in the window. */
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Pastes since the last copy: each one lands a step further, so copies never hide each other. */
+  const pasteCount = useRef(0);
   const [view, setView] = useState<View>({ zoom: 1, x: 0, y: 0 });
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [cropDraft, setCropDraft] = useState<Rect | null>(null);
@@ -90,7 +97,14 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const imgH = image?.naturalHeight ?? 0;
   const fullRect: Rect = { x: 0, y: 0, width: imgW, height: imgH };
   const bounds = doc.crop ?? fullRect;
-  const selected = doc.shapes.find((s) => s.id === selectedId);
+  const selectedShapes = doc.shapes.filter((s) => selectedIds.includes(s.id));
+  // The style bar follows the selection when everything in it takes the same kind of style.
+  const styleTarget =
+    selectedShapes.length > 0 && selectedShapes.every((s) => styleKindOf("select", s) === styleKindOf("select", selectedShapes[0]))
+      ? selectedShapes[0]
+      : undefined;
+  /** Annotations picked with the Select tool, which Ctrl+C, Ctrl+X, Ctrl+D and the menu act on. */
+  const picked = tool === "select" ? selectedShapes : [];
 
   // Save and export run from timers and event listeners, so they read the latest state through this ref.
   const latest = useRef({ cap, doc, bounds, caption: captionDraft.trim() });
@@ -207,7 +221,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
           captionOnImage: c.doc.captionOnImage ?? false,
         });
         setCaptionDraft(c.doc.caption ?? "");
-        setSelectedId(null);
+        setSelectedIds([]);
         setCropDraft(null);
         setTool((t) => (t === "crop" ? "arrow" : t));
         setSaveState("saved");
@@ -367,9 +381,10 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
       saveStyle(next);
       return next;
     });
-    if (!selectedId) return;
+    if (selectedIds.length === 0) return;
+    const ids = new Set(selectedIds);
     hist.commit((d) => {
-      const shapes = d.shapes.map((s) => (s.id === selectedId ? restyle(s, changed) : s));
+      const shapes = d.shapes.map((s) => (ids.has(s.id) ? restyle(s, changed) : s));
       return shapes.some((s, i) => s !== d.shapes[i]) ? { ...d, shapes } : d;
     });
   };
@@ -377,7 +392,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   const chooseTool = (t: ToolId) => {
     if (t === "crop") {
       setCropDraft(doc.crop ?? fullRect);
-      setSelectedId(null);
+      setSelectedIds([]);
       fitTo(fullRect);
     } else if (tool === "crop") {
       setCropDraft(null);
@@ -403,9 +418,97 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   };
 
   const removeSelected = () => {
-    if (!selectedId) return;
-    hist.commit((d) => ({ ...d, shapes: d.shapes.filter((s) => s.id !== selectedId) }));
-    setSelectedId(null);
+    if (selectedIds.length === 0) return;
+    const ids = new Set(selectedIds);
+    hist.commit((d) => ({ ...d, shapes: d.shapes.filter((s) => !ids.has(s.id)) }));
+    setSelectedIds([]);
+  };
+
+  const annotations = (n: number) => (n === 1 ? "1 annotation" : `${n} annotations`);
+
+  const copyAnnotations = () => {
+    if (picked.length === 0) return;
+    storeAnnotations(picked);
+    pasteCount.current = 0;
+    showToast(`Copied ${annotations(picked.length)}: Ctrl+V pastes them here or on another screenshot`);
+  };
+
+  const cutAnnotations = () => {
+    if (picked.length === 0) return;
+    storeAnnotations(picked);
+    // The cut ones are gone, so the first paste goes back exactly where they were.
+    pasteCount.current = -1;
+    removeSelected();
+  };
+
+  /** Adds copies, selected and ready to move with the Select tool. */
+  const insertCopies = (source: Shape[], offset: number) => {
+    const copies = copiesOf(source, offset, bounds, doc.shapes);
+    if (copies.length === 0) return;
+    hist.commit((d) => ({ ...d, shapes: [...d.shapes, ...copies] }));
+    if (tool !== "select") chooseTool("select");
+    setSelectedIds(copies.map((c) => c.id));
+  };
+
+  const pasteAnnotations = () => {
+    const source = storedAnnotations();
+    if (source.length === 0) {
+      showToast("Nothing to paste yet: select annotations and press Ctrl+C");
+      return;
+    }
+    pasteCount.current += 1;
+    insertCopies(source, PASTE_STEP * pasteCount.current);
+  };
+
+  const duplicateAnnotations = () => insertCopies(picked, PASTE_STEP);
+
+  const selectAll = () => {
+    if (doc.shapes.length === 0) return;
+    if (tool !== "select") chooseTool("select");
+    setSelectedIds(doc.shapes.map((s) => s.id));
+  };
+
+  /** A right-click on an annotation picks it (with any tool) unless it is already part of the selection. */
+  const openMenu = (x: number, y: number, hitId: string | null) => {
+    if (hitId) {
+      if (!selectedIds.includes(hitId) || tool !== "select") setSelectedIds([hitId]);
+      if (tool !== "select") chooseTool("select");
+    }
+    setMenu({ x, y });
+  };
+
+  const menuEntries = (): MenuEntry[] => {
+    const n = picked.length;
+    const forSelection: MenuEntry[] =
+      n === 0
+        ? []
+        : [
+            { label: n === 1 ? "Copy" : `Copy ${n} annotations`, icon: Copy, hint: "Ctrl+C", onSelect: copyAnnotations },
+            { label: n === 1 ? "Cut" : `Cut ${n} annotations`, icon: Scissors, hint: "Ctrl+X", onSelect: cutAnnotations },
+            { label: "Duplicate", icon: CopyPlus, hint: "Ctrl+D", onSelect: duplicateAnnotations },
+          ];
+    return [
+      ...forSelection,
+      {
+        label: "Paste",
+        icon: ClipboardPaste,
+        hint: "Ctrl+V",
+        disabled: storedAnnotations().length === 0,
+        onSelect: pasteAnnotations,
+      },
+      {
+        label: "Select all",
+        icon: SquareDashedMousePointer,
+        hint: "Ctrl+A",
+        disabled: doc.shapes.length === 0,
+        onSelect: selectAll,
+      },
+      ...(n > 0
+        ? (["separator", { label: n === 1 ? "Delete" : `Delete ${n} annotations`, icon: Trash2, hint: "Del", danger: true, onSelect: removeSelected }] as MenuEntry[])
+        : []),
+      "separator",
+      { label: "Copy screenshot", icon: ImageIcon, hint: n === 0 ? "Ctrl+C" : undefined, onSelect: () => void copy() },
+    ];
   };
 
   const commitCaption = () => {
@@ -429,8 +532,9 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
   useEffect(() => setCaptionDraft(doc.caption), [doc.caption]);
 
   const nudge = (dx: number, dy: number) => {
-    if (!selectedId) return;
-    hist.commit((d) => ({ ...d, shapes: d.shapes.map((s) => (s.id === selectedId ? translateShape(s, dx, dy) : s)) }));
+    if (selectedIds.length === 0) return;
+    const ids = new Set(selectedIds);
+    hist.commit((d) => ({ ...d, shapes: d.shapes.map((s) => (ids.has(s.id) ? translateShape(s, dx, dy) : s)) }));
   };
 
   // Re-attached every render so the handlers always see current state.
@@ -443,7 +547,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         void flush();
         return;
       }
-      if (isTextEntry(e.target)) return;
+      if (isTextEntry(e.target) || menu) return;
       if (e.key === "Escape" && problem) return setProblem(null);
       if (e.key === " ") {
         e.preventDefault();
@@ -454,7 +558,12 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         const actions: Record<string, () => void> = {
           z: e.shiftKey ? hist.redo : hist.undo,
           y: hist.redo,
-          c: () => void copy(),
+          // With annotations picked, Ctrl+C copies them; otherwise it copies the screenshot, as always.
+          c: () => (picked.length > 0 ? copyAnnotations() : void copy()),
+          x: cutAnnotations,
+          v: pasteAnnotations,
+          d: duplicateAnnotations,
+          a: selectAll,
           "0": () => zoom("fit"),
           "1": () => zoom("actual"),
           "=": () => zoom("in"),
@@ -469,10 +578,10 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         return;
       }
       if (e.altKey) return;
-      if (e.key === "Escape") return tool === "crop" ? cancelCrop() : setSelectedId(null);
+      if (e.key === "Escape") return tool === "crop" ? cancelCrop() : setSelectedIds([]);
       if (e.key === "Enter" && tool === "crop") return applyCrop();
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedId) return removeSelected();
-      if (e.key.startsWith("Arrow") && selectedId && tool === "select") {
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) return removeSelected();
+      if (e.key.startsWith("Arrow") && selectedIds.length > 0 && tool === "select") {
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
         const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
@@ -500,7 +609,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     <div className="editor">
       <Toolbar
         tool={tool}
-        styleKind={styleKindOf(tool, selected)}
+        styleKind={styleKindOf(tool, styleTarget)}
         style={style}
         canUndo={hist.canUndo}
         canRedo={hist.canRedo}
@@ -526,11 +635,12 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
             view={view}
             size={size}
             spaceDown={spaceDown}
-            selectedId={selectedId}
+            selectedIds={selectedIds}
             cropDraft={cropDraft}
             stageRef={stageRef}
             contentRef={contentRef}
-            onSelect={setSelectedId}
+            onSelect={setSelectedIds}
+            onMenu={openMenu}
             onCommit={hist.commit}
             onView={userView}
             onCropDraft={setCropDraft}
@@ -587,6 +697,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
           </label>
         </div>
       )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menuEntries()} onClose={() => setMenu(null)} />}
       <div className="statusbar">
         <span className="ticket-chip" title="The ticket this screenshot belongs to">
           {cap ? cap.ticket ?? "Inbox" : ""}
@@ -597,6 +708,11 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
           </button>
         )}
         <span className="spacer" />
+        {picked.length > 0 && (
+          <span className="muted selection-hint">
+            {annotations(picked.length)} selected · drag to move · Del deletes · Ctrl+C copies · right-click for more
+          </span>
+        )}
         {image && (
           <span className="muted">
             {Math.round(bounds.width)} × {Math.round(bounds.height)}

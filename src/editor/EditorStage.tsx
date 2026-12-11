@@ -71,12 +71,14 @@ interface Props {
   view: View;
   size: { width: number; height: number };
   spaceDown: boolean;
-  selectedId: string | null;
+  selectedIds: string[];
   cropDraft: Rect | null;
   stageRef: RefObject<Konva.Stage | null>;
   contentRef: RefObject<Konva.Layer | null>;
-  onSelect(id: string | null): void;
+  onSelect(ids: string[]): void;
   onCommit(next: (prev: DocState) => DocState): void;
+  /** A right-click at (`x`, `y`) in the window, on the annotation `hitId` if there is one under it. */
+  onMenu(x: number, y: number, hitId: string | null): void;
   onView(next: (prev: View) => View): void;
   onCropDraft(r: Rect): void;
 }
@@ -85,8 +87,8 @@ type MouseEvt = Konva.KonvaEventObject<MouseEvent>;
 type PointerEvt = Konva.KonvaEventObject<PointerEvent>;
 
 export function EditorStage(props: Props) {
-  const { image, doc, tool, style, view, size, spaceDown, selectedId, cropDraft, stageRef, contentRef } = props;
-  const { onSelect, onCommit, onView, onCropDraft } = props;
+  const { image, doc, tool, style, view, size, spaceDown, selectedIds, cropDraft, stageRef, contentRef } = props;
+  const { onSelect, onCommit, onView, onCropDraft, onMenu } = props;
   const imgW = image.naturalWidth;
   const imgH = image.naturalHeight;
 
@@ -98,6 +100,9 @@ export function EditorStage(props: Props) {
   };
   const drawStart = useRef<{ x: number; y: number } | null>(null);
   const cropStart = useRef<{ x: number; y: number } | null>(null);
+  /** A selection box being dragged over empty space with the Select tool; Shift or Ctrl adds to the selection. */
+  const marqueeStart = useRef<{ x: number; y: number; keep: string[] } | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
   const pan = useRef<{ cx: number; cy: number; vx: number; vy: number } | null>(null);
   // Where the cursor really is during a pen stroke; the drawn line lags slightly behind it.
   const penCursor = useRef<Pt | null>(null);
@@ -136,7 +141,8 @@ export function EditorStage(props: Props) {
   const snapTolerance = SNAP_PX / view.zoom;
   /** Moves a dragged box onto nearby edges and centres; returns where it should be. */
   const snapDrag = (id: string, box: Box): Box => {
-    if (altDown.current) {
+    // Several annotations move as one; snapping only the one under the pointer would pull it away from the rest.
+    if (altDown.current || picked.length > 1) {
       setGuides([]);
       return box;
     }
@@ -157,17 +163,34 @@ export function EditorStage(props: Props) {
   const drawn = draft ? [...shapes, draft] : shapes;
   const redacts = drawn.filter((s): s is RedactShape => s.type === "redact");
   const ordered = [...drawn.filter((s) => s.type !== "redact"), ...redacts];
-  const selected = tool === "select" && !editing ? shapes.find((s) => s.id === selectedId) : undefined;
+  const selectedSet = new Set(selectedIds);
+  const picked = tool === "select" && !editing ? shapes.filter((s) => selectedSet.has(s.id)) : [];
+  const selected = picked.length === 1 ? picked[0] : undefined;
   const lineSel = selected && (selected.type === "arrow" || selected.type === "line") ? selected : undefined;
+  const pickedKey = picked.map((s) => s.id).join(",");
 
+  // One annotation gets its own handles; several get one frame around them all and move together.
   useEffect(() => {
     const tr = trRef.current;
     const stage = stageRef.current;
     if (!tr || !stage) return;
-    const node = selected && !lineSel ? stage.findOne(`#${selected.id}`) : undefined;
-    tr.nodes(node ? [node] : []);
+    const ids = lineSel ? [] : pickedKey ? pickedKey.split(",") : [];
+    tr.nodes(ids.flatMap((id) => stage.findOne(`#${id}`) ?? []));
     tr.getLayer()?.batchDraw();
-  }, [selected, lineSel, stageRef]);
+  }, [pickedKey, lineSel, doc.shapes, stageRef]);
+
+  /** Click picks one annotation; Shift or Ctrl+click adds or removes it; pressing on a picked one keeps the group. */
+  const pick = (id: string, additive: boolean) => {
+    if (additive) onSelect(selectedSet.has(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]);
+    else if (!selectedSet.has(id)) onSelect([id]);
+  };
+
+  /** Where each annotation is drawn, in image pixels, as Konva measures it. */
+  const drawnBox = (id: string): Rect | null => {
+    const layer = contentRef.current;
+    const node = layer?.findOne(`#${id}`);
+    return layer && node ? node.getClientRect({ relativeTo: layer }) : null;
+  };
 
   useEffect(() => {
     const tr = cropTrRef.current;
@@ -188,6 +211,22 @@ export function EditorStage(props: Props) {
   const finishPointer = () => {
     // Guides only live while a box is drawn, moved or resized; any release of the button ends that.
     setGuides([]);
+    if (marqueeStart.current) {
+      const keep = marqueeStart.current.keep;
+      marqueeStart.current = null;
+      const m = marquee;
+      setMarquee(null);
+      if (!m || m.width < 3 / view.zoom || m.height < 3 / view.zoom) return;
+      // Only what lies wholly inside the box: dragging across a large highlight does not grab it.
+      const inside = doc.shapes
+        .filter((s) => {
+          const b = drawnBox(s.id);
+          return b && b.x >= m.x && b.y >= m.y && b.x + b.width <= m.x + m.width && b.y + b.height <= m.y + m.height;
+        })
+        .map((s) => s.id);
+      onSelect([...new Set([...keep, ...inside])]);
+      return;
+    }
     if (pan.current) {
       pan.current = null;
       return;
@@ -214,7 +253,7 @@ export function EditorStage(props: Props) {
     setDraft(null);
     if (!d || isTooSmall(d)) return;
     onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, d] }));
-    onSelect(d.id);
+    onSelect([d.id]);
   };
   upRef.current = finishPointer;
 
@@ -236,7 +275,11 @@ export function EditorStage(props: Props) {
     const onEmpty = e.target === stage || e.target.name() === "base";
 
     if (tool === "select") {
-      if (onEmpty) onSelect(null);
+      if (!onEmpty) return;
+      const additive = evt.shiftKey || evt.ctrlKey || evt.metaKey;
+      marqueeStart.current = { x: pointer.x, y: pointer.y, keep: additive ? selectedIds : [] };
+      setMarquee({ x: pointer.x, y: pointer.y, width: 0, height: 0 });
+      if (!additive) onSelect([]);
       return;
     }
     if (tool === "crop") {
@@ -272,7 +315,7 @@ export function EditorStage(props: Props) {
           radius: stepRadius(style.fontSize),
         };
         onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, shape] }));
-        onSelect(id);
+        onSelect([id]);
         return;
       }
       case "arrow":
@@ -309,6 +352,11 @@ export function EditorStage(props: Props) {
     }
     const p = stageRef.current?.getRelativePointerPosition();
     if (!p) return;
+    if (marqueeStart.current) {
+      const m = marqueeStart.current;
+      setMarquee(normRect(m.x, m.y, p.x, p.y));
+      return;
+    }
     if (cropStart.current) {
       const s = cropStart.current;
       onCropDraft(intersect(normRect(s.x, s.y, p.x, p.y), imgW, imgH));
@@ -383,13 +431,35 @@ export function EditorStage(props: Props) {
     onView((v) => ({ ...v, x: v.x - dx, y: v.y - dy }));
   };
 
-  const changeShape = (next: Shape) =>
-    onCommit((prev) => ({ ...prev, shapes: prev.shapes.map((s) => (s.id === next.id ? next : s)) }));
+  // Moving several annotations ends one drag per annotation, all in the same event: they become one undo step.
+  const pendingChanges = useRef(new Map<string, Shape>());
+  const changeShape = (next: Shape) => {
+    const pending = pendingChanges.current;
+    const first = pending.size === 0;
+    pending.set(next.id, next);
+    if (!first) return;
+    queueMicrotask(() => {
+      const batch = new Map(pending);
+      pending.clear();
+      onCommit((prev) => ({ ...prev, shapes: prev.shapes.map((s) => batch.get(s.id) ?? s) }));
+    });
+  };
+
+  /** The topmost annotation under the pointer, whatever tool is active, for the right-click menu. */
+  const hitAt = (p: { x: number; y: number }): string | null => {
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const s = ordered[i];
+      if (s === draft) continue;
+      const b = drawnBox(s.id);
+      if (b && p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height) return s.id;
+    }
+    return null;
+  };
 
   const startEditText = (id: string) => {
     const s = doc.shapes.find((x) => x.id === id);
     if (s?.type !== "text") return;
-    onSelect(id);
+    onSelect([id]);
     setEditing({ shape: s, isNew: false });
   };
 
@@ -405,12 +475,12 @@ export function EditorStage(props: Props) {
       if (!text) return;
       const shape = { ...e.shape, text };
       onCommit((prev) => ({ ...prev, shapes: [...prev.shapes, shape] }));
-      onSelect(shape.id);
+      onSelect([shape.id]);
       return;
     }
     if (!text) {
       onCommit((prev) => ({ ...prev, shapes: prev.shapes.filter((s) => s.id !== e.shape.id) }));
-      onSelect(null);
+      onSelect([]);
     } else if (text !== e.shape.text) {
       changeShape({ ...e.shape, text });
     }
@@ -437,7 +507,12 @@ export function EditorStage(props: Props) {
         onMouseUp={finishPointer}
         onDragEnd={() => setGuides([])}
         onWheel={handleWheel}
-        onContextMenu={(e) => e.evt.preventDefault()}
+        onContextMenu={(e) => {
+          e.evt.preventDefault();
+          const p = stageRef.current?.getRelativePointerPosition();
+          if (tool === "crop" || editing || !p) return;
+          onMenu(e.evt.clientX, e.evt.clientY, hitAt(p));
+        }}
       >
         <Layer ref={contentRef}>
           <Group clipFunc={(ctx) => ctx.rect(clip.x, clip.y, clip.width, clip.height)}>
@@ -451,7 +526,7 @@ export function EditorStage(props: Props) {
                 interactive={tool === "select" && s !== draft}
                 hidden={editing?.shape.id === s.id}
                 zoom={view.zoom}
-                onSelect={onSelect}
+                onSelect={pick}
                 onChange={changeShape}
                 onEditText={startEditText}
                 onSnapDrag={snapDrag}
@@ -466,7 +541,7 @@ export function EditorStage(props: Props) {
             flipEnabled={false}
             ignoreStroke
             keepRatio={selected?.type === "text" || selected?.type === "step"}
-            enabledAnchors={trAnchors}
+            enabledAnchors={picked.length > 1 ? [] : trAnchors}
             anchorSize={9}
             anchorCornerRadius={2}
             anchorStroke={ACCENT}
@@ -493,6 +568,19 @@ export function EditorStage(props: Props) {
             }}
           />
           <SnapGuides guides={guides} zoom={view.zoom} />
+          {marquee && (
+            <KRect
+              listening={false}
+              x={marquee.x}
+              y={marquee.y}
+              width={marquee.width}
+              height={marquee.height}
+              fill="rgba(79, 140, 255, 0.08)"
+              stroke={ACCENT}
+              strokeWidth={1 / view.zoom}
+              dash={[4 / view.zoom, 3 / view.zoom]}
+            />
+          )}
           {lineSel &&
             [0, 1].map((i) => (
               <Circle

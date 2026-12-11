@@ -218,7 +218,7 @@ export function Toolbar(p: Props) {
           <ZoomIn size={18} />
         </button>
         <div className="sep soft" />
-        <button className="btn primary" onClick={p.onCopy} title="Copy screenshot (Ctrl+C)">
+        <button className="btn primary" onClick={p.onCopy} title="Copy screenshot (Ctrl+C when no annotation is selected)">
           <Copy size={16} />
           {/* No "label" class: Copy is the core path's last step and keeps its word at every width. */}
           <span>Copy</span>

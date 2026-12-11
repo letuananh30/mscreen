@@ -1,5 +1,6 @@
 mod audio;
 mod capture;
+mod combine;
 mod commands;
 mod convert;
 mod dragout;
@@ -182,6 +183,8 @@ pub fn run() {
             commands::list_microphones,
             commands::cut_video,
             commands::compress_images,
+            commands::image_sizes,
+            commands::combine_images,
             commands::cancel_job,
             commands::overlay_session,
             commands::scroll_target,

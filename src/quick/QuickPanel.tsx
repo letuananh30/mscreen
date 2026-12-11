@@ -1,8 +1,9 @@
-import { Copy, FolderInput, LayoutGrid, Monitor, Pencil, Play, Scan, Square, X } from "lucide-react";
+import { Combine, Copy, FolderInput, LayoutGrid, Monitor, Pencil, Play, Scan, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CaptureKind, type CaptureSaved } from "../lib/api";
 import { isOnButton, isTextEntry } from "../lib/dom";
 import { ProblemNotice, useProblem } from "../lib/Problem";
+import { CombineDialog, combineTicketFor } from "../library/CombineDialog";
 import { ContextMenu, type MenuEntry } from "../library/ContextMenu";
 import { captureTitle, dayLabel, formatBytes, timeLabel, useEvent } from "../library/Library";
 import { prettyHotkey } from "../library/SettingsPanel";
@@ -14,6 +15,8 @@ import "./quick.css";
 /** Four columns, four rows in view; the rest of the newest captures scroll, older ones are in the library. */
 const LIMIT = 60;
 const COLUMNS = 4;
+/** The combine dialog's preview inside the panel's 540 px window. */
+const COMBINE_PREVIEW = { width: 448, height: 120 };
 /** A row of the library's menu and its frame, in px (library.css): the Move to menu holds what fits above its button. */
 const MENU_ROW = 30;
 const MENU_FRAME = 10;
@@ -30,6 +33,16 @@ export function QuickPanel() {
   const [settings, setSettings] = useState<Settings | null>(null);
   /** The tile Copy, Edit and the keyboard act on: the capture just made, or one the user clicked. */
   const [selected, setSelected] = useState<string | null>(null);
+  /** Every tile picked: the selected one, plus any added with Ctrl+click or Shift+click to combine or copy together. */
+  const [picked, setPickedState] = useState<string[]>([]);
+  // Read by clicks that follow each other before a render, so each one counts.
+  const pickedNow = useRef<string[]>([]);
+  const setPicked = (next: string[]) => {
+    pickedNow.current = next;
+    setPickedState(next);
+  };
+  /** The screenshots in the Combine dialog while it is open. */
+  const [combining, setCombining] = useState<LibraryItem[] | null>(null);
   /** The user has reached for the panel during this showing: it no longer hides by itself. */
   const [held, setHeld] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -63,6 +76,7 @@ export function QuickPanel() {
   const apply = useCallback((next: QuickState) => {
     if (seq.current !== next.seq) {
       setSelected(next.path);
+      setPicked(next.path ? [next.path] : []);
       setHeld(false);
       setNote(null);
       grid.current?.scrollTo({ top: 0 });
@@ -91,27 +105,59 @@ export function QuickPanel() {
   useEvent<boolean>("recording-changed", setRecording);
 
   const saving = quick?.saving ?? false;
-  const current = items.find((i) => i.path === selected) ?? null;
+  // With one tile left picked after Ctrl+clicks, that one is what Copy, Move and Edit act on.
+  const primary = picked.length === 1 ? picked[0] : selected;
+  const current = items.find((i) => i.path === primary) ?? null;
+  const pickedItems = items.filter((i) => picked.includes(i.path));
+  const several = pickedItems.length > 1;
+  const combinable = several && pickedItems.every((i) => i.kind === "image");
+  /** Click picks one tile; Ctrl or Shift+click adds it to the picked ones, or takes it out. */
+  const pick = (path: string, add: boolean) => {
+    if (!add) {
+      setSelected(path);
+      setPicked([path]);
+      return;
+    }
+    const prev = pickedNow.current;
+    const has = prev.includes(path);
+    setPicked(has ? prev.filter((p) => p !== path) : [...prev, path]);
+    setSelected((s) => (has ? (s === path ? null : s) : path));
+    setHeld(true);
+  };
   const limitMb = settings?.attachmentLimitMb ?? 0;
   const over = (it: LibraryItem) => (limitMb > 0 && it.size > limitMb * 1024 * 1024 ? `Over ${limitMb} MB` : null);
 
   const seconds = settings?.quickPanelSeconds ?? 5;
   // A problem on screen keeps the panel up: it must not vanish before it is read.
-  const counting = !!quick?.autoHide && seconds > 0 && !quick.waiting && !saving && !held && !problem;
+  const counting = !!quick?.autoHide && seconds > 0 && !quick.waiting && !saving && !held && !problem && !combining;
 
   const close = () => void api.hideQuick();
   const drag = (it: LibraryItem) => (e: React.DragEvent) => {
     // The shell takes over the drag, so the drop target gets the real file, as from Explorer.
     e.preventDefault();
-    setSelected(it.path);
     setHeld(true);
-    void api.startDrag([it.path]).catch(fail("Drag", undefined, "Drag it again, or use Copy and paste it."));
+    // Dragging one of several picked tiles takes them all along.
+    const paths = several && picked.includes(it.path) ? pickedItems.map((i) => i.path) : [it.path];
+    if (paths.length === 1) pick(it.path, false);
+    void api.startDrag(paths).catch(fail("Drag", undefined, "Drag it again, or use Copy and paste it."));
   };
   const copy = (it: LibraryItem): Promise<void> => {
     const again = () => void copy(it);
     // A recording cannot go on the clipboard as a picture: copy the file itself, as Explorer does.
     if (it.kind === "image") return api.copyFile(it.path).then(() => say("Copied to clipboard"), fail("Copy", again));
     return api.copyFiles([it.path]).then(() => say("Copied the file: paste it into a chat or an upload box"), fail("Copy", again));
+  };
+  const copyPicked = (): Promise<void> =>
+    api
+      .copyFiles(pickedItems.map((i) => i.path))
+      .then(() => say(`Copied ${pickedItems.length} files: paste them into a chat or an upload box`), fail("Copy", () => void copyPicked()));
+  const combined = (path: string, count: number) => {
+    setCombining(null);
+    setSelected(path);
+    setPicked([path]);
+    say(`Combined ${count} screenshots: drag or copy the new one`);
+    grid.current?.scrollTo({ top: 0 });
+    refresh();
   };
   const openLabel = (it: LibraryItem | null) => (it?.kind === "video" ? "Open in player" : "Open in editor");
   const edit = (it: LibraryItem) => void api.openEditor(it.path).catch(fail(openLabel(it), () => edit(it)));
@@ -132,6 +178,7 @@ export function QuickPanel() {
   const move = (it: LibraryItem, ticket: string | null): Promise<void> =>
     api.moveItem(it.path, ticket).then((next) => {
       setSelected((s) => (s === it.path ? next : s));
+      setPicked(pickedNow.current.map((p) => (p === it.path ? next : p)));
       say(`Moved to ${ticket ?? "Inbox"}`);
       refresh();
     }, fail("Move", () => void move(it, ticket)));
@@ -156,12 +203,14 @@ export function QuickPanel() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // The ticket field and a focused button keep their own keys.
-      if (e.defaultPrevented || isTextEntry(e.target)) return;
+      // The ticket field and a focused button keep their own keys; the Combine dialog keeps all of them.
+      if (e.defaultPrevented || isTextEntry(e.target) || combining) return;
       if (e.key === "Escape") {
         if (problem) setProblem(null);
+        else if (several) pick(selected ?? picked[0], false);
         else close();
-      } else if (e.ctrlKey && e.key.toLowerCase() === "c" && current) void copy(current);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "c" && several) void copyPicked();
+      else if (e.ctrlKey && e.key.toLowerCase() === "c" && current) void copy(current);
       else if (e.key === "Enter" && current && !isOnButton(e.target)) edit(current);
     };
     window.addEventListener("keydown", onKey);
@@ -186,7 +235,7 @@ export function QuickPanel() {
       // Enter on the selected tile goes on to the window: it opens it, as Enter does anywhere in the panel.
       e.preventDefault();
       e.stopPropagation();
-      setSelected(it.path);
+      pick(it.path, e.key === " " && (e.ctrlKey || e.shiftKey));
     }
   };
 
@@ -199,16 +248,16 @@ export function QuickPanel() {
         className="quick-tile"
         role="option"
         aria-label={captureTitle(it)}
-        aria-selected={it.path === selected}
+        aria-selected={picked.includes(it.path)}
         tabIndex={it.path === rover ? 0 : -1}
         data-fresh={it.path === quick?.path || undefined}
         draggable
         onDragStart={drag(it)}
         onFocus={() => setFocusPath(it.path)}
         onKeyDown={tileKey(index, it)}
-        onClick={() => setSelected(it.path)}
+        onClick={(e) => pick(it.path, e.ctrlKey || e.shiftKey || e.metaKey)}
         onDoubleClick={() => edit(it)}
-        title={`${captureTitle(it)} · ${it.ticket ?? "Inbox"}\nDrag into a chat, a ticket or a folder · Double-click to ${openLabel(it).toLowerCase()}`}
+        title={`${captureTitle(it)} · ${it.ticket ?? "Inbox"}\nDrag into a chat, a ticket or a folder · Double-click to ${openLabel(it).toLowerCase()} · Ctrl+click to pick several`}
       >
         <div className="quick-thumb">
           <img src={api.thumbUrl(it)} alt="" loading="lazy" decoding="async" draggable={false} />
@@ -310,6 +359,11 @@ export function QuickPanel() {
           <div className="quick-note" role="status" title={note}>
             {note}
           </div>
+        ) : several ? (
+          <div className="quick-text">
+            <div className="quick-title">{pickedItems.length} selected</div>
+            <div className="quick-sub">Ctrl+click adds or removes one · Esc keeps just the last</div>
+          </div>
         ) : current ? (
           <div className="quick-text">
             <div className="quick-title" title={captureTitle(current)}>
@@ -330,32 +384,61 @@ export function QuickPanel() {
         ) : (
           <div className="quick-text quick-sub">Click a capture, or drag it into a chat or a ticket</div>
         )}
-        <button className="btn" disabled={!current} onClick={openMove} aria-haspopup="menu" title="Move to">
-          <FolderInput size={14} /> Move to
-        </button>
-        <button
-          className="btn"
-          disabled={!current}
-          onClick={() => current && void copy(current)}
-          title={current?.kind === "video" ? "Copy file" : "Copy screenshot"}
-        >
-          <Copy size={14} /> Copy
-        </button>
-        <button
-          className="btn"
-          disabled={!current}
-          onClick={() => current && edit(current)}
-          aria-label={openLabel(current)}
-          title={openLabel(current)}
-        >
-          <Pencil size={14} /> Edit
-        </button>
+        {several ? (
+          <>
+            <button className="btn" onClick={() => void copyPicked()} title={`Copy ${pickedItems.length} files (Ctrl+C)`}>
+              <Copy size={14} /> Copy
+            </button>
+            <button
+              className="btn primary"
+              disabled={!combinable}
+              onClick={() => setCombining(pickedItems)}
+              title={combinable ? "Combine into one image: side by side, top to bottom or in a grid" : "Only screenshots can be combined, not recordings"}
+            >
+              <Combine size={14} /> Combine
+            </button>
+          </>
+        ) : (
+          <>
+            <button className="btn" disabled={!current} onClick={openMove} aria-haspopup="menu" title="Move to">
+              <FolderInput size={14} /> Move to
+            </button>
+            <button
+              className="btn"
+              disabled={!current}
+              onClick={() => current && void copy(current)}
+              title={current?.kind === "video" ? "Copy file" : "Copy screenshot"}
+            >
+              <Copy size={14} /> Copy
+            </button>
+            <button
+              className="btn"
+              disabled={!current}
+              onClick={() => current && edit(current)}
+              aria-label={openLabel(current)}
+              title={openLabel(current)}
+            >
+              <Pencil size={14} /> Edit
+            </button>
+          </>
+        )}
       </footer>
 
       {problem && (
         <div className="notices">
           <ProblemNotice problem={problem} onClose={() => setProblem(null)} />
         </div>
+      )}
+      {combining && (
+        <CombineDialog
+          items={combining}
+          titleOf={captureTitle}
+          ticket={combineTicketFor(combining, settings?.activeTicket ?? null)}
+          preview={COMBINE_PREVIEW}
+          onClose={() => setCombining(null)}
+          onCombined={combined}
+          onError={(what, e) => fail(what)(e)}
+        />
       )}
       {menu && current && (
         <ContextMenu

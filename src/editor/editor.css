@@ -212,6 +212,13 @@
   border-top: 1px solid var(--border);
   font-size: 12px;
 }
+/* Gives way first when the window is narrow. */
+.statusbar .selection-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .ticket-chip {
   padding: 1px 8px;
