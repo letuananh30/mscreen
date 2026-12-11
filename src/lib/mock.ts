@@ -363,9 +363,15 @@ export function createMockApi(): Api {
       for (const [i, p] of request.paths.entries()) {
         const e = get(p);
         const img = new Image();
-        img.src = e.flatUrl ?? e.originalUrl;
-        await img.decode();
-        g.drawImage(img, request.positions[i][0], request.positions[i][1]);
+        // onload, not decode(): a page in a hidden window can hold decode() back indefinitely.
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = e.flatUrl ?? e.originalUrl;
+        });
+        const [x, y] = request.positions[i];
+        const [w, h] = request.sizes[i];
+        g.drawImage(img, x, y, w, h);
       }
       const path = add(request.ticket, c.toDataURL("image/png"), c.width, c.height, newDoc("combined", request.title), new Date());
       emit("library-changed");

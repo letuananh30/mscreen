@@ -1461,6 +1461,7 @@ export function Library() {
       )}
       {combining && (
         <CombineDialog
+          key={combining.map((i) => i.path).join("|")}
           items={combining}
           titleOf={captureTitle}
           ticket={combineTicket(combining)}

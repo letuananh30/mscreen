@@ -90,10 +90,12 @@ export type Shape =
 
 export type CaptureKind = "region" | "window" | "fullscreen" | "import" | "video" | "combined";
 
-/** Screenshots put together into a new one, each at the top-left corner given in `positions` (same order). */
+/** Screenshots put together into a new one, each at the top-left corner and size given (same order as `paths`). */
 export interface CombineRequest {
   paths: string[];
   positions: [number, number][];
+  /** Width and height each is drawn at: its own, or larger when they are made to fit. */
+  sizes: [number, number][];
   width: number;
   height: number;
   /** RGBA, 0 to 255 each. */

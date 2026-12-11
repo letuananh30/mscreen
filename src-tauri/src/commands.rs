@@ -532,6 +532,8 @@ pub struct CombineRequest {
     paths: Vec<String>,
     /// Top-left corner of each screenshot, in the order of `paths`.
     positions: Vec<(u32, u32)>,
+    /// Width and height each screenshot is drawn at: its own, or larger when the user asked them to fit.
+    sizes: Vec<(u32, u32)>,
     width: u32,
     height: u32,
     /// RGBA of the space around and between the screenshots.
@@ -553,7 +555,8 @@ pub fn combine_images(app: AppHandle, state: State<'_, AppState>, request: Combi
         .iter()
         .map(|f| image::open(f).map(|i| i.to_rgba8()).map_err(|e| format!("Could not read {}: {e}", f.display())))
         .collect::<CmdResult<Vec<_>>>()?;
-    let picture = combine::compose(&images, &request.positions, request.width, request.height, request.background)?;
+    let picture =
+        combine::compose(&images, &request.positions, &request.sizes, request.width, request.height, request.background)?;
     let ticket = request.ticket.map(|t| library::sanitize_ticket(&t)).filter(|t| !t.is_empty());
     let sources: Vec<String> =
         files.iter().map(|f| f.file_stem().unwrap_or_default().to_string_lossy().to_string()).collect();

@@ -431,6 +431,7 @@ export function QuickPanel() {
       )}
       {combining && (
         <CombineDialog
+          key={combining.map((i) => i.path).join("|")}
           items={combining}
           titleOf={captureTitle}
           ticket={combineTicketFor(combining, settings?.activeTicket ?? null)}

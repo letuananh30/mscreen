@@ -19,6 +19,11 @@ const SPACINGS = [
   { label: "Large", px: 32 },
 ];
 
+const SIZINGS = [
+  { label: "Original", fit: false, hint: "Each screenshot keeps its own size; the background fills around the smaller ones" },
+  { label: "Fit", fit: true, hint: "The smaller screenshots are enlarged to line up with the largest, so no background is left over" },
+];
+
 const BACKGROUNDS: { label: string; rgba: [number, number, number, number] }[] = [
   { label: "White", rgba: [255, 255, 255, 255] },
   { label: "Gray", rgba: [229, 231, 235, 255] },
@@ -35,16 +40,19 @@ interface Choices {
   layout: CombineLayout;
   spacing: number;
   background: number;
+  /** Enlarge the smaller screenshots to line up with the largest. */
+  fit: boolean;
 }
 
 function storedChoices(): Choices {
-  const fallback: Choices = { layout: "row", spacing: 8, background: 0 };
+  const fallback: Choices = { layout: "row", spacing: 8, background: 0, fit: false };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") as Partial<Choices>;
     return {
       layout: saved.layout && saved.layout in LAYOUTS ? saved.layout : fallback.layout,
       spacing: SPACINGS.some((s) => s.px === saved.spacing) ? saved.spacing! : fallback.spacing,
       background: BACKGROUNDS[saved.background ?? -1] ? saved.background! : fallback.background,
+      fit: saved.fit === true,
     };
   } catch {
     return fallback;
@@ -108,11 +116,18 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
 
   const layouts = layoutsFor(order.length);
   const layout = layouts.includes(choices.layout) ? choices.layout : "row";
+  // Only once every screenshot in the order has its size read; until then the preview says it is reading.
   const comp = useMemo(
-    () => (sizes ? compose(order.map((it) => sizes.get(it.path)!), layout, choices.spacing) : null),
-    [sizes, order, layout, choices.spacing],
+    () =>
+      sizes && order.every((it) => sizes.has(it.path))
+        ? compose(order.map((it) => sizes.get(it.path)!), layout, choices.spacing, choices.fit)
+        : null,
+    [sizes, order, layout, choices.spacing, choices.fit],
   );
   const background = BACKGROUNDS[choices.background].rgba;
+  /** How many screenshots the fit makes bigger than they were captured. */
+  const enlarged =
+    comp && sizes ? comp.placed.filter((p, i) => p.width !== sizes.get(order[i].path)?.width).length : 0;
   const tooBig = !!comp && comp.width * comp.height > MAX_PIXELS;
   const large = !!comp && Math.max(comp.width, comp.height) > LARGE_SIDE;
   const scale = comp ? Math.min(preview.width / comp.width, preview.height / comp.height, 1) : 1;
@@ -126,6 +141,11 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
     });
   };
 
+  // While the picture is being made it will land in the library anyway: the dialog stays until it has.
+  const close = () => {
+    if (!working) onClose();
+  };
+
   const combine = async () => {
     if (!comp || tooBig || working) return;
     setWorking(true);
@@ -134,6 +154,7 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
       const path = await api.combineImages({
         paths: order.map((it) => it.path),
         positions: comp.placed.map((p) => [p.x, p.y]),
+        sizes: comp.placed.map((p) => [p.width, p.height]),
         width: comp.width,
         height: comp.height,
         background,
@@ -148,7 +169,7 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
   };
 
   return (
-    <DialogBackdrop onClose={onClose}>
+    <DialogBackdrop onClose={close}>
       <form
         className="modal combine"
         role="dialog"
@@ -162,7 +183,7 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
           // Esc ends here: the library and the quick panel use it to clear their own selection or close.
           e.preventDefault();
           e.stopPropagation();
-          onClose();
+          close();
         }}
       >
         <div className="modal-head">
@@ -190,6 +211,23 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
         </div>
 
         <div className="combine-options">
+          <div className="combine-option">
+            <span className="combine-label">Size</span>
+            <div className="combine-seg" role="radiogroup" aria-label="Size">
+              {SIZINGS.map((z) => (
+                <button
+                  key={z.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={choices.fit === z.fit}
+                  title={z.hint}
+                  onClick={() => choose({ fit: z.fit })}
+                >
+                  {z.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="combine-option">
             <span className="combine-label">Spacing</span>
             <div className="combine-seg" role="radiogroup" aria-label="Spacing">
@@ -275,11 +313,14 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
         <div className="modal-foot">
           {/* Beside the buttons, so the size and the destination stay in view wherever the dialog scrolls. */}
           <span className={tooBig ? "combine-summary error" : "combine-summary"}>
-            {comp && `${comp.width} × ${comp.height} px · nothing is resized · saved to ${ticket ?? "Inbox"}`}
+            {comp &&
+              `${comp.width} × ${comp.height} px · ${
+                enlarged ? `${enlarged} enlarged to fit` : "nothing is resized"
+              } · saved to ${ticket ?? "Inbox"}`}
             {tooBig && ". Too big to make: pick fewer screenshots or another layout."}
             {!tooBig && large && ". Very large: trackers may shrink it until small text is hard to read."}
           </span>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={close} disabled={working}>
             Cancel
           </button>
           <button type="submit" className="btn primary" autoFocus disabled={!comp || tooBig || working}>
