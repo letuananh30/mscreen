@@ -416,9 +416,8 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                   Win+Shift+S captures an area with mscreen instead of Snipping Tool
                 </label>
                 <p className="hint">
-                  Turn this on if the screenshot key still opens Snipping Tool (software such as Logi Options+ sends
-                  Win+Shift+S); if PrtScn does nothing, turn off Windows Settings → Accessibility → Keyboard → “Use the
-                  Print screen key to open screen capture”.
+                  PrtScn hotkeys always go to mscreen. Turn this on if a screenshot key still opens Snipping Tool:
+                  software such as Logi Options+ sends Win+Shift+S.
                 </p>
               </section>
             )}

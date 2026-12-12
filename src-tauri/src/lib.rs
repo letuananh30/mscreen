@@ -32,6 +32,10 @@ const MINIMIZED_ARG: &str = "--minimized";
 const THUMBNAIL_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
 pub fn run() {
+    if std::env::args().nth(1).as_deref() == Some(snip_key::KEY_HOOK_ARG) {
+        snip_key::helper();
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::show_library(app)))
         .plugin(tauri_plugin_opener::init())
