@@ -3,6 +3,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
 use crate::flow::{self, Mode, Origin};
+use crate::snip_key;
 use crate::state::{lock, AppState};
 
 #[derive(Debug, Default)]
@@ -36,21 +37,27 @@ pub fn apply(app: &AppHandle) {
 
     let mut registered = Registered::default();
     let mut status = HotkeyStatus::default();
-    let register = |text: &str, what: &str| -> Result<Shortcut, String> {
+    // PrtScn hotkeys go to the keyboard hook, which sees the key before Snipping Tool does.
+    let mut print: Vec<(Shortcut, Mode, String, String)> = Vec::new();
+    let failed = |text: &str, what: &str, e| format!("{what} hotkey “{text}” could not be registered; another app may be using it ({e})");
+    let mut register = |text: &str, what: &str, mode: Mode| -> Result<Shortcut, String> {
         let shortcut = parse(text)?;
-        gs.register(shortcut)
-            .map_err(|e| format!("{what} hotkey “{text}” could not be registered; another app may be using it ({e})"))?;
+        if snip_key::is_print_screen(&shortcut) {
+            print.push((shortcut, mode, what.to_string(), text.to_string()));
+            return Ok(shortcut);
+        }
+        gs.register(shortcut).map_err(|e| failed(text, what, e))?;
         Ok(shortcut)
     };
 
-    match register(&settings.hotkey_region, "The Capture area") {
+    match register(&settings.hotkey_region, "The Capture area", Mode::Region) {
         Ok(s) => registered.region = Some(s),
         Err(e) => status.region = Some(e),
     }
     if settings.hotkey_fullscreen.eq_ignore_ascii_case(&settings.hotkey_region) {
         status.fullscreen = Some("The Capture screen hotkey is the same as the Capture area hotkey".into());
     } else {
-        match register(&settings.hotkey_fullscreen, "The Capture screen") {
+        match register(&settings.hotkey_fullscreen, "The Capture screen", Mode::Fullscreen) {
             Ok(s) => registered.fullscreen = Some(s),
             Err(e) => status.fullscreen = Some(e),
         }
@@ -59,7 +66,7 @@ pub fn apply(app: &AppHandle) {
     if record.eq_ignore_ascii_case(&settings.hotkey_region) || record.eq_ignore_ascii_case(&settings.hotkey_fullscreen) {
         status.record = Some("The Record area hotkey is the same as the Capture area or Capture screen hotkey".into());
     } else {
-        match register(record, "The Record area") {
+        match register(record, "The Record area", Mode::RecordRegion) {
             Ok(s) => registered.record = Some(s),
             Err(e) => status.record = Some(e),
         }
@@ -68,9 +75,25 @@ pub fn apply(app: &AppHandle) {
     if [&settings.hotkey_region, &settings.hotkey_fullscreen, record].iter().any(|h| copy.eq_ignore_ascii_case(h)) {
         status.region_copy = Some("The Capture area to clipboard hotkey is the same as another hotkey".into());
     } else {
-        match register(copy, "The Capture area to clipboard") {
+        match register(copy, "The Capture area to clipboard", Mode::RegionCopy) {
             Ok(s) => registered.region_copy = Some(s),
             Err(e) => status.region_copy = Some(e),
+        }
+    }
+    let keys: Vec<(Shortcut, Mode)> = print.iter().map(|(s, mode, ..)| (*s, *mode)).collect();
+    if !snip_key::take_print_screen(app, &keys) {
+        // No hook: register them as hotkeys, which work while Windows leaves PrtScn alone.
+        for (shortcut, mode, what, text) in print {
+            if let Err(e) = gs.register(shortcut) {
+                let message = failed(&text, &what, e);
+                let slot = match mode {
+                    Mode::Region => &mut status.region,
+                    Mode::Fullscreen => &mut status.fullscreen,
+                    Mode::RecordRegion => &mut status.record,
+                    _ => &mut status.region_copy,
+                };
+                *slot = Some(message);
+            }
         }
     }
     *lock(&state.hotkeys) = registered;
@@ -80,6 +103,7 @@ pub fn apply(app: &AppHandle) {
 /// Releases the hotkeys so the Settings recorder can capture keys such as PrtScn. `apply` restores them.
 pub fn pause(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
+    snip_key::take_print_screen(app, &[]);
     *lock(&app.state::<AppState>().hotkeys) = Registered::default();
 }
 

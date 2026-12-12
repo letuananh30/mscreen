@@ -12,9 +12,9 @@ function isPref(v: unknown): v is ThemePref {
 function stored(): ThemePref {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return isPref(v) ? v : "dark";
+    return isPref(v) ? v : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 
