@@ -33,7 +33,7 @@ trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 percent-encoding = "2"
 url = "2"
-cpal = "0.16"
+cpal = "0.18"
 crc32fast = "1"
 
 [target.'cfg(windows)'.dependencies]
