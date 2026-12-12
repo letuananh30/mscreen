@@ -6,7 +6,9 @@
 // Each PNG then becomes docs/img/<name>.webp, lossless:
 //   ffmpeg -i <name>.png -c:v libwebp -lossless 1 -compression_level 6 docs/img/<name>.webp
 // ONLY=capture,video limits a run to those pictures.
-const BASE = "http://localhost:1420/";
+// After changing docs/index.html, rebuild its stylesheet with `npm run site:css`.
+// The page shows the light theme; the sample data asks for it with ?theme=light.
+const BASE = "http://localhost:1420/?theme=light";
 const fresh = async (page, route, w, h, settle = 900) => {
   await page.goto("about:blank", 80);
   await page.size(w, h, 2);
@@ -107,6 +109,39 @@ export default async function (page) {
     await page.shot("editor");
   });
 
+  // The same editor used for a user guide: numbered steps, a box, a highlight and a note, no bug.
+  await step("docs", async () => {
+    await fresh(page, "library", 1280, 840);
+    const card = await page.eval(byLabel("/Customer Por/"));
+    await page.clickAt(card.x, card.y, { clickCount: 2 });
+    await page.sleep(1500);
+    const img = await page.eval(`(() => { const s = document.querySelector("canvas").getBoundingClientRect(); const z = Math.min((s.width - 40) / 1600, (s.height - 40) / 1000);
+      const pct = [...document.querySelectorAll("button, span, div")].map(e => e.textContent || "").find(t => /^\\d+%$/.test(t.trim()));
+      const zoom = pct ? parseInt(pct) / 100 : z; return { zoom, x: s.x + (s.width - 1600 * zoom) / 2, y: s.y + (s.height - 1000 * zoom) / 2 }; })()`);
+    const P = (ix, iy) => [img.x + ix * img.zoom, img.y + iy * img.zoom];
+    const dragImg = async (a, b) => page.drag(...P(...a), ...P(...b));
+
+    // Step 1: the Users item in the menu, boxed.
+    await pressLabel(page, "/Rectangle \\(R\\)/");
+    await dragImg([12, 110], [120, 146]);
+    await pressLabel(page, "/Step number \\(S\\)/");
+    await page.clickAt(...P(150, 128));
+    // Step 2: the person to open, highlighted.
+    await page.clickAt(...P(254, 230));
+    await pressLabel(page, "/Highlight \\(H\\)/");
+    await dragImg([280, 212], [1560, 248]);
+    // Step 3: the status to check, circled.
+    await pressLabel(page, "/Ellipse \\(E\\)/");
+    await dragImg([1170, 212], [1280, 250]);
+    await pressLabel(page, "/Step number \\(S\\)/");
+    await page.clickAt(...P(1310, 230));
+    await pressLabel(page, "/Select \\(V\\)/");
+    await page.clickAt(...P(1200, 850));
+    await page.sleep(300);
+    await page.move(...P(1200, 950));
+    await page.shot("docs");
+  });
+
   // 5. A selected capture and what can be done with it.
   await step("share", async () => {
     await fresh(page, "library", 1100, 720);
@@ -120,11 +155,14 @@ export default async function (page) {
 
   // 6. Recording: the countdown, then the bar.
   await step("countdown", async () => {
-    await fresh(page, "countdown?s=3&mic=0&sys=1&t=AX-1234", 520, 300, 500);
+    // The countdown window is a 200 px circle over the area; the rest of it is see-through.
+    await fresh(page, "countdown?s=3&mic=0&sys=1&t=AX-1234", 200, 200, 500);
+    await page.seeThrough();
     await page.shot("countdown");
   });
   await step("recorder", async () => {
     await fresh(page, "recorder?mb=3.2", 460, 46, 800);
+    await page.seeThrough();
     await page.shot("recorder");
   });
 

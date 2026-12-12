@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>mscreen: capture a bug, mark it up, file it under its ticket</title>
+    <title>mscreen: screenshots and screen recordings for Windows, made to explain</title>
     <meta
       name="description"
-      content="A free, open-source screenshot and screen-recording app for Windows, made for developers and QA. Capture, mark up, record and organize by ticket. Everything stays on your PC."
+      content="A free, open-source screenshot and screen-recording app for Windows. Developers capture bug evidence, QA keeps test proof, and product teams make pictures for user guides. Everything stays on your PC."
     />
     <meta
       http-equiv="Content-Security-Policy"
@@ -14,558 +14,632 @@
     />
     <link rel="canonical" href="https://letuananh30.github.io/mscreen/" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="mscreen: capture a bug, mark it up, file it under its ticket" />
+    <meta property="og:title" content="mscreen: screenshots and screen recordings for Windows, made to explain" />
     <meta
       property="og:description"
-      content="A free, open-source screenshot and screen-recording app for Windows, made for developers and QA."
+      content="Capture, mark up, record and share. For bug evidence, test proof and user guides. Free and open source."
     />
     <meta property="og:url" content="https://letuananh30.github.io/mscreen/" />
     <meta property="og:image" content="https://letuananh30.github.io/mscreen/img/editor.webp" />
     <link rel="icon" href="img/favicon.png" type="image/png" />
     <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="vendor/photoswipe/photoswipe.css" />
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to the content</a>
+  <body class="bg-base-100 text-base-content antialiased">
+    <a class="btn btn-primary btn-sm absolute left-4 -top-16 z-50 focus:top-4" href="#main">Skip to the content</a>
 
-    <header class="site-header">
-      <div class="wrap">
-        <a class="brand" href="#top">
-          <img src="img/icon.webp" alt="" width="28" height="28" />
-          mscreen
-        </a>
-        <nav class="site-nav" aria-label="On this page">
-          <a href="#guide">Guide</a>
-          <a href="#keys">Keys</a>
-          <a href="#safe">Is it safe?</a>
-          <a href="#support">Support</a>
-          <a href="https://github.com/letuananh30/mscreen">GitHub</a>
-        </nav>
-        <a class="btn primary small" href="https://github.com/letuananh30/mscreen/releases/latest">Download</a>
-      </div>
+    <header class="sticky top-0 z-40 border-b border-base-300 bg-base-100/90 backdrop-blur">
+      <nav class="navbar mx-auto max-w-6xl gap-2 px-4" aria-label="On this page">
+        <div class="navbar-start gap-1">
+          <details class="dropdown lg:hidden">
+            <summary class="btn btn-ghost btn-square" aria-label="Open the menu">
+              <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></svg>
+            </summary>
+            <ul class="menu dropdown-content z-50 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+              <li><a href="#use-cases">Use cases</a></li>
+              <li><a href="#demo">Demo</a></li>
+              <li><a href="#features">Features</a></li>
+              <li><a href="#guide">Guide</a></li>
+              <li><a href="#safe">Is it safe?</a></li>
+              <li><a href="#support">Support</a></li>
+            </ul>
+          </details>
+          <a class="flex items-center gap-2 text-lg font-semibold" href="#top">
+            <img src="img/icon.webp" alt="" width="28" height="28" class="size-7 rounded-md" />
+            mscreen
+          </a>
+        </div>
+        <div class="navbar-center hidden lg:flex">
+          <ul class="menu menu-horizontal gap-1 px-1 text-sm">
+            <li><a href="#use-cases">Use cases</a></li>
+            <li><a href="#demo">Demo</a></li>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#guide">Guide</a></li>
+            <li><a href="#safe">Is it safe?</a></li>
+            <li><a href="#support">Support</a></li>
+          </ul>
+        </div>
+        <div class="navbar-end gap-1">
+          <a class="btn btn-ghost btn-square" href="https://github.com/letuananh30/mscreen" aria-label="mscreen on GitHub" title="mscreen on GitHub">
+            <svg class="size-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>
+          </a>
+          <a class="btn btn-primary btn-sm" href="https://github.com/letuananh30/mscreen/releases/latest">
+            <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>
+            Download
+          </a>
+        </div>
+      </nav>
     </header>
 
     <main id="main">
-      <div class="hero wrap" id="top">
-        <h1>Capture the bug. Mark it up. File it under its ticket.</h1>
-        <p class="lead">
-          mscreen is a free, open-source screenshot and screen-recording app for Windows, made for developers and QA.
-          Everything stays on your PC.
-        </p>
-        <div class="cta">
-          <a class="btn primary" href="https://github.com/letuananh30/mscreen/releases/latest">Download for Windows</a>
-          <a class="btn" href="#guide">See how it works</a>
+      <!-- Hero -->
+      <section id="top" class="bg-gradient-to-b from-base-200 to-base-100">
+        <div class="mx-auto grid max-w-6xl items-center gap-12 px-4 py-16 lg:grid-cols-[5fr_6fr] lg:py-24">
+          <div>
+            <span class="badge badge-soft badge-primary">Free for Windows 10 and 11</span>
+            <h1 class="mt-5 text-4xl font-bold leading-tight tracking-tight text-balance sm:text-5xl">
+              Capture and record your screen, so the picture explains itself.
+            </h1>
+            <p class="mt-5 max-w-xl text-lg text-base-content/75">
+              mscreen takes screenshots and screen recordings, lets you mark them up, and keeps them by ticket. Developers
+              use it for bug evidence, QA for test proof, and product teams for user guides.
+            </p>
+            <div class="mt-8 flex flex-wrap gap-3">
+              <a class="btn btn-primary btn-lg" href="https://github.com/letuananh30/mscreen/releases/latest">
+                <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>
+                Download for Windows
+              </a>
+              <a class="btn btn-outline btn-lg" href="#demo">
+                <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></svg>
+                See the demo
+              </a>
+            </div>
+            <ul class="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-base-content/70">
+              <li class="flex items-center gap-1.5"><svg class="size-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>Open source, GPL-3.0</li>
+              <li class="flex items-center gap-1.5"><svg class="size-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>No account</li>
+              <li class="flex items-center gap-1.5"><svg class="size-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>Works offline</li>
+            </ul>
+          </div>
+          <figure class="shot">
+            <img
+              src="img/library.webp"
+              width="2200"
+              height="1440"
+              alt="The mscreen Library: capture buttons along the top, tickets in the sidebar, and screenshots and a screen recording as cards, each tagged with its ticket."
+            />
+            <figcaption class="mt-3 text-center text-sm text-base-content/60">Every picture on this page is mscreen itself, with sample captures.</figcaption>
+          </figure>
         </div>
-        <p class="fineprint">Windows 10 and 11, 64-bit · GPL-3.0 license · No account</p>
+      </section>
 
-        <figure class="shot">
-          <img
-            src="img/editor.webp"
-            width="2560"
-            height="1680"
-            alt="The mscreen editor: a screenshot of a web page with its error message boxed, two failing rows numbered, an arrow, and the email and phone columns blacked out."
-          />
-          <figcaption>The editor. Every picture on this page shows mscreen itself, with sample captures.</figcaption>
-        </figure>
-      </div>
+      <!-- Use cases -->
+      <section id="use-cases" aria-labelledby="use-cases-title" class="py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <div class="max-w-2xl">
+            <p class="text-sm font-semibold uppercase tracking-wider text-primary">Use cases</p>
+            <h2 id="use-cases-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">One app for every screenshot your work needs</h2>
+            <p class="mt-4 text-lg text-base-content/75">Whether the picture is evidence, proof or a page in a manual, it starts the same way: one key, one drag.</p>
+          </div>
 
-      <section aria-labelledby="what-title">
-        <div class="wrap">
-          <h2 id="what-title">Made for the minute after you hit a bug</h2>
-          <p class="section-lead">
-            You were doing something else. mscreen gets the evidence into the ticket and lets you go back to it.
-          </p>
-          <ul class="benefits">
+          <div class="mt-14 grid gap-16">
+            <article class="grid items-center gap-10 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-11 place-items-center rounded-box bg-primary/10 text-primary">
+                    <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9" /><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z" /><path d="M14.12 3.88 16 2" /><path d="M21 21a4 4 0 0 0-3.81-4" /><path d="M21 5a4 4 0 0 1-3.55 3.97" /><path d="M22 13h-4" /><path d="M3 21a4 4 0 0 1 3.81-4" /><path d="M3 5a4 4 0 0 0 3.55 3.97" /><path d="M6 13H2" /><path d="m8 2 1.88 1.88" /><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13" /></svg>
+                  </span>
+                  <p class="font-semibold text-primary">For developers</p>
+                </div>
+                <h3 class="mt-4 text-2xl font-bold">Evidence for the bug report</h3>
+                <p class="mt-3 text-base-content/75">You hit a bug mid-task. Get the proof into the ticket in a minute, then go back to what you were doing.</p>
+                <ul class="mt-5 grid gap-3">
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Press <kbd class="kbd kbd-sm">PrtScn</kbd> and the screen freezes while you choose, so the error does not get away.</span></li>
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Redact customer data for good before the picture leaves your PC. The original is kept.</span></li>
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>The file name carries the ticket and the time, like <code class="rounded bg-base-200 px-1 text-sm">AX-1234_2026-12-12_072306.png</code>.</span></li>
+                </ul>
+              </div>
+              <figure class="shot">
+                <img src="img/editor.webp" width="2560" height="1680" loading="lazy" decoding="async" alt="A bug screenshot marked up: the error boxed, an arrow, two failing rows numbered, and the email and phone columns redacted." />
+              </figure>
+            </article>
+
+            <article class="grid items-center gap-10 lg:grid-cols-2">
+              <div class="lg:order-2">
+                <div class="flex items-center gap-3">
+                  <span class="grid size-11 place-items-center rounded-box bg-primary/10 text-primary">
+                    <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="m9 14 2 2 4-4" /></svg>
+                  </span>
+                  <p class="font-semibold text-primary">For QA testers</p>
+                </div>
+                <h3 class="mt-4 text-2xl font-bold">Proof for every test run</h3>
+                <p class="mt-3 text-base-content/75">Keep what you saw at each step, filed under the test ticket, and show a failing run as it happened.</p>
+                <ul class="mt-5 grid gap-3">
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Set the ticket once with <kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">T</kbd>; every capture after that goes to its folder.</span></li>
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Record the screen with computer sound, then cut it down to the part that fails.</span></li>
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Find any capture later by its caption, name, ticket or the window it came from.</span></li>
+                </ul>
+              </div>
+              <figure class="shot lg:order-1">
+                <img src="img/video.webp" width="2200" height="1520" loading="lazy" decoding="async" alt="The recording editor with a part of the timeline selected, ready to cut out." />
+              </figure>
+            </article>
+
+            <article class="grid items-center gap-10 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-11 place-items-center rounded-box bg-primary/10 text-primary">
+                    <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16" /><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" /></svg>
+                  </span>
+                  <p class="font-semibold text-primary">For product specialists</p>
+                </div>
+                <h3 class="mt-4 text-2xl font-bold">Pictures for the user guide</h3>
+                <p class="mt-3 text-base-content/75">Show readers where to click and in which order, with pictures that look the same from page to page.</p>
+                <ul class="mt-5 grid gap-3">
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Numbered steps, boxes, circles and highlights lead the reader's eye one step at a time.</span></li>
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Capture a page longer than the screen whole, and combine several screens into one picture.</span></li>
+                  <li class="flex gap-3"><svg class="mt-0.5 size-5 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><span>Export as PNG, JPEG, WebP, AVIF, BMP or TIFF for any documentation tool.</span></li>
+                </ul>
+              </div>
+              <figure class="shot">
+                <img src="img/docs.webp" width="2560" height="1680" loading="lazy" decoding="async" alt="A screenshot marked up for a user guide: the Users menu item boxed as step 1, a person's row highlighted as step 2, and their status circled as step 3." />
+              </figure>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Demo -->
+      <section id="demo" aria-labelledby="demo-title" class="bg-base-200 py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <div class="max-w-2xl">
+            <p class="text-sm font-semibold uppercase tracking-wider text-primary">Demo</p>
+            <h2 id="demo-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">From screen to ticket in four steps</h2>
+            <p class="mt-4 text-lg text-base-content/75">Pick a step to see that screen of the app.</p>
+          </div>
+
+          <div role="tablist" class="tabs tabs-box mt-10 bg-base-100 p-2" aria-label="Demo steps">
+            <input type="radio" name="demo" role="tab" class="tab" aria-label="1. Capture" checked />
+            <div role="tabpanel" class="tab-content p-4 sm:p-6">
+              <div class="grid items-center gap-8 lg:grid-cols-[2fr_3fr]">
+                <div>
+                  <h3 class="text-xl font-bold">Capture</h3>
+                  <p class="mt-3 text-base-content/75">Press <kbd class="kbd kbd-sm">PrtScn</kbd>. The screen freezes and dims; drag over an area or click a window. The area you choose stays bright, with its size.</p>
+                  <p class="mt-3 text-sm text-base-content/60"><kbd class="kbd kbd-xs">Ctrl</kbd>+<kbd class="kbd kbd-xs">PrtScn</kbd> takes the whole screen. <kbd class="kbd kbd-xs">Esc</kbd> cancels.</p>
+                </div>
+                <figure class="shot"><img src="img/capture.webp" width="1280" height="800" loading="lazy" decoding="async" alt="A frozen screen dimmed, with a selected area of 1004 by 428 pixels around an error message and a table." /></figure>
+              </div>
+            </div>
+
+            <input type="radio" name="demo" role="tab" class="tab" aria-label="2. Mark up" />
+            <div role="tabpanel" class="tab-content p-4 sm:p-6">
+              <div class="grid items-center gap-8 lg:grid-cols-[2fr_3fr]">
+                <div>
+                  <h3 class="text-xl font-bold">Mark it up</h3>
+                  <p class="mt-3 text-base-content/75">The capture opens in the editor. Add arrows, boxes, numbered steps, text and highlights, and redact what must not be seen. Each tool has a one-letter key.</p>
+                  <p class="mt-3 text-sm text-base-content/60">Your edits never touch the original; mscreen keeps it.</p>
+                </div>
+                <figure class="shot"><img src="img/editor.webp" width="2560" height="1680" loading="lazy" decoding="async" alt="The editor toolbar above a screenshot marked with a box, an arrow, two step numbers and two redactions." /></figure>
+              </div>
+            </div>
+
+            <input type="radio" name="demo" role="tab" class="tab" aria-label="3. Share" />
+            <div role="tabpanel" class="tab-content p-4 sm:p-6">
+              <div class="grid items-center gap-8 lg:grid-cols-[2fr_3fr]">
+                <div>
+                  <h3 class="text-xl font-bold">Share it</h3>
+                  <p class="mt-3 text-base-content/75"><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">C</kbd> copies the picture; paste it into the ticket, the chat or the document. Or export a copy in the format you need.</p>
+                  <p class="mt-3 text-sm text-base-content/60">Copies land in Exports, in a folder per ticket.</p>
+                </div>
+                <figure class="shot"><img src="img/export.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="A screenshot selected in the Library, with Copy, Export as, Move to and Delete above it and the list of export formats open." /></figure>
+              </div>
+            </div>
+
+            <input type="radio" name="demo" role="tab" class="tab" aria-label="4. Find again" />
+            <div role="tabpanel" class="tab-content p-4 sm:p-6">
+              <div class="grid items-center gap-8 lg:grid-cols-[2fr_3fr]">
+                <div>
+                  <h3 class="text-xl font-bold">Find it again</h3>
+                  <p class="mt-3 text-base-content/75">Weeks later, search by caption, name, ticket or the window it was taken from. Or click a ticket in the sidebar to see only its captures.</p>
+                </div>
+                <figure class="shot"><img src="img/search.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="The Library with edge typed in the search box, showing the one capture taken from Microsoft Edge." /></figure>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section id="features" aria-labelledby="features-title" class="py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <div class="max-w-2xl">
+            <p class="text-sm font-semibold uppercase tracking-wider text-primary">Features</p>
+            <h2 id="features-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Everything between the key press and the ticket</h2>
+          </div>
+          <ul class="mt-12 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
             <li>
-              <h3>Capture from a hotkey</h3>
-              <p>An area, a window, the whole screen, or a page that scrolls. The screen freezes while you choose.</p>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M7 12h10" /></svg>
+              <h3 class="mt-3 font-semibold">Capture from a hotkey</h3>
+              <p class="mt-1 text-sm text-base-content/70">An area, a window, the whole screen, or a page that scrolls.</p>
             </li>
             <li>
-              <h3>Say what is wrong</h3>
-              <p>Arrows, numbered steps, text and highlights. Redact what must not be shown; the original is kept.</p>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 21h8" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></svg>
+              <h3 class="mt-3 font-semibold">Mark it up</h3>
+              <p class="mt-1 text-sm text-base-content/70">Arrows, boxes, numbered steps, text, highlights, crop and undo.</p>
             </li>
             <li>
-              <h3>Record what a picture cannot show</h3>
-              <p>Record an area with computer sound or a microphone, cut parts out, export MP4, WebM or GIF.</p>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></svg>
+              <h3 class="mt-3 font-semibold">Redact for good</h3>
+              <p class="mt-1 text-sm text-base-content/70">Hidden pixels cannot be brought back from the shared picture.</p>
             </li>
             <li>
-              <h3>Find it by ticket</h3>
-              <p>One folder per ticket. File names carry the ticket and the time, so they still make sense later.</p>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /><rect x="2" y="6" width="14" height="12" rx="2" /></svg>
+              <h3 class="mt-3 font-semibold">Record the screen</h3>
+              <p class="mt-1 text-sm text-base-content/70">With computer sound or a microphone, as MP4, WebM or GIF.</p>
+            </li>
+            <li>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3" /><path d="M8.12 8.12 12 12" /><path d="M20 4 8.12 15.88" /><circle cx="6" cy="18" r="3" /><path d="M14.8 14.8 20 20" /></svg>
+              <h3 class="mt-3 font-semibold">Cut a recording</h3>
+              <p class="mt-1 text-sm text-base-content/70">Select a part on the timeline and cut it; the recording stays as it was.</p>
+            </li>
+            <li>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></svg>
+              <h3 class="mt-3 font-semibold">Combine screenshots</h3>
+              <p class="mt-1 text-sm text-base-content/70">Side by side, top to bottom, in a grid, or with the first one large.</p>
+            </li>
+            <li>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="9" y2="9" /><line x1="4" x2="20" y1="15" y2="15" /><line x1="10" x2="8" y1="3" y2="21" /><line x1="16" x2="14" y1="3" y2="21" /></svg>
+              <h3 class="mt-3 font-semibold">Kept by ticket</h3>
+              <p class="mt-1 text-sm text-base-content/70">One folder per ticket, and names that still make sense later.</p>
+            </li>
+            <li>
+              <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h.01" /><path d="M8.5 16.429a5 5 0 0 1 7 0" /><path d="M5 12.859a10 10 0 0 1 5.17-2.69" /><path d="M19 12.859a10 10 0 0 0-2.007-1.523" /><path d="M2 8.82a15 15 0 0 1 4.177-2.643" /><path d="M22 8.82a15 15 0 0 0-11.288-3.764" /><path d="m2 2 20 20" /></svg>
+              <h3 class="mt-3 font-semibold">Stays on your PC</h3>
+              <p class="mt-1 text-sm text-base-content/70">No account, no telemetry, no update check. It works offline.</p>
             </li>
           </ul>
         </div>
       </section>
 
-      <section id="guide" aria-labelledby="guide-title">
-        <div class="wrap">
-          <h2 id="guide-title">From bug to ticket, step by step</h2>
-          <p class="section-lead">Ten steps cover everything mscreen does. The first five get a marked-up screenshot into your ticket.</p>
+      <!-- Guide -->
+      <section id="guide" aria-labelledby="guide-title" class="bg-base-200 py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <p class="text-sm font-semibold uppercase tracking-wider text-primary">Guide</p>
+          <h2 id="guide-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Step by step</h2>
+          <p class="mt-4 text-lg text-base-content/75">Ten steps cover everything mscreen does. The first five get a marked-up screenshot where it needs to go.</p>
 
-          <ol class="steps">
-            <li class="step">
-              <div class="step-text">
-                <h3>Install it</h3>
-                <p>
-                  Download the installer from the
-                  <a href="https://github.com/letuananh30/mscreen/releases/latest">latest release</a> and run it. It
-                  installs for your user only and needs no administrator rights.
-                </p>
-                <p class="note">
-                  The installer is not code-signed yet, so Windows says "Windows protected your PC". Choose
-                  <strong>More info</strong>, then <strong>Run anyway</strong>. To be sure of the file first,
-                  <a href="https://github.com/letuananh30/mscreen#check-your-download">check your download</a>.
-                </p>
+          <ol class="prose-link mt-14 grid gap-16">
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">1</span>
+                  <h3 class="text-xl font-bold">Install it</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p>Download the installer from the <a href="https://github.com/letuananh30/mscreen/releases/latest">latest release</a> and run it. It installs for your user only and needs no administrator rights.</p>
+                <div role="note" class="alert alert-warning alert-soft text-base-content items-start text-sm">
+                  <span>The installer is not code-signed yet, so Windows says "Windows protected your PC". Choose <strong>More info</strong>, then <strong>Run anyway</strong>. To be sure of the file first, <a href="https://github.com/letuananh30/mscreen#check-your-download">check your download</a>.</span>
+                </div>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/library.webp"
-                    width="2200"
-                    height="1440"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The mscreen Library after a few captures: capture buttons along the top, tickets in the sidebar, and screenshots as cards."
-                  />
-                  <figcaption>What you will have a few captures from now.</figcaption>
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/library.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="The mscreen Library after a few captures: capture buttons along the top, tickets in the sidebar, and screenshots as cards." /><figcaption class="mt-2 text-sm text-base-content/60">What you will have a few captures from now.</figcaption></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Say which ticket you are on</h3>
-                <p>
-                  mscreen opens on its Library. Type the ticket key in <strong>New captures go to</strong>, or press
-                  <kbd>Ctrl</kbd>+<kbd>T</kbd>.
-                </p>
-                <ul>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">2</span>
+                  <h3 class="text-xl font-bold">Say which ticket you are on</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p>mscreen opens on its Library. Type the ticket key in <strong>New captures go to</strong>, or press <kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">T</kbd>.</p>
+                <ul class="list-disc space-y-1 pl-5">
                   <li>From now on every capture is saved in that ticket's folder, with the ticket in its file name.</li>
                   <li>With no ticket, captures go to the <strong>Inbox</strong>.</li>
                   <li>mscreen keeps running in the system tray. Right-click its icon to capture, record, change ticket or quit.</li>
                 </ul>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/ticket.webp"
-                    width="2200"
-                    height="1440"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The ticket box open in the Library sidebar, listing AX-1234, AX-1250, AX-1301 and the Inbox."
-                  />
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/ticket.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="The ticket box open in the Library sidebar, listing AX-1234, AX-1250, AX-1301 and the Inbox." /></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Capture</h3>
-                <p>Press <kbd>PrtScn</kbd>. The screen freezes: drag over the area, or click a window. <kbd>Esc</kbd> cancels.</p>
-                <ul>
-                  <li><kbd>Ctrl</kbd>+<kbd>PrtScn</kbd> captures the whole screen under the mouse.</li>
-                  <li>
-                    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>PrtScn</kbd> captures an area straight to the clipboard. It is
-                    saved in the Library too, but skips the editor.
-                  </li>
-                  <li>
-                    For a page longer than the screen, rest the mouse over the part that scrolls and choose to capture
-                    it whole, top to bottom or left to right.
-                  </li>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">3</span>
+                  <h3 class="text-xl font-bold">Capture</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p>Press <kbd class="kbd kbd-sm">PrtScn</kbd>. The screen freezes: drag over the area, or click a window. <kbd class="kbd kbd-sm">Esc</kbd> cancels.</p>
+                <ul class="list-disc space-y-1 pl-5">
+                  <li><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">PrtScn</kbd> captures the whole screen under the mouse.</li>
+                  <li><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">Shift</kbd>+<kbd class="kbd kbd-sm">PrtScn</kbd> captures an area straight to the clipboard. It is saved in the Library too, but skips the editor.</li>
+                  <li>For a page longer than the screen, rest the mouse over the part that scrolls and choose to capture it whole, top to bottom or left to right.</li>
                 </ul>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/capture.webp"
-                    width="1280"
-                    height="800"
-                    loading="lazy"
-                    decoding="async"
-                    alt="A frozen screen dimmed, with a selected area of 1004 by 428 pixels around an error message and a table."
-                  />
-                  <figcaption>The area you drag is shown at full brightness, with its size.</figcaption>
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/capture.webp" width="1280" height="800" loading="lazy" decoding="async" alt="A frozen screen dimmed, with a selected area of 1004 by 428 pixels around an error message and a table." /></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Mark it up</h3>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">4</span>
+                  <h3 class="text-xl font-bold">Mark it up</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
                 <p>The capture opens in the editor. Pick a tool, or press its key:</p>
-                <ul>
-                  <li><kbd>A</kbd> arrow, <kbd>R</kbd> rectangle, <kbd>E</kbd> ellipse, <kbd>L</kbd> line, <kbd>P</kbd> pen</li>
-                  <li><kbd>S</kbd> step number, <kbd>T</kbd> text, <kbd>H</kbd> highlight</li>
-                  <li><kbd>X</kbd> redact, which hides for good</li>
+                <ul class="list-disc space-y-1 pl-5">
+                  <li><kbd class="kbd kbd-sm">A</kbd> arrow, <kbd class="kbd kbd-sm">R</kbd> rectangle, <kbd class="kbd kbd-sm">E</kbd> ellipse, <kbd class="kbd kbd-sm">L</kbd> line, <kbd class="kbd kbd-sm">P</kbd> pen</li>
+                  <li><kbd class="kbd kbd-sm">S</kbd> step number, <kbd class="kbd kbd-sm">T</kbd> text, <kbd class="kbd kbd-sm">H</kbd> highlight</li>
+                  <li><kbd class="kbd kbd-sm">X</kbd> redact, which hides for good</li>
                   <li>Pixelate blurs, and is not safe for secrets: use redact for those</li>
-                  <li><kbd>C</kbd> crop, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo</li>
+                  <li><kbd class="kbd kbd-sm">C</kbd> crop, <kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">Z</kbd> undo</li>
                 </ul>
-                <p>
-                  Write a caption under the picture: it is saved inside the file. Your edits never touch the original;
-                  mscreen keeps it.
-                </p>
+                <p>Write a caption under the picture: it is saved inside the file. Your edits never touch the original; mscreen keeps it.</p>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/editor.webp"
-                    width="2560"
-                    height="1680"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The editor toolbar with its tools and colours, above a screenshot marked with a box, an arrow, two step numbers and two redactions."
-                  />
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/editor.webp" width="2560" height="1680" loading="lazy" decoding="async" alt="The editor toolbar with its tools and colours, above a screenshot marked with a box, an arrow, two step numbers and two redactions." /></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Put it in the ticket</h3>
-                <p>
-                  <strong>Copy</strong>, or <kbd>Ctrl</kbd>+<kbd>C</kbd>, puts the screenshot on the clipboard. Paste it
-                  into the ticket or the chat.
-                </p>
-                <ul>
-                  <li>
-                    <strong>Export as</strong> makes a copy as PNG, JPEG, WebP, AVIF, BMP or TIFF. Copies land in
-                    <strong>Exports</strong>, in a folder per ticket.
-                  </li>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">5</span>
+                  <h3 class="text-xl font-bold">Put it where it goes</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p><strong>Copy</strong>, or <kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">C</kbd>, puts the screenshot on the clipboard. Paste it into the ticket, the chat or the document.</p>
+                <ul class="list-disc space-y-1 pl-5">
+                  <li><strong>Export as</strong> makes a copy as PNG, JPEG, WebP, AVIF, BMP or TIFF. Copies land in <strong>Exports</strong>, in a folder per ticket.</li>
                   <li><strong>Move to</strong> files a capture under another ticket.</li>
                   <li><strong>Delete</strong> sends it to the Recycle Bin.</li>
                 </ul>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/export.webp"
-                    width="2200"
-                    height="1440"
-                    loading="lazy"
-                    decoding="async"
-                    alt="A screenshot selected in the Library, with Copy, Export as, Move to and Delete above it and the list of export formats open."
-                  />
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/export.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="A screenshot selected in the Library, with Copy, Export as, Move to and Delete above it and the list of export formats open." /></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Find it again</h3>
-                <p>
-                  Search finds a capture by its caption, its name, its ticket or the window it was taken from. The
-                  sidebar lists your tickets; click one to see only its captures.
-                </p>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">6</span>
+                  <h3 class="text-xl font-bold">Find it again</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p>Search finds a capture by its caption, its name, its ticket or the window it was taken from. The sidebar lists your tickets; click one to see only its captures.</p>
                 <p>Choose between thumbnails, small thumbnails, a list and details at the top right.</p>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/search.webp"
-                    width="2200"
-                    height="1440"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The Library with edge typed in the search box, showing the one capture taken from Microsoft Edge."
-                  />
-                  <figcaption>Searching for the window a capture came from.</figcaption>
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/search.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="The Library with edge typed in the search box, showing the one capture taken from Microsoft Edge." /><figcaption class="mt-2 text-sm text-base-content/60">Searching for the window a capture came from.</figcaption></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Record the screen</h3>
-                <p>Press <kbd>Shift</kbd>+<kbd>PrtScn</kbd> and drag the area to record.</p>
-                <ul>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">7</span>
+                  <h3 class="text-xl font-bold">Record the screen</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p>Press <kbd class="kbd kbd-sm">Shift</kbd>+<kbd class="kbd kbd-sm">PrtScn</kbd> and drag the area to record.</p>
+                <ul class="list-disc space-y-1 pl-5">
                   <li>A countdown shows what is recorded with the picture: microphone, computer sound, and the ticket.</li>
                   <li>While it records, a bar shows the time and the size of the file.</li>
                   <li>Press <strong>Stop</strong>, or the hotkey again, to finish.</li>
                 </ul>
-                <p>
-                  Recordings are saved as MP4 next to your screenshots. The microphone is off until you turn it on in
-                  Settings, Recording.
-                </p>
+                <p>Recordings are saved as MP4 next to your screenshots. The microphone is off until you turn it on in Settings, Recording.</p>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot narrow">
-                  <img
-                    src="img/countdown.webp"
-                    width="1040"
-                    height="600"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The countdown at 3, with a muted microphone icon, a speaker icon and the ticket AX-1234."
-                  />
+              <div class="grid justify-items-center gap-8 rounded-box bg-base-100 p-8">
+                <figure class="shot bare w-48">
+                  <img src="img/countdown.webp" width="400" height="400" loading="lazy" decoding="async" alt="The countdown, a round window at 3, with a muted microphone icon, a speaker icon and the ticket AX-1234." />
+                  <figcaption class="mt-2 text-center text-sm text-base-content/60">The countdown, over the area to record.</figcaption>
                 </figure>
-                <figure class="shot narrow">
-                  <img
-                    src="img/recorder.webp"
-                    width="920"
-                    height="92"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The recording bar: 1:23, 4.8 MB, microphone off, computer sound on, ticket AX-1234, and a Stop button."
-                  />
+                <figure class="shot bare w-full max-w-md">
+                  <img src="img/recorder.webp" width="920" height="92" loading="lazy" decoding="async" alt="The recording bar: the time, the file size, microphone off, computer sound on, ticket AX-1234, and a Stop button." />
+                  <figcaption class="mt-2 text-center text-sm text-base-content/60">The bar while it records.</figcaption>
                 </figure>
               </div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Cut a recording</h3>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">8</span>
+                  <h3 class="text-xl font-bold">Cut a recording</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
                 <p>Double-click a recording to open it. Drag on the timeline to select a part, then choose <strong>Cut</strong>.</p>
-                <ul>
-                  <li><kbd>←</kbd> and <kbd>→</kbd> step one frame; <kbd>I</kbd> and <kbd>O</kbd> set the edges of the selection.</li>
+                <ul class="list-disc space-y-1 pl-5">
+                  <li><kbd class="kbd kbd-sm">←</kbd> and <kbd class="kbd kbd-sm">→</kbd> step one frame; <kbd class="kbd kbd-sm">I</kbd> and <kbd class="kbd kbd-sm">O</kbd> set the edges of the selection.</li>
                   <li><strong>Save edited copy</strong> writes a new file without the cut parts. Your recording stays as it was.</li>
                 </ul>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/video.webp"
-                    width="2200"
-                    height="1520"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The recording editor with a part of the timeline selected, from 2.5 to 4.1 seconds, and the Cut button beside it."
-                  />
-                  <figcaption>A sample recording with a part selected to cut.</figcaption>
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/video.webp" width="2200" height="1520" loading="lazy" decoding="async" alt="The recording editor with a part of the timeline selected and the Cut button beside it." /></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Combine screenshots</h3>
-                <p>
-                  Select several screenshots with <kbd>Ctrl</kbd>+click and choose <strong>Combine</strong>. Lay them out
-                  side by side, top to bottom, in a grid, or with the first one large.
-                </p>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">9</span>
+                  <h3 class="text-xl font-bold">Combine screenshots</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
+                <p>Select several screenshots with <kbd class="kbd kbd-sm">Ctrl</kbd>+click and choose <strong>Combine</strong>. Lay them out side by side, top to bottom, in a grid, or with the first one large.</p>
                 <p>Set the spacing and the background. The result is saved as a new screenshot in the ticket.</p>
+                </div>
               </div>
-              <div class="step-media">
-                <figure class="shot">
-                  <img
-                    src="img/combine.webp"
-                    width="2200"
-                    height="1440"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The Combine dialog with three screenshots side by side, and choices for layout, size, spacing and background."
-                  />
-                </figure>
-              </div>
+              <div class="grid gap-4"><figure class="shot"><img src="img/combine.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="The Combine dialog with three screenshots side by side, and choices for layout, size, spacing and background." /></figure></div>
             </li>
-
-            <li class="step">
-              <div class="step-text">
-                <h3>Make it yours</h3>
+            <li class="grid items-start gap-8 lg:grid-cols-2">
+              <div>
+                <div class="flex items-center gap-3">
+                  <span class="grid size-9 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-content">10</span>
+                  <h3 class="text-xl font-bold">Make it yours</h3>
+                </div>
+                <div class="mt-4 grid gap-4 text-base-content/80">
                 <p>Open <strong>Settings</strong> from the gear in the Library or from the tray icon.</p>
-                <ul>
+                <ul class="list-disc space-y-1 pl-5">
                   <li><strong>Hotkeys:</strong> change any of the four capture keys.</li>
                   <li><strong>After a capture:</strong> open the editor, show the quick panel, or only save.</li>
                   <li><strong>Recording:</strong> microphone, computer sound, countdown and frames per second.</li>
                   <li><strong>General:</strong> the Library folder, the theme, and starting with Windows.</li>
                 </ul>
-                <p class="note">
-                  If <kbd>PrtScn</kbd> does nothing, turn off "Use the Print screen key to open screen capture" in Windows
-                  Settings, Accessibility, Keyboard. If the screenshot key still opens Snipping Tool, turn on the
-                  Win+Shift+S option shown here.
-                </p>
+                <div role="note" class="alert alert-info alert-soft text-base-content items-start text-sm">
+                  <span>If <kbd class="kbd kbd-xs">PrtScn</kbd> does nothing, turn off "Use the Print screen key to open screen capture" in Windows Settings, Accessibility, Keyboard. If the screenshot key still opens Snipping Tool, turn on the Win+Shift+S option in Settings, Hotkeys.</span>
+                </div>
+                </div>
               </div>
-              <div class="step-media">
+              <div class="grid gap-4"><figure class="shot"><img src="img/hotkeys.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="Settings, Hotkeys: a key for Capture area, Capture area to clipboard, Capture screen and Record area, and the Win+Shift+S option." /></figure>
                 <figure class="shot">
-                  <img
-                    src="img/hotkeys.webp"
-                    width="2200"
-                    height="1440"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Settings, Hotkeys: a key for Capture area, Capture area to clipboard, Capture screen and Record area, and the Win+Shift+S option."
-                  />
-                </figure>
-                <figure class="shot">
-                  <img
-                    src="img/quick.webp"
-                    width="1800"
-                    height="1080"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The quick panel: the ticket box, capture buttons, recent captures as a grid, and Move to, Copy and Edit below."
-                  />
-                  <figcaption>
-                    The quick panel: your latest captures in a small window. Click one, or drag it into a chat or a
-                    ticket.
-                  </figcaption>
-                </figure>
-              </div>
+                  <img src="img/quick.webp" width="1800" height="1080" loading="lazy" decoding="async" alt="The quick panel: the ticket box, capture buttons, recent captures as a grid, and Move to, Copy and Edit below." />
+                  <figcaption class="mt-2 text-sm text-base-content/60">The quick panel: your latest captures in a small window. Click one, or drag it into a chat or a ticket.</figcaption>
+                </figure></div>
             </li>
           </ol>
         </div>
       </section>
 
-      <section id="keys" aria-labelledby="keys-title">
-        <div class="wrap">
-          <h2 id="keys-title">Keys at a glance</h2>
-          <p class="section-lead">The keys as mscreen ships. The first four can be changed in Settings, Hotkeys.</p>
-          <table class="keys">
-            <thead>
-              <tr>
-                <th scope="col">Key</th>
-                <th scope="col">What it does</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><kbd>PrtScn</kbd></td>
-                <td>Capture an area or a window</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl</kbd>+<kbd>PrtScn</kbd></td>
-                <td>Capture the whole screen under the mouse</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>PrtScn</kbd></td>
-                <td>Capture an area straight to the clipboard</td>
-              </tr>
-              <tr>
-                <td><kbd>Shift</kbd>+<kbd>PrtScn</kbd></td>
-                <td>Record an area; press again to stop</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl</kbd>+<kbd>T</kbd></td>
-                <td>Choose the ticket, in the Library</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl</kbd>+<kbd>C</kbd></td>
-                <td>Copy the selected capture</td>
-              </tr>
-              <tr>
-                <td><kbd>Del</kbd></td>
-                <td>Delete the selected capture to the Recycle Bin</td>
-              </tr>
-              <tr>
-                <td><kbd>Esc</kbd></td>
-                <td>Cancel a capture or a countdown</td>
-              </tr>
-            </tbody>
-          </table>
+      <!-- Keys -->
+      <section id="keys" aria-labelledby="keys-title" class="py-20">
+        <div class="mx-auto max-w-4xl px-4">
+          <div class="flex items-center gap-3">
+            <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8h.01" /><path d="M12 12h.01" /><path d="M14 8h.01" /><path d="M16 12h.01" /><path d="M18 8h.01" /><path d="M6 8h.01" /><path d="M7 16h10" /><path d="M8 12h.01" /><rect width="20" height="16" x="2" y="4" rx="2" /></svg>
+            <h2 id="keys-title" class="text-3xl font-bold tracking-tight">Keys at a glance</h2>
+          </div>
+          <p class="mt-4 text-base-content/75">The keys as mscreen ships. The first four can be changed in Settings, Hotkeys.</p>
+          <div class="mt-8 overflow-x-auto rounded-box border border-base-300">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Key</th>
+                  <th scope="col">What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">PrtScn</kbd></td><td>Capture an area or a window</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">PrtScn</kbd></td><td>Capture the whole screen under the mouse</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">Shift</kbd>+<kbd class="kbd kbd-sm">PrtScn</kbd></td><td>Capture an area straight to the clipboard</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Shift</kbd>+<kbd class="kbd kbd-sm">PrtScn</kbd></td><td>Record an area; press again to stop</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">T</kbd></td><td>Choose the ticket, in the Library</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Ctrl</kbd>+<kbd class="kbd kbd-sm">C</kbd></td><td>Copy the selected capture</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Del</kbd></td><td>Delete the selected capture to the Recycle Bin</td></tr>
+                <tr><td class="whitespace-nowrap"><kbd class="kbd kbd-sm">Esc</kbd></td><td>Cancel a capture or a countdown</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
-      <section id="safe" aria-labelledby="safe-title">
-        <div class="wrap">
-          <h2 id="safe-title">Is it safe to install?</h2>
-          <p class="section-lead">
-            mscreen sees your screen and can record your microphone, so nothing here asks you to take its word. Each
-            claim is checked by a machine, in public, and links to where you can see it.
-          </p>
-          <ul class="checks">
-            <li>
-              <h3>The code is open</h3>
-              <p>
-                All of it is <a href="https://github.com/letuananh30/mscreen">on GitHub</a> under the GPL-3.0 license.
-              </p>
-            </li>
-            <li>
-              <h3>Releases are built in public</h3>
-              <p>
-                GitHub Actions builds every installer from a tagged commit, never on a personal computer, and signs a
-                <a href="https://github.com/letuananh30/mscreen/blob/main/.github/workflows/release.yml">build attestation</a>
-                you can verify.
-              </p>
-            </li>
-            <li>
-              <h3>Nothing leaves your PC</h3>
-              <p>
-                No account, no telemetry, no update check. No HTTP or TLS client is compiled into the app, and
-                <a href="https://github.com/letuananh30/mscreen/blob/main/src-tauri/deny.toml">the build fails if one is added</a>.
-              </p>
-            </li>
-            <li>
-              <h3>Dependencies are watched</h3>
-              <p>
-                Rust crates and npm packages are checked against the advisory databases
-                <a href="https://github.com/letuananh30/mscreen/actions/workflows/security.yml">on every change and every week</a>.
-              </p>
-            </li>
-            <li>
-              <h3>The code is scanned</h3>
-              <p>
-                <a href="https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml">CodeQL</a> analyses the Rust,
-                the TypeScript and the build workflows. gitleaks scans every commit for passwords and keys.
-              </p>
-            </li>
-            <li>
-              <h3>It is tested on Windows</h3>
-              <p>
-                The tests run on Windows
-                <a href="https://github.com/letuananh30/mscreen/actions/workflows/ci.yml">on every change</a>.
-              </p>
-            </li>
+      <!-- Safety -->
+      <section id="safe" aria-labelledby="safe-title" class="bg-base-200 py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <div class="max-w-2xl">
+            <p class="text-sm font-semibold uppercase tracking-wider text-primary">Trust</p>
+            <h2 id="safe-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Is it safe to install?</h2>
+            <p class="mt-4 text-lg text-base-content/75">mscreen sees your screen and can record your microphone, so nothing here asks you to take its word. Each claim is checked by a machine, in public, and links to where you can see it.</p>
+          </div>
+          <ul class="prose-link mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">The code is open</h3>
+              <p class="text-sm text-base-content/75">All of it is <a href="https://github.com/letuananh30/mscreen">on GitHub</a> under the GPL-3.0 license.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">Releases are built in public</h3>
+              <p class="text-sm text-base-content/75">GitHub Actions builds every installer from a tagged commit, never on a personal computer, and signs a <a href="https://github.com/letuananh30/mscreen/blob/main/.github/workflows/release.yml">build attestation</a> you can verify.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">Nothing leaves your PC</h3>
+              <p class="text-sm text-base-content/75">No account, no telemetry, no update check. No HTTP or TLS client is compiled into the app, and <a href="https://github.com/letuananh30/mscreen/blob/main/src-tauri/deny.toml">the build fails if one is added</a>.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">Dependencies are watched</h3>
+              <p class="text-sm text-base-content/75">Rust crates and npm packages are checked against the advisory databases <a href="https://github.com/letuananh30/mscreen/actions/workflows/security.yml">on every change and every week</a>.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">The code is scanned</h3>
+              <p class="text-sm text-base-content/75"><a href="https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml">CodeQL</a> analyses the Rust, the TypeScript and the build workflows. gitleaks scans every commit for passwords and keys.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">It is tested on Windows</h3>
+              <p class="text-sm text-base-content/75">The tests run on Windows <a href="https://github.com/letuananh30/mscreen/actions/workflows/ci.yml">on every change</a>.</p>
+            </div></li>
           </ul>
-          <div class="limits">
-            <h3>What this does not prove</h3>
-            <ul>
-              <li>The installer is not code-signed yet, so Windows cannot confirm who published it.</li>
-              <li>Scanners find known kinds of problems. Nobody independent has audited the code.</li>
-            </ul>
-            <p>
-              You can check the file you downloaded against the release:
-              <a href="https://github.com/letuananh30/mscreen#check-your-download">how to check your download</a>.
-            </p>
+          <div role="note" class="prose-link alert alert-warning alert-soft text-base-content mt-6 items-start">
+            <div>
+              <h3 class="font-semibold">What this does not prove</h3>
+              <ul class="mt-2 list-disc space-y-1 pl-5 text-sm">
+                <li>The installer is not code-signed yet, so Windows cannot confirm who published it.</li>
+                <li>Scanners find known kinds of problems. Nobody independent has audited the code.</li>
+              </ul>
+              <p class="mt-2 text-sm">You can check the file you downloaded against the release: <a href="https://github.com/letuananh30/mscreen#check-your-download">how to check your download</a>.</p>
+            </div>
           </div>
         </div>
       </section>
 
-      <section id="support" aria-labelledby="support-title">
-        <div class="wrap">
-          <h2 id="support-title">Support mscreen</h2>
-          <p class="section-lead">mscreen is free and open source, made by one person. If it saves you time, here is how to help.</p>
-
-          <div class="support-grid">
-            <div class="card">
-              <h3>Star it on GitHub</h3>
-              <p>A star helps other developers find it.</p>
-              <a class="btn" href="https://github.com/letuananh30/mscreen">Open the repository</a>
-            </div>
-            <div class="card">
-              <h3>Report a bug or an idea</h3>
-              <p>Tell what you tried and what happened. A capture made with mscreen helps.</p>
-              <a class="btn" href="https://github.com/letuananh30/mscreen/issues/new">Open an issue</a>
-            </div>
-            <div class="card" id="support-coffee" hidden>
-              <h3>Buy me a coffee</h3>
-              <p>A one-time tip by card, from anywhere.</p>
-              <a class="btn primary" id="support-coffee-link" href="https://buymeacoffee.com/">Buy me a coffee</a>
-            </div>
-            <div class="card" id="support-momo" hidden>
-              <h3>MoMo</h3>
-              <p id="support-momo-text">Scan with the MoMo app.</p>
-            </div>
+      <!-- Support -->
+      <section id="support" aria-labelledby="support-title" class="py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <div class="max-w-2xl">
+            <h2 id="support-title" class="text-3xl font-bold tracking-tight sm:text-4xl">Support mscreen</h2>
+            <p class="mt-4 text-lg text-base-content/75">mscreen is free and open source, made by one person. If it saves you time, here is how to help.</p>
+          </div>
+          <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="card border border-base-300 bg-base-100"><div class="card-body">
+              <svg class="size-6 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" /></svg>
+              <h3 class="card-title text-base">Star it on GitHub</h3>
+              <p class="text-sm text-base-content/75">A star helps other people find it.</p>
+              <div class="card-actions mt-2"><a class="btn btn-sm" href="https://github.com/letuananh30/mscreen">Open the repository</a></div>
+            </div></div>
+            <div class="card border border-base-300 bg-base-100"><div class="card-body">
+              <svg class="size-6 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /><path d="M12 15h.01" /><path d="M12 7v4" /></svg>
+              <h3 class="card-title text-base">Report a bug or an idea</h3>
+              <p class="text-sm text-base-content/75">Tell what you tried and what happened. A capture made with mscreen helps.</p>
+              <div class="card-actions mt-2"><a class="btn btn-sm" href="https://github.com/letuananh30/mscreen/issues/new">Open an issue</a></div>
+            </div></div>
+            <div class="card border border-base-300 bg-base-100" id="support-coffee" hidden><div class="card-body">
+              <svg class="size-6 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v2" /><path d="M14 2v2" /><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1" /><path d="M6 2v2" /></svg>
+              <h3 class="card-title text-base">Buy me a coffee</h3>
+              <p class="text-sm text-base-content/75">A one-time tip by card, from anywhere.</p>
+              <div class="card-actions mt-2"><a class="btn btn-primary btn-sm" id="support-coffee-link" href="https://buymeacoffee.com/">Buy me a coffee</a></div>
+            </div></div>
+            <div class="card border border-base-300 bg-base-100" id="support-momo" hidden><div class="card-body">
+              <svg class="size-6 text-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /></svg>
+              <h3 class="card-title text-base">MoMo</h3>
+              <p class="text-sm text-base-content/75" id="support-momo-text">Scan with the MoMo app.</p>
+            </div></div>
           </div>
 
-          <div class="sponsors" id="sponsors" hidden>
-            <h3>Sponsors</h3>
-            <p>Thank you to the people and teams who support mscreen.</p>
-            <ul class="sponsor-list" id="sponsor-list"></ul>
+          <div class="prose-link mt-10" id="sponsors" hidden>
+            <h3 class="text-xl font-semibold">Sponsors</h3>
+            <p class="mt-1 text-base-content/75">Thank you to the people and teams who support mscreen.</p>
+            <ul class="mt-4 flex flex-wrap gap-x-6 gap-y-2" id="sponsor-list"></ul>
           </div>
         </div>
       </section>
     </main>
 
-    <footer class="site-footer">
-      <div class="wrap">
-        <p>mscreen is open source under the GNU GPL, version 3 or later.</p>
-        <ul>
-          <li><a href="https://github.com/letuananh30/mscreen">GitHub</a></li>
-          <li><a href="https://github.com/letuananh30/mscreen/releases">Releases</a></li>
-          <li><a href="https://github.com/letuananh30/mscreen/blob/main/SECURITY.md">Security policy</a></li>
-          <li><a href="https://github.com/letuananh30/mscreen/blob/main/THIRD-PARTY-NOTICES.md">Third-party software</a></li>
+    <footer class="border-t border-base-300 bg-base-200">
+      <div class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 text-sm text-base-content/70 md:flex-row md:items-center md:justify-between">
+        <div class="flex items-center gap-3">
+          <img src="img/icon.webp" alt="" width="28" height="28" class="size-7 rounded-md" />
+          <p>mscreen is open source under the GNU GPL, version 3 or later.</p>
+        </div>
+        <ul class="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <li>
+            <a class="link link-hover inline-flex items-center gap-1.5" href="https://github.com/letuananh30/mscreen">
+              <svg class="size-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>
+              GitHub
+            </a>
+          </li>
+          <li><a class="link link-hover" href="https://github.com/letuananh30/mscreen/releases">Releases</a></li>
+          <li><a class="link link-hover" href="https://github.com/letuananh30/mscreen/blob/main/SECURITY.md">Security policy</a></li>
+          <li><a class="link link-hover" href="https://github.com/letuananh30/mscreen/blob/main/THIRD-PARTY-NOTICES.md">Third-party software</a></li>
         </ul>
       </div>
     </footer>
 
+    <script src="vendor/photoswipe/photoswipe.umd.min.js"></script>
+    <script src="vendor/photoswipe/photoswipe-lightbox.umd.min.js"></script>
     <script src="support.js"></script>
     <script src="site.js"></script>
   </body>

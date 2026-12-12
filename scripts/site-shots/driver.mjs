@@ -132,6 +132,12 @@ async function openPage() {
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode });
       await sleep(100);
     },
+    // For a window that is see-through around its shape: no page background, so the PNG keeps its transparency.
+    async seeThrough() {
+      await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
+      await page.eval(`(() => { for (const e of [document.documentElement, document.body, document.getElementById("root")]) if (e) e.style.background = "transparent"; })()`);
+      await sleep(200);
+    },
     async shot(name, clip) {
       const params = { format: "png", captureBeyondViewport: false };
       if (clip) params.clip = { ...clip, scale: 1 };

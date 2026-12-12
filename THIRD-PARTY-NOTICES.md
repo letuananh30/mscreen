@@ -21,3 +21,7 @@ mscreen is built with [Tauri](https://tauri.app), [React](https://react.dev), [K
 - `mscreen-web.cdx.json`: every npm package in the app, as a CycloneDX SBOM.
 
 Only the licenses listed in [deny.toml](src-tauri/deny.toml) are accepted for Rust crates; the build fails on any other.
+
+## The project page
+
+The project page in `docs/` is not part of the app. Its stylesheet is built with [Tailwind CSS](https://tailwindcss.com) and [daisyUI](https://daisyui.com), both under the MIT License; their license lines stay at the top of `docs/site.css`. Its icons are from [Lucide](https://lucide.dev) (ISC License) and the GitHub mark from [Simple Icons](https://simpleicons.org) (CC0 1.0). [PhotoSwipe](https://photoswipe.com) 5.4.4 opens the pictures larger, under the MIT License; it is kept in `docs/vendor/photoswipe/` with its license.
