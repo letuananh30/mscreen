@@ -1,0 +1,57 @@
+/* The project page's styles. Build docs/site.css from this with `npm run site:css`; the page itself has no build step. */
+@import "tailwindcss" source(none);
+@source "../../docs/index.html";
+@source "../../docs/site.js";
+
+@plugin "daisyui" {
+  themes: light --default;
+  logs: false;
+}
+
+/* daisyUI's light theme, in the app's own blue. */
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  --color-primary: #2563eb;
+  --color-primary-content: #ffffff;
+  --color-base-200: #f3f5f9;
+  --color-base-300: #e3e7ef;
+  --radius-box: 0.75rem;
+  --radius-field: 0.5rem;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+  body {
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  .prose-link a {
+    color: var(--color-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+}
+
+/* A picture of the app: a thin frame and a soft shadow, so a white screenshot stands off the white page. */
+.shot img {
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  box-shadow: 0 12px 32px -12px rgb(15 23 42 / 0.25);
+  background: var(--color-base-100);
+}
+
+/* A see-through window (the countdown, the recording bar) is shown as it is, with no frame. */
+.shot.bare img {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}

@@ -13,7 +13,11 @@ interface MockEntry {
 }
 
 const ROOT = "C:\\Users\\me\\Pictures\\mscreen";
-const PEOPLE = ["Nguyễn Văn An", "Trần Thị Bình", "Lê Hoàng Cường", "Phạm Minh Dũng", "Võ Thu Hà", "Đặng Quốc Huy"];
+const PEOPLE = ["Olivia Bennett", "James Carter", "Sophia Turner", "Liam Foster", "Emma Hughes", "Noah Reed"];
+// The pictures on the project page ask for a theme with ?theme=light; the real app keeps it in settings.
+const THEMES = ["system", "light", "dark", "twice"] as const;
+const urlTheme = new URLSearchParams(location.search).get("theme");
+const startTheme: Settings["theme"] = (THEMES as readonly string[]).includes(urlTheme ?? "") ? (urlTheme as Settings["theme"]) : "dark";
 
 function drawSample(seed: number, w: number, h: number): string {
   const c = document.createElement("canvas");
@@ -50,7 +54,7 @@ function drawSample(seed: number, w: number, h: number): string {
     g.fillStyle = "#374151";
     g.fillText(p, 290, y);
     g.fillText(`user${i + seed}@example.com`, 590, y);
-    g.fillText(`09${(12345678 + i * 1111 + seed).toString().slice(0, 8)}`, 890, y);
+    g.fillText(`+1 555 0${(100 + i * 17 + seed).toString().padStart(3, "0")}`, 890, y);
     g.fillStyle = i % 3 === 1 ? "#dc2626" : "#16a34a";
     g.fillText(i % 3 === 1 ? "Error 500" : "Active", 1190, y);
   });
@@ -130,7 +134,7 @@ export function createMockApi(): Api {
     openEditorAfterCapture: true,
     copyAfterCapture: false,
     launchAtStartup: false,
-    theme: "dark",
+    theme: startTheme,
     hotkeyRecord: "Shift+PrintScreen",
     recordMicrophone: false,
     microphoneName: null,
