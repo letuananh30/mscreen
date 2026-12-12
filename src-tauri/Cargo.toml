@@ -1,6 +1,6 @@
 [package]
 name = "mscreen"
-version = "0.1.1"
+version = "0.1.2"
 description = "Screenshot, annotate and organize captures by ticket"
 authors = ["mscreen"]
 edition = "2024"

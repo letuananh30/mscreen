@@ -70,13 +70,13 @@ Every release lists the installer's SHA-256 and carries a build attestation.
 1. **The checksum.** In PowerShell, this prints the SHA-256 shown on the release page:
 
    ```powershell
-   (Get-FileHash .\mscreen_0.1.1_x64-setup.exe -Algorithm SHA256).Hash
+   (Get-FileHash .\mscreen_0.1.2_x64-setup.exe -Algorithm SHA256).Hash
    ```
 
 2. **Where it was built.** With the [GitHub CLI](https://cli.github.com), this confirms that GitHub Actions built this exact file from this repository, and shows the commit:
 
    ```powershell
-   gh attestation verify .\mscreen_0.1.1_x64-setup.exe --repo letuananh30/mscreen
+   gh attestation verify .\mscreen_0.1.2_x64-setup.exe --repo letuananh30/mscreen
    ```
 
 ## What is checked, and where to see it
