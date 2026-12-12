@@ -516,6 +516,9 @@ export function createMockApi(): Api {
     async hideQuick() {
       console.info("[mock] hide the quick panel");
     },
+    async setQuickWide(wide) {
+      console.info("[mock] quick panel wide:", wide);
+    },
     async on(event, cb) {
       const handler = (e: Event) => cb((e as CustomEvent).detail);
       bus.addEventListener(event, handler);

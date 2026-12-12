@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, Columns2, Grid2x2, LayoutPanelLeft, Rows2, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns2, Grid2x2, LayoutPanelLeft, Rows2, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { LibraryItem } from "../types";
 import { compose, layoutsFor, type CombineLayout, type Size } from "./combineLayout";
@@ -68,7 +68,7 @@ export function combineTicketFor(shots: LibraryItem[], activeTicket: string | nu
 interface Props {
   /** The screenshots to combine, two or more, in the order they were picked. */
   items: LibraryItem[];
-  /** What each one's card is called, for the order strip and the new screenshot's title. */
+  /** What each one's card is called, for its tooltip in the preview and the new screenshot's title. */
   titleOf(item: LibraryItem): string;
   /** The ticket the new screenshot goes into; null for the Inbox. */
   ticket: string | null;
@@ -76,9 +76,12 @@ interface Props {
   /** The new screenshot was saved at `path`. */
   onCombined(path: string, count: number): void;
   onError(what: string, e: unknown): void;
-  /** Size of the preview box; the quick panel passes a smaller one. */
-  preview?: { width: number; height: number };
+  /** Size of the preview box, or "fill": the dialog takes the whole window and the preview all the room left in it. */
+  preview?: { width: number; height: number } | "fill";
 }
+
+/** Space kept around the picture inside the preview box, in px. */
+const PREVIEW_INSET = 16;
 
 /** Puts two or more screenshots together into a new one, with a preview of exactly what will be saved. */
 export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onError, preview = { width: 516, height: 260 } }: Props) {
@@ -90,6 +93,20 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
   const [sizes, setSizes] = useState<Map<string, Size> | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const fill = preview === "fill";
+  const previewBox = useRef<HTMLDivElement>(null);
+  /** The preview box as laid out, when it fills the dialog. */
+  const [filled, setFilled] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    const box = previewBox.current;
+    if (!fill || !box) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setFilled({ width: entry.contentRect.width - PREVIEW_INSET, height: entry.contentRect.height - PREVIEW_INSET }),
+    );
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [fill]);
+  const room = fill ? filled : preview;
 
   useEffect(() => {
     let gone = false;
@@ -130,7 +147,9 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
     comp && sizes ? comp.placed.filter((p, i) => p.width !== sizes.get(order[i].path)?.width).length : 0;
   const tooBig = !!comp && comp.width * comp.height > MAX_PIXELS;
   const large = !!comp && Math.max(comp.width, comp.height) > LARGE_SIDE;
-  const scale = comp ? Math.min(preview.width / comp.width, preview.height / comp.height, 1) : 1;
+  const scale = comp && room ? Math.max(Math.min(room.width / comp.width, room.height / comp.height, 1), 0) : 0;
+  // Earlier and later read left to right, except in a column, where they read top to bottom.
+  const [Earlier, Later] = layout === "column" ? [ChevronUp, ChevronDown] : [ChevronLeft, ChevronRight];
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= order.length) return;
@@ -171,7 +190,7 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
   return (
     <DialogBackdrop onClose={close}>
       <form
-        className="modal combine"
+        className={fill ? "modal combine fill" : "modal combine"}
         role="dialog"
         aria-label={`Combine ${order.length} screenshots`}
         onSubmit={(e) => {
@@ -264,31 +283,7 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
           </div>
         </div>
 
-        <ol className="combine-order" aria-label="Order">
-          {order.map((it, i) => (
-            <li key={it.path} title={titleOf(it)}>
-              <span className="combine-num">{i + 1}</span>
-              <img src={api.thumbUrl(it)} alt="" draggable={false} />
-              <span className="combine-moves">
-                <button type="button" className="icon-btn small" aria-label="Move earlier" title="Move earlier" disabled={i === 0} onClick={() => move(i, i - 1)}>
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn small"
-                  aria-label="Move later"
-                  title="Move later"
-                  disabled={i === order.length - 1}
-                  onClick={() => move(i, i + 1)}
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </span>
-            </li>
-          ))}
-        </ol>
-
-        <div className="combine-preview" style={{ height: preview.height }}>
+        <div className="combine-preview" ref={previewBox} style={fill ? undefined : { height: preview.height }}>
           {readError ? (
             <span className="hint error">Could not read the screenshots: {readError}</span>
           ) : !comp ? (
@@ -299,13 +294,30 @@ export function CombineDialog({ items, titleOf, ticket, onClose, onCombined, onE
               style={{ width: comp.width * scale, height: comp.height * scale, background: `rgb(${background.slice(0, 3).join(",")})` }}
             >
               {comp.placed.map((p, i) => (
-                <img
+                <div
                   key={order[i].path}
-                  src={api.thumbUrl(order[i])}
-                  alt=""
-                  draggable={false}
+                  className="combine-piece"
+                  title={titleOf(order[i])}
                   style={{ left: p.x * scale, top: p.y * scale, width: p.width * scale, height: p.height * scale }}
-                />
+                >
+                  <img src={api.thumbUrl(order[i])} alt="" draggable={false} />
+                  <span className="combine-num">{i + 1}</span>
+                  <span className="combine-moves">
+                    <button type="button" className="icon-btn small" aria-label={`Move ${i + 1} earlier`} title="Move earlier" disabled={i === 0} onClick={() => move(i, i - 1)}>
+                      <Earlier size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn small"
+                      aria-label={`Move ${i + 1} later`}
+                      title="Move later"
+                      disabled={i === order.length - 1}
+                      onClick={() => move(i, i + 1)}
+                    >
+                      <Later size={14} />
+                    </button>
+                  </span>
+                </div>
               ))}
             </div>
           )}

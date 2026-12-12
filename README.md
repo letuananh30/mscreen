@@ -10,11 +10,50 @@ Capture a bug, mark it up, file it under its ticket. A Windows screenshot and sc
 - **Capture** an area, the whole screen or a page that scrolls, from a hotkey.
 - **Mark up** with arrows, numbered steps, text and highlights; redact or pixelate what must not be shown.
 - **Record** the screen with system sound or a microphone, cut parts out, and export MP4, WebM or GIF.
+- **Combine** several screenshots into one: side by side, top to bottom, in a grid, or with the first one large.
 - **Organize** by ticket: one folder per ticket, and the original of every screenshot is kept.
 
 Everything stays on your PC. mscreen has no account, no telemetry and no update check.
 
 **[Website and step-by-step guide](https://letuananh30.github.io/mscreen/)**
+
+## Why mscreen
+
+### Quick when you press the key
+
+- **The capture window is ready before you need it.** It is made once, when mscreen starts, and kept hidden, so pressing the key does not wait for a new window to start.
+- **The screen freezes first, then you choose.** Open menus, tooltips and hover states stay in the picture while you pick the area.
+- **PrtScn opens mscreen, not Snipping Tool.** It does even with Windows' own Print screen setting on, and even while an mscreen window is in front.
+- **Saving a recording does not encode it again.** When you stop, the sound is put next to the video as it is; the video is not converted a second time.
+
+### Easy on the PC
+
+Measured on Windows 11, with mscreen idle in the tray and no window open:
+
+| | |
+|---|---|
+| Processor | 0.004 s of CPU time in 5 s, so close to 0% |
+| Memory | about 250 MB in all: 9 MB for mscreen itself, the rest for the WebView2 processes that keep the capture window ready |
+| Installer | 46 MB, most of it the bundled FFmpeg |
+
+- **No browser inside.** mscreen draws its windows with Windows' own WebView2 instead of shipping a copy of Chrome.
+- **Recording uses the graphics card.** The screen is read with Windows' Desktop Duplication when it can be, and encoded to H.264 by Windows' Media Foundation encoder, which runs on the GPU when the GPU has one.
+
+The memory is the price of a capture window that is always ready. Startup with Windows is off until you turn it on.
+
+### Pictures you can trust later
+
+- **Lossless.** Screenshots are PNG files with the pixels exactly as they were on the screen.
+- **Where it came from goes with the file.** The ticket, the time, the window and the app are written inside the PNG, so they stay with it after it leaves mscreen.
+- **The original is kept.** Marking up never changes it, and a redaction cannot be undone in the picture you share.
+- **A crash does not lose the picture.** A recording cut short by a crash or a power cut is saved the next time mscreen starts, picture only: its sound cannot be lined up again.
+
+### Made for tickets, not just for screenshots
+
+- **One folder per ticket**, and file names such as `AX-1234_2026-12-12_140501.png` that still make sense in a chat or a ticket.
+- **The quick panel** shows your latest captures in a corner of the screen. Drag one into a chat or a ticket; the keyboard stays in the chat you are typing in.
+- **One capture, several outputs**: copy, drag, export as PNG, JPEG, WebP or AVIF, combine several into one, or capture a page that scrolls.
+- **Nothing to sign up for.** No account, no telemetry, no update check, and it works offline.
 
 ## Download
 
@@ -31,13 +70,13 @@ Every release lists the installer's SHA-256 and carries a build attestation.
 1. **The checksum.** In PowerShell, this prints the SHA-256 shown on the release page:
 
    ```powershell
-   (Get-FileHash .\mscreen_0.1.0_x64-setup.exe -Algorithm SHA256).Hash
+   (Get-FileHash .\mscreen_0.1.1_x64-setup.exe -Algorithm SHA256).Hash
    ```
 
 2. **Where it was built.** With the [GitHub CLI](https://cli.github.com), this confirms that GitHub Actions built this exact file from this repository, and shows the commit:
 
    ```powershell
-   gh attestation verify .\mscreen_0.1.0_x64-setup.exe --repo letuananh30/mscreen
+   gh attestation verify .\mscreen_0.1.1_x64-setup.exe --repo letuananh30/mscreen
    ```
 
 ## What is checked, and where to see it
@@ -61,7 +100,7 @@ What this does not prove:
 
 - **Screen:** only when you capture or record.
 - **Microphone and system sound:** only while you record, and only the ones turned on in Settings. The microphone is off until you turn it on.
-- **Keyboard:** the hotkeys you set. Two keys that Windows does not let an app register, Win+Shift+S (off until you turn it on) and Esc during a capture, are caught by a keyboard hook that looks for those two only and stores no keystrokes. The code is in [snip_key.rs](src-tauri/src/snip_key.rs).
+- **Keyboard:** the hotkeys you set. Three keys that Windows gives to itself or to Snipping Tool first are caught by a keyboard hook instead: PrtScn in the hotkeys that use it, Win+Shift+S (off until you turn it on) and Esc during a capture. The hook looks for those keys only and stores no keystrokes. It runs in a small helper, a second copy of `mscreen.exe` started with `--key-hook`, which exits with mscreen. The code is in [snip_key.rs](src-tauri/src/snip_key.rs).
 - **Files:** your library folder (`Pictures\mscreen` unless you change it), its settings in `%APPDATA%\com.mscreen.app` and a thumbnail cache in `%LOCALAPPDATA%\com.mscreen.app`. What you delete goes to the Recycle Bin.
 - **Clipboard:** mscreen puts a capture on it when you copy. It never reads it.
 - **Start with Windows:** only if you turn it on.
