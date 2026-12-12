@@ -86,6 +86,10 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## License
 
-mscreen is open source under the [MIT License](LICENSE).
+mscreen is open source under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later). You may use, change and share it; if you share a changed version, you share its source under the same license.
+
+Copyright (C) 2026 Le Tuan Anh.
+
+Version 0.1.0 was released under the MIT License, and that release stays under it.
 
 It bundles FFmpeg, and is built on Tauri and other open-source packages, each under its own license. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
