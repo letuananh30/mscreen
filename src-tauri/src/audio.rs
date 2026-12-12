@@ -87,17 +87,22 @@ impl<W: Write> PcmWriter<W> {
     }
 }
 
+/// A device's name as Windows shows it (its friendly name), which Settings stores for the microphone.
+fn device_name(device: &cpal::Device) -> Option<String> {
+    device.description().ok().map(|d| d.name().to_string())
+}
+
 /// Input devices (microphones), by name.
 pub fn microphones() -> Vec<String> {
     let host = cpal::default_host();
-    host.input_devices().map(|ds| ds.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+    host.input_devices().map(|ds| ds.filter_map(|d| device_name(&d)).collect()).unwrap_or_default()
 }
 
 fn device_for(source: Source, mic_name: Option<&str>) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
     let host = cpal::default_host();
     match source {
         Source::Microphone => {
-            let named = mic_name.and_then(|n| host.input_devices().ok()?.find(|d| d.name().is_ok_and(|x| x == n)));
+            let named = mic_name.and_then(|n| host.input_devices().ok()?.find(|d| device_name(d).as_deref() == Some(n)));
             let device = named.or_else(|| host.default_input_device()).ok_or("No microphone found")?;
             let config = device.default_input_config().map_err(|e| format!("The microphone cannot record: {e}"))?;
             Ok((device, config))
@@ -113,9 +118,9 @@ fn device_for(source: Source, mic_name: Option<&str>) -> Result<(cpal::Device, c
 
 fn build<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
+    config: cpal::StreamConfig,
     writer: Arc<Mutex<Option<PcmWriter<BufWriter<File>>>>>,
-) -> std::result::Result<cpal::Stream, cpal::BuildStreamError>
+) -> std::result::Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
@@ -153,14 +158,15 @@ impl Recorder {
                 e
             };
             let (device, supported) = device_for(source, mic_name.as_deref()).map_err(fail)?;
-            let config: cpal::StreamConfig = supported.clone().into();
+            let config: cpal::StreamConfig = supported.into();
             let file = File::create(&path).map_err(|e| fail(format!("Could not create {}: {e}", path.display())))?;
             let writer = Arc::new(Mutex::new(None));
             let stream = match supported.sample_format() {
-                SampleFormat::F32 => build::<f32>(&device, &config, writer.clone()),
-                SampleFormat::I16 => build::<i16>(&device, &config, writer.clone()),
-                SampleFormat::I32 => build::<i32>(&device, &config, writer.clone()),
-                SampleFormat::U16 => build::<u16>(&device, &config, writer.clone()),
+                SampleFormat::F32 => build::<f32>(&device, config, writer.clone()),
+                SampleFormat::I16 => build::<i16>(&device, config, writer.clone()),
+                SampleFormat::I24 => build::<cpal::I24>(&device, config, writer.clone()),
+                SampleFormat::I32 => build::<i32>(&device, config, writer.clone()),
+                SampleFormat::U16 => build::<u16>(&device, config, writer.clone()),
                 other => return Err(fail(format!("Unsupported audio format {other}"))),
             }
             .map_err(|e| fail(format!("Could not open the audio device: {e}")))?;
@@ -169,7 +175,7 @@ impl Recorder {
             *writer.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(PcmWriter::new(
                 BufWriter::new(file),
-                config.sample_rate.0,
+                config.sample_rate,
                 config.channels,
                 started_at,
                 source == Source::System,
@@ -184,7 +190,7 @@ impl Recorder {
             if let Some(w) = w {
                 w.finish(end).map_err(|e| format!("Could not finish the audio file: {e}"))?;
             }
-            Ok(Track { path, sample_rate: config.sample_rate.0, channels: config.channels, started })
+            Ok(Track { path, sample_rate: config.sample_rate, channels: config.channels, started })
         });
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self { stop: stop_tx, done }),
