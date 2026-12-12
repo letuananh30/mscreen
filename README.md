@@ -19,41 +19,25 @@ Everything stays on your PC. mscreen has no account, no telemetry and no update 
 
 ## Why mscreen
 
-### Quick when you press the key
+For the moment you hit a bug in the middle of other work. You want it in the ticket, clear enough that nobody has to ask what you meant, and you want to get back to what you were doing.
 
-- **The capture window is ready before you need it.** It is made once, when mscreen starts, and kept hidden, so pressing the key does not wait for a new window to start.
-- **The screen freezes first, then you choose.** Open menus, tooltips and hover states stay in the picture while you pick the area.
-- **PrtScn opens mscreen, not Snipping Tool.** It does even with Windows' own Print screen setting on, and even while an mscreen window is in front.
-- **Saving a recording does not encode it again.** When you stop, the sound is put next to the video as it is; the video is not converted a second time.
+### From the bug to the ticket
 
-### Easy on the PC
+1. Press **PrtScn**. The screen holds still, with the open menu or the error tooltip still on it.
+2. Drag over the part that matters, or click a window. It is saved already, in the ticket's folder, and the editor opens.
+3. Add an arrow, number the steps, redact the customer's email.
+4. Press **Copy**, paste it into the ticket or the chat, and carry on.
 
-Measured on Windows 11, with mscreen idle in the tray and no window open:
+### What it saves you
 
-| | |
-|---|---|
-| Processor | 0.004 s of CPU time in 5 s, so close to 0% |
-| Memory | about 250 MB in all: 9 MB for mscreen itself, the rest for the WebView2 processes that keep the capture window ready |
-| Installer | 46 MB, most of it the bundled FFmpeg |
+- **Saving and naming.** No save dialog, no file name to type. Each capture goes to the ticket you are working on, named like `AX-1234_2026-12-12_140501.png`.
+- **Looking for it later.** One folder per ticket, and a search that finds a capture by its caption, name, ticket or window.
+- **Questions from whoever reads the ticket.** Numbered steps show the order, an arrow shows the place, and two screenshots side by side show before and after in one picture.
+- **Doing it again.** The original is kept, every mark can be undone, and a recording cut short by a crash keeps its picture.
+- **Losing your place.** The capture comes up as soon as you press the key. With the quick panel on, your latest captures wait in a corner to be dragged into a chat, while the keyboard stays where you were typing.
+- **Worrying about what is on screen.** Bug screenshots show customer data and internal tools. mscreen has no account and sends nothing anywhere: no upload, no telemetry, no update check. What you redact cannot be brought back from the picture you share.
 
-- **No browser inside.** mscreen draws its windows with Windows' own WebView2 instead of shipping a copy of Chrome.
-- **Recording uses the graphics card.** The screen is read with Windows' Desktop Duplication when it can be, and encoded to H.264 by Windows' Media Foundation encoder, which runs on the GPU when the GPU has one.
-
-The memory is the price of a capture window that is always ready. Startup with Windows is off until you turn it on.
-
-### Pictures you can trust later
-
-- **Lossless.** Screenshots are PNG files with the pixels exactly as they were on the screen.
-- **Where it came from goes with the file.** The ticket, the time, the window and the app are written inside the PNG, so they stay with it after it leaves mscreen.
-- **The original is kept.** Marking up never changes it, and a redaction cannot be undone in the picture you share.
-- **A crash does not lose the picture.** A recording cut short by a crash or a power cut is saved the next time mscreen starts, picture only: its sound cannot be lined up again.
-
-### Made for tickets, not just for screenshots
-
-- **One folder per ticket**, and file names such as `AX-1234_2026-12-12_140501.png` that still make sense in a chat or a ticket.
-- **The quick panel** shows your latest captures in a corner of the screen. Drag one into a chat or a ticket; the keyboard stays in the chat you are typing in.
-- **One capture, several outputs**: copy, drag, export as PNG, JPEG, WebP or AVIF, combine several into one, or capture a page that scrolls.
-- **Nothing to sign up for.** No account, no telemetry, no update check, and it works offline.
+**Quiet while it waits.** Between captures mscreen barely touches the processor: under 0.1% of one core when we measured it. It starts with Windows only if you ask. It keeps about 250 MB of memory, so that the capture is ready the moment you press the key.
 
 ## Download
 
