@@ -39,6 +39,7 @@
               <li><a href="#use-cases">Use cases</a></li>
               <li><a href="#demo">Demo</a></li>
               <li><a href="#features">Features</a></li>
+              <li><a href="#why">Why mscreen</a></li>
               <li><a href="#guide">Guide</a></li>
               <li><a href="#safe">Is it safe?</a></li>
               <li><a href="#support">Support</a></li>
@@ -54,6 +55,7 @@
             <li><a href="#use-cases">Use cases</a></li>
             <li><a href="#demo">Demo</a></li>
             <li><a href="#features">Features</a></li>
+            <li><a href="#why">Why mscreen</a></li>
             <li><a href="#guide">Guide</a></li>
             <li><a href="#safe">Is it safe?</a></li>
             <li><a href="#support">Support</a></li>
@@ -301,7 +303,103 @@
       </section>
 
       <!-- Guide -->
-      <section id="guide" aria-labelledby="guide-title" class="bg-base-200 py-20">
+      <section id="why" aria-labelledby="why-title" class="bg-base-200 py-20">
+        <div class="mx-auto max-w-6xl px-4">
+          <div class="max-w-2xl">
+            <p class="text-sm font-semibold uppercase tracking-wider text-primary">Why mscreen</p>
+            <h2 id="why-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Fast to reach, light to keep, honest to share</h2>
+            <p class="mt-4 text-lg text-base-content/75">What mscreen does differently, and the numbers behind it.</p>
+          </div>
+          <h3 class="mt-14 text-xl font-bold">Quick when you press the key</h3>
+          <ul class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Ready before you need it</h4>
+              <p class="text-sm text-base-content/75">The capture window is made once, when mscreen starts, and kept hidden. Pressing the key does not wait for a new window to start.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Freeze first, choose after</h4>
+              <p class="text-sm text-base-content/75">The screen freezes the moment you press the key. Open menus, tooltips and hover states stay in the picture while you pick the area.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">PrtScn is yours</h4>
+              <p class="text-sm text-base-content/75">PrtScn opens mscreen, not Snipping Tool, even with Windows' own setting on and even while an mscreen window is in front.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">No second encode</h4>
+              <p class="text-sm text-base-content/75">When you stop a recording, the sound is put next to the video as it is. The video is not converted a second time.</p>
+            </div></li>
+          </ul>
+          <h3 class="mt-14 text-xl font-bold">Easy on the PC</h3>
+          <div class="mt-5 overflow-x-auto rounded-box border border-base-300 bg-base-100">
+            <table class="table">
+              <caption class="px-4 pt-3 text-left text-sm text-base-content/60">Measured on Windows 11, with mscreen idle in the tray and no window open.</caption>
+              <tbody>
+                <tr><th class="whitespace-nowrap">Processor</th><td>0.004 s of CPU time in 5 s, so close to 0%</td></tr>
+                <tr><th class="whitespace-nowrap">Memory</th><td>About 250 MB in all: 9 MB for mscreen itself, the rest for the WebView2 processes that keep the capture window ready</td></tr>
+                <tr><th class="whitespace-nowrap">Installer</th><td>46 MB, most of it the bundled FFmpeg</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">No browser inside</h4>
+              <p class="text-sm text-base-content/75">mscreen draws its windows with Windows' own WebView2 instead of shipping a copy of Chrome.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Recording on the graphics card</h4>
+              <p class="text-sm text-base-content/75">The screen is read with Windows' Desktop Duplication when it can be, and encoded to H.264 on the GPU when the GPU has an encoder.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Idle means idle</h4>
+              <p class="text-sm text-base-content/75">Between captures mscreen only waits for your hotkey: under 0.1% of one processor core. The memory above is the price of a capture window that is always ready.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Starts only if you ask</h4>
+              <p class="text-sm text-base-content/75">Starting with Windows is off until you turn it on in Settings.</p>
+            </div></li>
+          </ul>
+          <h3 class="mt-14 text-xl font-bold">Pictures you can trust later</h3>
+          <ul class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Lossless</h4>
+              <p class="text-sm text-base-content/75">Screenshots are PNG files with the pixels exactly as they were on the screen.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Where it came from goes with it</h4>
+              <p class="text-sm text-base-content/75">The ticket, the time, the window and the app are written inside the PNG, so they stay with it after it leaves mscreen.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">The original is kept</h4>
+              <p class="text-sm text-base-content/75">Marking up never changes it, and a redaction cannot be undone in the picture you share.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">A crash keeps the picture</h4>
+              <p class="text-sm text-base-content/75">A recording cut short by a crash or a power cut is saved the next time mscreen starts, picture only.</p>
+            </div></li>
+          </ul>
+          <h3 class="mt-14 text-xl font-bold">Made for tickets, not just for screenshots</h3>
+          <ul class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">One folder per ticket</h4>
+              <p class="text-sm text-base-content/75">With file names such as <code>AX-1234_2026-12-12_140501.png</code> that still make sense in a chat or a ticket.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">The quick panel</h4>
+              <p class="text-sm text-base-content/75">Your latest captures in a corner of the screen. Drag one into a chat; the keyboard stays where you were typing.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">One capture, many outputs</h4>
+              <p class="text-sm text-base-content/75">Copy, drag, export as PNG, JPEG, WebP or AVIF, combine several into one, or capture a page that scrolls.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <h4 class="font-semibold">Nothing to sign up for</h4>
+              <p class="text-sm text-base-content/75">No account, no telemetry, no update check. It works offline.</p>
+            </div></li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="guide" aria-labelledby="guide-title" class="py-20">
         <div class="mx-auto max-w-6xl px-4">
           <p class="text-sm font-semibold uppercase tracking-wider text-primary">Guide</p>
           <h2 id="guide-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Step by step</h2>
@@ -458,7 +556,8 @@
                 </div>
                 <div class="mt-4 grid gap-4 text-base-content/80">
                 <p>Select several screenshots with <kbd class="kbd kbd-sm">Ctrl</kbd>+click and choose <strong>Combine</strong>. Lay them out side by side, top to bottom, in a grid, or with the first one large.</p>
-                <p>Set the spacing and the background. The result is saved as a new screenshot in the ticket.</p>
+                <p>Set the spacing and the background. To change the order, use the arrows on each screenshot in the preview. The result is saved as a new screenshot in the ticket.</p>
+                <p>In the quick panel, the panel grows while you combine, so the preview is big enough to check, and goes back to its size after.</p>
                 </div>
               </div>
               <div class="grid gap-4"><figure class="shot"><img src="img/combine.webp" width="2200" height="1440" loading="lazy" decoding="async" alt="The Combine dialog with three screenshots side by side, and choices for layout, size, spacing and background." /></figure></div>
@@ -478,7 +577,7 @@
                   <li><strong>General:</strong> the Library folder, the theme, and starting with Windows.</li>
                 </ul>
                 <div role="note" class="alert alert-info alert-soft text-base-content items-start text-sm">
-                  <span>If <kbd class="kbd kbd-xs">PrtScn</kbd> does nothing, turn off "Use the Print screen key to open screen capture" in Windows Settings, Accessibility, Keyboard. If the screenshot key still opens Snipping Tool, turn on the Win+Shift+S option in Settings, Hotkeys.</span>
+                  <span>mscreen takes <kbd class="kbd kbd-xs">PrtScn</kbd> before Snipping Tool does, so Windows' "Use the Print screen key to open screen capture" can stay on. If PrtScn still opens Snipping Tool, turn that setting off in Windows Settings, Accessibility, Keyboard. If a keyboard's own screenshot key opens Snipping Tool, turn on the Win+Shift+S option in Settings, Hotkeys.</span>
                 </div>
                 </div>
               </div>
@@ -493,7 +592,7 @@
       </section>
 
       <!-- Keys -->
-      <section id="keys" aria-labelledby="keys-title" class="py-20">
+      <section id="keys" aria-labelledby="keys-title" class="bg-base-200 py-20">
         <div class="mx-auto max-w-4xl px-4">
           <div class="flex items-center gap-3">
             <svg class="size-7 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8h.01" /><path d="M12 12h.01" /><path d="M14 8h.01" /><path d="M16 12h.01" /><path d="M18 8h.01" /><path d="M6 8h.01" /><path d="M7 16h10" /><path d="M8 12h.01" /><rect width="20" height="16" x="2" y="4" rx="2" /></svg>
@@ -524,7 +623,7 @@
       </section>
 
       <!-- Safety -->
-      <section id="safe" aria-labelledby="safe-title" class="bg-base-200 py-20">
+      <section id="safe" aria-labelledby="safe-title" class="py-20">
         <div class="mx-auto max-w-6xl px-4">
           <div class="max-w-2xl">
             <p class="text-sm font-semibold uppercase tracking-wider text-primary">Trust</p>
@@ -577,7 +676,7 @@
       </section>
 
       <!-- Support -->
-      <section id="support" aria-labelledby="support-title" class="py-20">
+      <section id="support" aria-labelledby="support-title" class="bg-base-200 py-20">
         <div class="mx-auto max-w-6xl px-4">
           <div class="max-w-2xl">
             <h2 id="support-title" class="text-3xl font-bold tracking-tight sm:text-4xl">Support mscreen</h2>
