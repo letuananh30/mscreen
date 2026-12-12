@@ -10,8 +10,8 @@ use crate::library::sanitize_ticket;
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
     System,
-    Light,
     #[default]
+    Light,
     Dark,
     Twice,
 }
@@ -73,7 +73,7 @@ impl Default for Settings {
             open_editor_after_capture: true,
             copy_after_capture: false,
             launch_at_startup: false,
-            theme: ThemePref::Dark,
+            theme: ThemePref::Light,
             hotkey_record: "Shift+PrintScreen".into(),
             record_microphone: false,
             microphone_name: None,
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(s.hotkey_region, "F9");
         assert_eq!(s.hotkey_fullscreen, "Ctrl+PrintScreen");
         assert!(s.copy_after_capture && s.open_editor_after_capture);
-        assert_eq!(s.theme, ThemePref::Dark);
+        assert_eq!(s.theme, ThemePref::Light);
         assert_eq!((s.hotkey_record.as_str(), s.record_system_audio, s.record_microphone), ("Shift+PrintScreen", true, false));
         assert_eq!((s.record_fps, s.export_quality, s.record_countdown), (30, 80, 3));
         assert!(s.confirm_delete, "files from before the setting existed keep asking");
@@ -194,13 +194,13 @@ mod tests {
     fn theme_is_read_and_an_unknown_value_resets_only_the_theme() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("s.json");
-        fs::write(&p, br#"{"theme":"light"}"#).unwrap();
-        assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Light);
+        fs::write(&p, br#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Dark);
         fs::write(&p, br#"{"theme":"twice"}"#).unwrap();
         assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Twice);
         fs::write(&p, br#"{"theme":"purple","hotkeyRegion":"F9"}"#).unwrap();
         let s = load(&p, Path::new("D:/lib"));
-        assert_eq!(s.theme, ThemePref::Dark);
+        assert_eq!(s.theme, ThemePref::Light);
         assert_eq!(s.hotkey_region, "F9");
     }
 

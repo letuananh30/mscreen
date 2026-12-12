@@ -17,7 +17,7 @@ const PEOPLE = ["Olivia Bennett", "James Carter", "Sophia Turner", "Liam Foster"
 // The pictures on the project page ask for a theme with ?theme=light; the real app keeps it in settings.
 const THEMES = ["system", "light", "dark", "twice"] as const;
 const urlTheme = new URLSearchParams(location.search).get("theme");
-const startTheme: Settings["theme"] = (THEMES as readonly string[]).includes(urlTheme ?? "") ? (urlTheme as Settings["theme"]) : "dark";
+const startTheme: Settings["theme"] = (THEMES as readonly string[]).includes(urlTheme ?? "") ? (urlTheme as Settings["theme"]) : "light";
 
 function drawSample(seed: number, w: number, h: number): string {
   const c = document.createElement("canvas");
