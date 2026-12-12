@@ -2,6 +2,8 @@
 //! the shift between them is found by matching rows, and rows that stay put at the top and bottom of
 //! every frame (a browser's toolbar, a page's sticky header or footer) are kept once.
 
+use std::collections::{HashMap, HashSet};
+
 use image::{imageops, RgbaImage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,11 +21,13 @@ const MIN_MATCH: f64 = 0.6;
 /// A band that stays put is at most this share of the frame; more is blank page, not a sticky bar.
 const MAX_STATIC: f64 = 0.4;
 /// Widest scrollbar looked for at a side; the track and rounded ends beside the thumb's straight
-/// middle; the fewest columns that make a thumb; the most of the height its moves may cover.
+/// middle; the fewest and the most columns that make a thumb; the most of the height its moves may
+/// cover (a short page has a long thumb: where it was and where it is can fill most of the track).
 const MAX_BAR: usize = 40;
 const BAR_TRACK: usize = 6;
 const MIN_THUMB: usize = 3;
-const MAX_THUMB_SHARE: f64 = 0.6;
+const MAX_THUMB: usize = 20;
+const MAX_THUMB_SHARE: f64 = 0.9;
 
 /// One hash per row, and whether the row is a single colour (it then says nothing about the shift).
 fn rows(img: &RgbaImage) -> Vec<(u64, bool)> {
@@ -75,12 +79,20 @@ pub fn find_step(prev: &[(u64, bool)], next: &[(u64, bool)], expected: Option<us
         }
     }
     let band = n - head - tail;
+    // Only a row that appears once in `prev` says where it lines up. A blank row does not, nor one that
+    // repeats down the page, like the padding of every table row beside a sidebar: those match at many
+    // shifts, and a short shift, with the most overlap, would win on them alone.
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    for r in &prev[head..head + band] {
+        *seen.entry(r.0).or_default() += 1;
+    }
+    let telling = |r: (u64, bool)| !r.1 && seen.get(&r.0) == Some(&1);
     let mut best: Option<(usize, usize, f64)> = None; // (shift, matches, ratio)
     for shift in 1..band.saturating_sub(MIN_OVERLAP) {
         let (mut informative, mut matches) = (0usize, 0usize);
         for i in 0..band - shift {
             let (a, b) = (prev[head + shift + i], next[head + i]);
-            if a.1 && b.1 {
+            if !telling(a) {
                 continue;
             }
             informative += 1;
@@ -181,26 +193,33 @@ fn scrollbar_cut(first: &RgbaImage, last: &RgbaImage) -> (usize, usize) {
         }
         (count > 0 && count as f64 <= h as f64 * MAX_THUMB_SHARE).then_some(hash)
     };
-    // From a side inward: the far edge of the first run of MIN_THUMB columns with one same pattern.
+    // What changed in the middle of the page. A band that spans the width, like a header that scrolled
+    // away, changes every column it crosses in the same rows: near a side it looks like a thumb, but it
+    // shows in the middle too, and a thumb does not.
+    let middle: HashSet<u64> = (MAX_BAR..w - MAX_BAR).filter_map(pattern).collect();
+    // From a side inward: the far edge of a run of MIN_THUMB to MAX_THUMB columns with one same pattern,
+    // starting within BAR_TRACK columns of the side, where a thumb sits.
     let thumb_from = |columns: &mut dyn Iterator<Item = usize>| -> Option<usize> {
-        let (mut run, mut last_pattern, mut far) = (0, None, None);
-        for x in columns {
+        let (mut run, mut last_pattern, mut far, mut start) = (0, None, None, 0);
+        for (k, x) in columns.enumerate() {
             match pattern(x) {
                 Some(p) if Some(p) == last_pattern => {
                     run += 1;
                     far = Some(x);
                 }
                 p => {
-                    if run >= MIN_THUMB {
+                    if run >= MIN_THUMB || k > BAR_TRACK {
                         break;
                     }
                     run = usize::from(p.is_some());
                     last_pattern = p;
                     far = p.map(|_| x);
+                    start = k;
                 }
             }
         }
-        far.filter(|_| run >= MIN_THUMB)
+        let thumb = (MIN_THUMB..=MAX_THUMB).contains(&run) && start <= BAR_TRACK;
+        far.filter(|_| thumb && last_pattern.is_some_and(|p| !middle.contains(&p)))
     };
     let right = thumb_from(&mut (w - MAX_BAR..w).rev()).map_or(w, |x| x.saturating_sub(BAR_TRACK).max(w - MAX_BAR));
     let left = thumb_from(&mut (0..MAX_BAR)).map_or(0, |x| (x + 1 + BAR_TRACK).min(MAX_BAR));
@@ -309,5 +328,66 @@ mod tests {
         for x in [0, 299, 300, 700, 999] {
             assert_eq!(*out.get_pixel(x, 50), *wide.get_pixel(x, 50), "column {x}");
         }
+    }
+
+    /// A table beside a sidebar, under a header that scrolls away: every row of the table is 45 rows
+    /// tall, 12 of them text that differs from row to row, the rest padding and a rule that are the same
+    /// in every row. A static band of `sidebar` columns runs down the left.
+    fn table(w: u32, h: u32, header: u32, sidebar: u32) -> RgbaImage {
+        let text = page(w, h);
+        RgbaImage::from_fn(w, h, |x, y| {
+            if y < header {
+                return Rgba([31, 41, 55, 255]);
+            }
+            if x < sidebar {
+                return Rgba([229, 231, 235, 255]);
+            }
+            match (y - header) % 45 {
+                0..12 => *text.get_pixel(x, y),
+                44 => Rgba([241, 242, 244, 255]),
+                _ => Rgba([255, 255, 255, 255]),
+            }
+        })
+    }
+
+    #[test]
+    fn a_table_of_like_rows_joins_into_the_whole_page() {
+        // Short shifts once won on the rows that repeat, which overlap most there: the frames came out
+        // a few rows apart and the rest of the table was lost. The header that scrolled away changed the
+        // left columns all alike, and they were cut off as if they were a scrollbar.
+        let (w, total, vh) = (300, 1900, 400);
+        let content = table(w, total, 48, 60);
+        let offsets = [0, 300, 650, 1000, 1350, total - vh];
+        let frames: Vec<RgbaImage> = offsets.iter().map(|&o| view(&content, vh, o, 0, 0)).collect();
+        let out = stitch(&frames, Axis::Vertical, &expected_shifts(&offsets)).unwrap();
+        assert_eq!(out.dimensions(), (w - 18, total), "the whole table, only the scrollbar cut off");
+        for y in [0, 47, 48, 400, 1000, 1500, total - 1] {
+            for x in [0, 30, 100, w - 19] {
+                assert_eq!(*out.get_pixel(x, y), *content.get_pixel(x, y), "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_thumb_is_still_cut_off() {
+        // A page not much longer than the view has a long thumb: where it was and where it is cover
+        // most of the track. Chrome's track, 15 columns with the thumb inset 3 from each side.
+        let (w, total, vh) = (240, 1000, 400);
+        let content = page(w, total);
+        let thumb = vh * vh / total;
+        let shot = |offset: u32| {
+            RgbaImage::from_fn(w, vh, |x, y| {
+                if x >= w - 15 {
+                    let top = offset * vh / total;
+                    let on = x >= w - 12 && x < w - 3 && y >= top && y < top + thumb;
+                    return if on { Rgba([90, 90, 90, 255]) } else { Rgba([241, 241, 241, 255]) };
+                }
+                *content.get_pixel(x, offset + y)
+            })
+        };
+        let offsets = [0u32, 300, total - vh];
+        let frames: Vec<RgbaImage> = offsets.iter().map(|&o| shot(o)).collect();
+        let out = stitch(&frames, Axis::Vertical, &expected_shifts(&offsets)).unwrap();
+        assert_eq!(out.dimensions(), (w - 18, total));
     }
 }
