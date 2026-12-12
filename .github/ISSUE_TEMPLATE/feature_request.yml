@@ -1,0 +1,32 @@
+name: Request a feature
+description: Something mscreen could do to save you work.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Tell it from your side: what you were doing, and where mscreen made it harder than it should be. How to build it can wait.
+  - type: textarea
+    id: doing
+    attributes:
+      label: What were you doing?
+      description: The job, not the feature. For example, "filing a bug from a long settings page".
+    validations:
+      required: true
+  - type: textarea
+    id: in-the-way
+    attributes:
+      label: What got in the way?
+      description: The extra steps, the waiting, or what you had to do outside mscreen.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Your idea, if you have one. "I don't know" is a fine answer.
+  - type: textarea
+    id: picture
+    attributes:
+      label: A picture of it
+      description: A capture made with mscreen helps. Drag it here, and redact anything private first.

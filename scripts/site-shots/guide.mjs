@@ -6,6 +6,8 @@
 // Each PNG then becomes docs/img/<name>.webp, lossless:
 //   ffmpeg -i <name>.png -c:v libwebp -lossless 1 -compression_level 6 docs/img/<name>.webp
 // ONLY=capture,video limits a run to those pictures.
+// docs/img/scroll.webp is not taken here: it is a real scrolling capture, by mscreen on Windows, of
+// scripts/site-shots/scroll-sample.html open in a Chrome window, saved the same way as a webp.
 // After changing docs/index.html, rebuild its stylesheet with `npm run site:css`.
 // The page shows the light theme; the sample data asks for it with ?theme=light.
 const BASE = "http://localhost:1420/?theme=light";
