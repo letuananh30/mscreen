@@ -6,6 +6,7 @@
 //! the keyboard away from the chat the user is typing in.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -20,6 +21,14 @@ const WIDTH: f64 = 540.0;
 const MAX_HEIGHT: f64 = 530.0;
 const SCREEN_SHARE: f64 = 0.75;
 const MARGIN: f64 = 12.0;
+/// Logical size of the panel while the Combine dialog is open in it, at most this share of the screen:
+/// room for a preview that shows what the combined picture will look like.
+const WIDE_WIDTH: f64 = 960.0;
+const WIDE_HEIGHT: f64 = 720.0;
+const WIDE_SHARE: f64 = 0.9;
+
+/// The panel is wide: its page has the Combine dialog open.
+static WIDE: AtomicBool = AtomicBool::new(false);
 
 /// What the panel shows; the page reads it on load and on every `quick-changed`.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -166,11 +175,31 @@ fn placement(app: &AppHandle) -> Option<(PhysicalPosition<i32>, (i32, i32))> {
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let px = |v: f64| (v * scale).round() as i32;
-    let height = MAX_HEIGHT.min(area.size.height as f64 / scale * SCREEN_SHARE);
-    let (w, h, gap) = (px(WIDTH), px(height), px(MARGIN));
+    let (screen_w, screen_h) = (area.size.width as f64 / scale, area.size.height as f64 / scale);
+    let (width, height) = size(WIDE.load(Ordering::SeqCst), screen_w, screen_h);
+    let (w, h, gap) = (px(width), px(height), px(MARGIN));
     let x = area.position.x + area.size.width as i32 - w - gap;
     let y = area.position.y + area.size.height as i32 - h - gap;
     Some((PhysicalPosition::new(x, y), (w, h)))
+}
+
+/// Logical size of the panel on a work area of `screen_w` by `screen_h`: wide never makes it smaller.
+fn size(wide: bool, screen_w: f64, screen_h: f64) -> (f64, f64) {
+    let narrow = (WIDTH, MAX_HEIGHT.min(screen_h * SCREEN_SHARE));
+    if !wide {
+        return narrow;
+    }
+    (WIDE_WIDTH.min(screen_w * WIDE_SHARE).max(narrow.0), WIDE_HEIGHT.min(screen_h * WIDE_SHARE).max(narrow.1))
+}
+
+/// Widens the panel for the Combine dialog, or brings it back, keeping its bottom-right corner in place.
+/// The size holds until changed back, so a capture that shows the panel meanwhile keeps it.
+pub fn set_wide(app: &AppHandle, wide: bool) {
+    if WIDE.swap(wide, Ordering::SeqCst) == wide || !visible(app) {
+        return;
+    }
+    let (Some(w), Some((pos, (width, height)))) = (app.get_webview_window(QUICK), placement(app)) else { return };
+    windows::show_no_activate(&w, pos.x, pos.y, width as u32, height as u32);
 }
 
 /// Builds the window on another thread: creating one on the main thread while it waits can deadlock.
@@ -187,4 +216,20 @@ fn show(app: &AppHandle, activate: bool) {
             let _ = w.set_focus();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_panel_fits_the_screen_and_never_shrinks() {
+        assert_eq!(size(false, 1920.0, 1040.0), (WIDTH, MAX_HEIGHT));
+        assert_eq!(size(true, 1920.0, 1040.0), (WIDE_WIDTH, WIDE_HEIGHT));
+        // A 1366×728 work area: 90% of it.
+        let (w, h) = size(true, 1366.0, 728.0);
+        assert!((w - WIDE_WIDTH).abs() < 1e-9 && (h - 655.2).abs() < 1e-9);
+        // So narrow that 90% is less than the narrow panel: it keeps the narrow width, and still grows taller.
+        assert_eq!(size(true, 500.0, 400.0), (WIDTH, 360.0));
+    }
 }

@@ -15,8 +15,6 @@ import "./quick.css";
 /** Four columns, four rows in view; the rest of the newest captures scroll, older ones are in the library. */
 const LIMIT = 60;
 const COLUMNS = 4;
-/** The combine dialog's preview inside the panel's 540 px window. */
-const COMBINE_PREVIEW = { width: 448, height: 120 };
 /** A row of the library's menu and its frame, in px (library.css): the Move to menu holds what fits above its button. */
 const MENU_ROW = 30;
 const MENU_FRAME = 10;
@@ -97,6 +95,15 @@ export function QuickPanel() {
     refresh();
   });
   useEvent("library-changed", refresh);
+  // The panel widens before the Combine dialog opens, so it opens at its full size, and narrows once it has closed.
+  const openCombine = (shots: LibraryItem[]) =>
+    void api
+      .setQuickWide(true)
+      .catch(() => undefined)
+      .finally(() => setCombining(shots));
+  useEffect(() => {
+    if (!combining) void api.setQuickWide(false).catch(() => undefined);
+  }, [combining]);
   // The editor saved over a capture: a new modified time gives its thumbnail a new address.
   useEvent<CaptureSaved>("capture-saved", ({ path, modifiedMs }) =>
     setItems((prev) => prev.map((i) => (i.path === path ? { ...i, modifiedMs } : i))),
@@ -392,7 +399,7 @@ export function QuickPanel() {
             <button
               className="btn primary"
               disabled={!combinable}
-              onClick={() => setCombining(pickedItems)}
+              onClick={() => openCombine(pickedItems)}
               title={combinable ? "Combine into one image: side by side, top to bottom or in a grid" : "Only screenshots can be combined, not recordings"}
             >
               <Combine size={14} /> Combine
@@ -435,7 +442,7 @@ export function QuickPanel() {
           items={combining}
           titleOf={captureTitle}
           ticket={combineTicketFor(combining, settings?.activeTicket ?? null)}
-          preview={COMBINE_PREVIEW}
+          preview="fill"
           onClose={() => setCombining(null)}
           onCombined={combined}
           onError={(what, e) => fail(what)(e)}

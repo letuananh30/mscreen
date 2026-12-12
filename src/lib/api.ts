@@ -130,6 +130,8 @@ export interface Api {
   startDrag(paths: string[]): Promise<void>;
   quickState(): Promise<QuickState>;
   hideQuick(): Promise<void>;
+  /** Widens the quick panel for the Combine dialog (`true`), or brings it back to its usual size. */
+  setQuickWide(wide: boolean): Promise<void>;
   on<T = unknown>(event: AppEvent, cb: (payload: T) => void): Promise<() => void>;
 }
 
@@ -214,6 +216,7 @@ function createTauriApi(): Api {
     startDrag: (paths) => invoke("start_drag", { paths }),
     quickState: () => invoke<QuickState>("quick_state"),
     hideQuick: () => invoke("hide_quick"),
+    setQuickWide: (wide) => invoke("set_quick_wide", { wide }),
     on: (event, cb) => listen(event, (e) => cb(e.payload as never)),
   };
 }

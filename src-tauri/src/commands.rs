@@ -411,6 +411,12 @@ pub fn hide_quick(app: AppHandle) {
     quick::hide(&app);
 }
 
+/// The quick panel's Combine dialog opened (`true`) or closed: the panel grows to make room, then shrinks back.
+#[tauri::command]
+pub fn set_quick_wide(app: AppHandle, wide: bool) {
+    quick::set_wide(&app, wide);
+}
+
 #[tauri::command]
 pub fn stop_recording(app: AppHandle) {
     flow::stop_recording(&app);

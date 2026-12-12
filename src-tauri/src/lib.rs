@@ -198,6 +198,7 @@ pub fn run() {
             commands::start_drag,
             commands::quick_state,
             commands::hide_quick,
+            commands::set_quick_wide,
         ])
         .build(tauri::generate_context!())
         .expect("error while building mscreen")

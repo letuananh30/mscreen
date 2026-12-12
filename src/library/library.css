@@ -830,9 +830,23 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Combine dialog: layout tiles, two option rows, the order strip and a preview of the exact picture. */
+/* Combine dialog: layout tiles, the option rows and a preview of the exact picture, reordered in place. */
 .modal.combine {
   width: min(560px, calc(100vw - 32px));
+}
+/* In the widened quick panel: the dialog takes the window, the preview whatever height is left. */
+.modal.combine.fill {
+  display: flex;
+  flex-direction: column;
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+}
+.modal.combine.fill > * {
+  flex: none;
+}
+.modal.combine.fill .combine-preview {
+  flex: 1 1 0;
+  min-height: 160px;
 }
 .combine-group {
   display: grid;
@@ -905,30 +919,6 @@
   border-radius: 2px;
   box-shadow: 0 0 0 1px var(--border-strong);
 }
-.combine-order {
-  display: flex;
-  gap: 8px;
-  margin: 14px 0 0;
-  padding: 0 0 4px;
-  list-style: none;
-  overflow-x: auto;
-}
-.combine-order li {
-  position: relative;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  width: 96px;
-}
-.combine-order img {
-  width: 96px;
-  height: 60px;
-  object-fit: contain;
-  border-radius: 4px;
-  background: var(--canvas);
-}
 .combine-num {
   position: absolute;
   top: 4px;
@@ -941,9 +931,18 @@
   font-size: 11px;
   text-align: center;
 }
+/* Earlier and later on each screenshot in the preview, on a chip that stays legible over any picture. */
 .combine-moves {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   gap: 2px;
+  padding: 1px;
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 1px 3px var(--shadow);
 }
 .combine-preview {
   display: flex;
@@ -957,8 +956,13 @@
   position: relative;
   box-shadow: 0 1px 4px var(--shadow);
 }
-.combine-canvas img {
+.combine-piece {
   position: absolute;
+}
+.combine-piece img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: fill;
 }
 .modal.combine .hint {
