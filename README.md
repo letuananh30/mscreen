@@ -103,6 +103,11 @@ npm run tauri dev
 npm run tauri build
 ```
 
+## Ideas and bugs
+
+- **Missing something?** [Request a feature](https://github.com/letuananh30/mscreen/issues/new?template=feature_request.yml): say what you were doing and what got in the way. An idea of how to fix it is welcome, not required.
+- **Something broken?** [Report a bug](https://github.com/letuananh30/mscreen/issues/new?labels=bug) with what you tried and what happened. A capture made with mscreen helps.
+
 ## Security
 
 Found a vulnerability? See [SECURITY.md](SECURITY.md).
