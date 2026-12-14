@@ -1,0 +1,12 @@
+# mscreen works offline. deny.toml keeps network crates out of the build; this keeps the app's own code
+# from opening a socket with the standard library. Cargo.toml raises both lints to errors.
+disallowed-types = [
+    { path = "std::net::TcpStream", reason = "mscreen sends nothing over the network" },
+    { path = "std::net::TcpListener", reason = "mscreen sends nothing over the network" },
+    { path = "std::net::UdpSocket", reason = "mscreen sends nothing over the network" },
+]
+disallowed-methods = [
+    { path = "std::net::TcpStream::connect", reason = "mscreen sends nothing over the network" },
+    { path = "std::net::TcpListener::bind", reason = "mscreen sends nothing over the network" },
+    { path = "std::net::UdpSocket::bind", reason = "mscreen sends nothing over the network" },
+]
