@@ -8,11 +8,7 @@ targets = ["x86_64-pc-windows-msvc"]
 yanked = "deny"
 # An unmaintained crate deep in the tree is not a vulnerability; one mscreen depends on directly is a decision.
 unmaintained = "workspace"
-ignore = [
-    # Unmaintained, not vulnerable. mscreen uses it for local timestamps in file names and captions only;
-    # it is to be replaced by jiff or time, and this entry goes with it.
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; used for local timestamps only, replacement pending" },
-]
+ignore = []
 
 [licenses]
 allow = [

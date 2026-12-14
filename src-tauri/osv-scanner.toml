@@ -1,0 +1,19 @@
+# Advisories that OSV-Scanner (and OpenSSF Scorecard) report from Cargo.lock but that do not reach the app.
+# Cargo.lock also lists optional and other-platform dependencies, so a crate can be locked without being built.
+# Each entry says why; drop it when the reason stops being true. `cargo deny check` still runs on every change.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained. mscreen does not use it (it uses the time crate); it is locked only as an optional dependency of serde_with that nothing enables, so it is not compiled."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant is unmaintained. It comes from zbus, which Tauri uses on Linux only. mscreen ships for Windows only, so it is not compiled into the app."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names is unmaintained. It comes from zbus, which Tauri uses on Linux only. mscreen ships for Windows only, so it is not compiled into the app."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive is unmaintained. It comes from zbus, which Tauri uses on Linux only. mscreen ships for Windows only, so it is not compiled into the app."

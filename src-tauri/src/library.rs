@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Local};
+use crate::clock::{self, Moment};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -71,10 +71,10 @@ pub struct CaptureDoc {
 }
 
 impl CaptureDoc {
-    pub fn new(source: CaptureSource, captured_at: DateTime<Local>) -> Self {
+    pub fn new(source: CaptureSource, captured_at: Moment) -> Self {
         Self {
             version: 1,
-            captured_at: captured_at.to_rfc3339(),
+            captured_at: clock::rfc3339(captured_at),
             source,
             crop: None,
             shapes: Vec::new(),
@@ -242,8 +242,8 @@ pub fn migrate_originals(root: &Path) -> usize {
 }
 
 /// `<ticket>_<date>_<time>`, or just the date and time in the Inbox.
-fn capture_stem(ticket: Option<&str>, now: DateTime<Local>) -> String {
-    let time = now.format("%Y-%m-%d_%H%M%S").to_string();
+fn capture_stem(ticket: Option<&str>, now: Moment) -> String {
+    let time = clock::file_stamp(now);
     match ticket.filter(|t| !t.is_empty()) {
         Some(t) => format!("{t}_{time}"),
         None => time,
@@ -449,7 +449,7 @@ pub fn create_capture(
     ticket: Option<&str>,
     img: &RgbaImage,
     source: CaptureSource,
-    now: DateTime<Local>,
+    now: Moment,
 ) -> Result<PathBuf> {
     write_new_capture(root, ticket, img, CaptureDoc::new(source, now), now)
 }
@@ -462,14 +462,14 @@ pub fn create_combined(
     img: &RgbaImage,
     title: Option<String>,
     sources: &[String],
-    now: DateTime<Local>,
+    now: Moment,
 ) -> Result<PathBuf> {
     let mut doc = CaptureDoc::new(CaptureSource { kind: "combined".into(), window_title: title, app_name: None }, now);
     doc.extra.insert("combinedFrom".into(), Value::from(sources.to_vec()));
     write_new_capture(root, ticket, img, doc, now)
 }
 
-fn write_new_capture(root: &Path, ticket: Option<&str>, img: &RgbaImage, doc: CaptureDoc, now: DateTime<Local>) -> Result<PathBuf> {
+fn write_new_capture(root: &Path, ticket: Option<&str>, img: &RgbaImage, doc: CaptureDoc, now: Moment) -> Result<PathBuf> {
     let dir = ticket_dir(root, ticket);
     fs::create_dir_all(dir.join(META_DIR)).map_err(io_err(format!("Could not create {}", dir.display())))?;
     fs::create_dir_all(originals_dir(&dir)).map_err(io_err("Could not create the originals folder"))?;
@@ -507,8 +507,8 @@ pub fn load(image: &Path) -> Result<LoadedCapture> {
         None => {
             let when = fs::metadata(image)
                 .and_then(|m| m.modified())
-                .map(DateTime::<Local>::from)
-                .unwrap_or_else(|_| Local::now());
+                .map(clock::local)
+                .unwrap_or_else(|_| clock::now());
             let doc = CaptureDoc::new(CaptureSource { kind: "import".into(), window_title: None, app_name: None }, when);
             write_doc(&files.doc, &doc)?;
             doc
@@ -546,7 +546,7 @@ pub fn create_video(
     ticket: Option<&str>,
     video: &Path,
     source: CaptureSource,
-    now: DateTime<Local>,
+    now: Moment,
     duration_ms: u64,
 ) -> Result<PathBuf> {
     let dir = ticket_dir(root, ticket);
@@ -567,7 +567,7 @@ pub fn add_video_variant(source_video: &Path, new_video: &Path, suffix: &str, du
     let target = dir.join(format!("{}.{VIDEO_EXT}", unique_stem(dir, &format!("{stem}-{suffix}"))));
     move_file(new_video, &target)?;
     let mut doc = read_doc(&files_for(source_video).doc)
-        .unwrap_or_else(|| CaptureDoc::new(CaptureSource { kind: "video".into(), window_title: None, app_name: None }, Local::now()));
+        .unwrap_or_else(|| CaptureDoc::new(CaptureSource { kind: "video".into(), window_title: None, app_name: None }, clock::now()));
     doc.extra.insert("durationMs".into(), Value::from(duration_ms));
     write_doc(&files_for(&target).doc, &doc)?;
     Ok(target)
@@ -901,11 +901,14 @@ pub fn prune_thumbnails(cache_dir: &Path, max_age: Duration, now: SystemTime) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use image::Rgba;
 
-    fn when(sec: u32) -> DateTime<Local> {
-        Local.with_ymd_and_hms(2026, 12, 8, 14, 30, sec).unwrap()
+    fn when(sec: u8) -> Moment {
+        time::Date::from_calendar_date(2026, time::Month::December, 8)
+            .unwrap()
+            .with_hms(14, 30, sec)
+            .unwrap()
+            .assume_offset(time::UtcOffset::from_hms(7, 0, 0).unwrap())
     }
 
     fn img(w: u32, h: u32) -> RgbaImage {

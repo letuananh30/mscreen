@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use chrono::{DateTime, Local};
 use image::RgbaImage;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::clock::{self, Moment};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -46,7 +47,7 @@ pub struct ActiveRecording {
     ticket: Option<String>,
     title: Option<String>,
     app_name: Option<String>,
-    started_at: DateTime<Local>,
+    started_at: Moment,
     started_ms: u64,
     microphone: bool,
     system_audio: bool,
@@ -417,7 +418,7 @@ fn save_capture(
     copy_only: bool,
 ) -> Result<(), String> {
     let s = app.state::<AppState>().settings();
-    let path = library::create_capture(&s.root(), s.active_ticket.as_deref(), img, source, Local::now())?;
+    let path = library::create_capture(&s.root(), s.active_ticket.as_deref(), img, source, clock::now())?;
     let _ = app.emit("library-changed", ());
     if s.copy_after_capture || copy_only {
         copy_rgba(app, img)?;
@@ -492,12 +493,12 @@ fn start_recording(
             windows::show_library(app);
         }
     })?;
-    let started_at = Local::now();
+    let started_at = clock::now();
     let note = RecordingNote {
         ticket: s.active_ticket.clone(),
         title: title.clone(),
         app_name: app_name.clone(),
-        started_at: started_at.to_rfc3339(),
+        started_at: clock::rfc3339(started_at),
     };
     if let Err(e) = crate::settings::write_json(&recording.work.join(RECORDING_NOTE), &note) {
         eprintln!("mscreen: could not write the recording note: {e}");
@@ -656,7 +657,7 @@ pub fn copy_rgba(app: &AppHandle, img: &RgbaImage) -> Result<(), String> {
 }
 
 /// MP4 tags for a recording: the ticket as its title, where it was recorded as its comment.
-fn video_metadata(ticket: Option<&str>, window: Option<&str>, app_name: Option<&str>, at: DateTime<Local>) -> Vec<(&'static str, String)> {
+fn video_metadata(ticket: Option<&str>, window: Option<&str>, app_name: Option<&str>, at: Moment) -> Vec<(&'static str, String)> {
     let source = [window.map(|w| format!("Window: {w}")), app_name.map(|a| format!("App: {a}"))]
         .into_iter()
         .flatten()
@@ -665,7 +666,7 @@ fn video_metadata(ticket: Option<&str>, window: Option<&str>, app_name: Option<&
     vec![
         ("title", ticket.unwrap_or_default().to_string()),
         ("comment", source),
-        ("creation_time", at.to_rfc3339()),
+        ("creation_time", clock::rfc3339(at)),
         ("encoder", "mscreen".into()),
     ]
 }
@@ -712,10 +713,9 @@ fn recover_one(ffmpeg: &std::path::Path, root: &std::path::Path, work: &std::pat
         std::fs::read(work.join(RECORDING_NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let started_at = note
         .as_ref()
-        .and_then(|n| DateTime::parse_from_rfc3339(&n.started_at).ok())
-        .map(|t| t.with_timezone(&Local))
-        .or_else(|| std::fs::metadata(video).and_then(|m| m.created()).ok().map(DateTime::<Local>::from))
-        .unwrap_or_else(Local::now);
+        .and_then(|n| clock::parse_rfc3339(&n.started_at))
+        .or_else(|| std::fs::metadata(video).and_then(|m| m.created()).ok().map(clock::local))
+        .unwrap_or_else(clock::now);
     let (ticket, title, app_name) = note.map(|n| (n.ticket, n.title, n.app_name)).unwrap_or_default();
     let out = work.join("recovered.mp4");
     let metadata = video_metadata(ticket.as_deref(), title.as_deref(), app_name.as_deref(), started_at);
