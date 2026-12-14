@@ -1,6 +1,7 @@
 mod audio;
 mod autostart;
 mod capture;
+mod clock;
 mod combine;
 mod commands;
 mod convert;

@@ -30,7 +30,7 @@ serde_json = "1"
 xcap = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg"] }
 trash = "5"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+time = { version = "0.3", features = ["local-offset", "formatting", "parsing"] }
 percent-encoding = "2"
 url = "2"
 cpal = "0.18"

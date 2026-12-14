@@ -564,7 +564,7 @@ pub fn combine_images(app: AppHandle, state: State<'_, AppState>, request: Combi
     let ticket = request.ticket.map(|t| library::sanitize_ticket(&t)).filter(|t| !t.is_empty());
     let sources: Vec<String> =
         files.iter().map(|f| f.file_stem().unwrap_or_default().to_string_lossy().to_string()).collect();
-    let path = library::create_combined(&state.root(), ticket.as_deref(), &picture, request.title, &sources, chrono::Local::now())?;
+    let path = library::create_combined(&state.root(), ticket.as_deref(), &picture, request.title, &sources, crate::clock::now())?;
     changed(&app);
     Ok(path.to_string_lossy().to_string())
 }
