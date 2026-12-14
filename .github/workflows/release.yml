@@ -71,8 +71,16 @@ jobs:
           name: release
           path: release
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
         with:
           subject-path: release/*-setup.exe
+      # The signed provenance also ships as a release file, next to the installer it describes.
+      - name: Add the signed provenance to the release files
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          installer=$(ls release/*-setup.exe)
+          jq -c . "$BUNDLE" > "$installer.intoto.jsonl"
       # Optional: with a VT_API_KEY secret, the installer is scanned and the release links to the report.
       - name: Send the installer to VirusTotal
         id: virustotal
@@ -112,6 +120,8 @@ jobs:
             echo "2. **Where it was built.** With the [GitHub CLI](https://cli.github.com), this confirms GitHub Actions built this exact file from this repository at commit \`$GITHUB_SHA\`:"
             echo
             echo "   \`gh attestation verify .\\$installer --repo $GH_REPO\`"
+            echo
+            echo "   Or check it against the signed provenance attached to this release: \`gh attestation verify .\\$installer --repo $GH_REPO --bundle .\\$installer.intoto.jsonl\`"
             echo
             if [ -n "$VT_REPORT" ]; then
               echo "3. **Antivirus engines.** [VirusTotal report for this file]($VT_REPORT)."
