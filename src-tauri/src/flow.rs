@@ -52,6 +52,10 @@ pub struct ActiveRecording {
     microphone: bool,
     system_audio: bool,
     restore_library: bool,
+    /// Rewritten into the work folder at each resume, so a recovery knows the pauses too.
+    note: RecordingNote,
+    /// Rings where the mouse is pressed; stops when dropped.
+    clicks: Option<crate::clicks::ClickWatch>,
 }
 
 /// Written next to a recording in progress, so a recording cut short by a crash can be saved later.
@@ -62,6 +66,9 @@ struct RecordingNote {
     title: Option<String>,
     app_name: Option<String>,
     started_at: String,
+    /// How long each pause between the segments lasted, in ms; rewritten at every resume.
+    #[serde(default)]
+    pauses_ms: Vec<u64>,
 }
 
 const RECORDING_NOTE: &str = "recording.json";
@@ -81,6 +88,14 @@ pub struct RecordingStatus {
     pub bytes: u64,
     /// The tracker's attachment limit from settings, so the bar can warn; 0 is off.
     pub limit_mb: u32,
+    /// Paused: nothing is being grabbed until it resumes.
+    pub paused: bool,
+    /// When the current pause began, in ms since 1970; the bar's timer stands still from there.
+    pub paused_since_ms: Option<u64>,
+    /// The pauses that have ended, together, in ms: left out of the timer.
+    pub paused_total_ms: u64,
+    /// A pause or resume is under way: the button waits for it.
+    pub busy: bool,
 }
 
 /// Where a capture was started from; menus and our own window need a moment to disappear.
@@ -110,6 +125,11 @@ pub fn begin_capture(app: &AppHandle, mode: Mode, origin: Origin) {
     // The record hotkey toggles: pressed again while recording, it stops.
     if mode.records() && lock(&state.recording).is_some() {
         stop_recording(app);
+        return;
+    }
+    // Pressed again during the countdown, it starts the recording now rather than waiting.
+    if mode.records() && state.countdown_active.load(Ordering::SeqCst) {
+        state.countdown_skipped.store(true, Ordering::SeqCst);
         return;
     }
     // The hotkey pressed again with the overlay up cancels it: a way out when another app holds Esc.
@@ -420,6 +440,8 @@ fn save_capture(
     let s = app.state::<AppState>().settings();
     let path = library::create_capture(&s.root(), s.active_ticket.as_deref(), img, source, clock::now())?;
     let _ = app.emit("library-changed", ());
+    // The library picks it, as the quick panel does: it is what the user works on next.
+    let _ = app.emit("capture-created", path.to_string_lossy());
     if s.copy_after_capture || copy_only {
         copy_rgba(app, img)?;
     }
@@ -499,6 +521,7 @@ fn start_recording(
         title: title.clone(),
         app_name: app_name.clone(),
         started_at: clock::rfc3339(started_at),
+        pauses_ms: Vec::new(),
     };
     if let Err(e) = crate::settings::write_json(&recording.work.join(RECORDING_NOTE), &note) {
         eprintln!("mscreen: could not write the recording note: {e}");
@@ -516,9 +539,11 @@ fn start_recording(
         started_at,
         started_ms: epoch_ms(),
         restore_library,
+        note,
+        clicks: s.record_show_clicks.then(|| crate::clicks::watch(app.clone(), region.even(), scale, recording_paused)),
     };
     *lock(&state.recording) = Some(active);
-    if let Err(e) = windows::open_recorder(app, region.even(), screen, scale) {
+    if let Err(e) = windows::open_recorder(app, region.even(), screen, scale, s.record_show_clicks) {
         eprintln!("mscreen: could not show the recording bar: {e}");
     }
     tray::set_recording(app, true);
@@ -530,10 +555,12 @@ fn start_recording(
 fn count_down(app: &AppHandle, region: Region, scale: f32, seconds: u32, what: &windows::CountdownInfo) -> bool {
     let state = app.state::<AppState>();
     state.countdown_cancelled.store(false, Ordering::SeqCst);
+    state.countdown_skipped.store(false, Ordering::SeqCst);
     if let Err(e) = windows::open_countdown(app, region, scale, seconds, what) {
         eprintln!("mscreen: could not show the countdown: {e}");
         return true;
     }
+    state.countdown_active.store(true, Ordering::SeqCst);
     let end = std::time::Instant::now() + Duration::from_secs(seconds as u64);
     let mut cancelled = false;
     while std::time::Instant::now() < end {
@@ -541,8 +568,12 @@ fn count_down(app: &AppHandle, region: Region, scale: f32, seconds: u32, what: &
             cancelled = true;
             break;
         }
+        if state.countdown_skipped.load(Ordering::SeqCst) {
+            break;
+        }
         thread::sleep(Duration::from_millis(30));
     }
+    state.countdown_active.store(false, Ordering::SeqCst);
     windows::close_countdown(app);
     // Let the window disappear before the first frame is grabbed.
     thread::sleep(Duration::from_millis(120));
@@ -562,13 +593,26 @@ pub fn recording_status(app: &AppHandle) -> RecordingStatus {
             ticket: a.ticket.clone(),
             bytes: a.recording.video_bytes(),
             limit_mb: state.settings().attachment_limit_mb,
+            paused: a.recording.paused(),
+            paused_since_ms: a.recording.paused_since_ms(),
+            paused_total_ms: a.recording.paused_total_ms(),
+            busy: state.recording_busy.load(Ordering::SeqCst),
         },
         None => RecordingStatus::default(),
     }
 }
 
+/// Paused, or no recording at all: no click is shown then.
+fn recording_paused(app: &AppHandle) -> bool {
+    lock(&app.state::<AppState>().recording).as_ref().is_none_or(|a| a.recording.paused())
+}
+
 fn end_recording_ui(app: &AppHandle) -> Option<ActiveRecording> {
-    let active = lock(&app.state::<AppState>().recording).take();
+    let mut active = lock(&app.state::<AppState>().recording).take();
+    if let Some(a) = active.as_mut() {
+        // No more rings once Stop is pressed.
+        a.clicks = None;
+    }
     if active.is_some() {
         // The Stop button's own window is waiting for this call to return: hide it now, destroy it after.
         windows::hide_recorder(app);
@@ -586,7 +630,84 @@ fn end_recording_ui(app: &AppHandle) -> Option<ActiveRecording> {
 }
 
 /// Stops, puts the video and sound together and saves the recording into the library.
+/// Pauses the recording: FFmpeg and the audio stop, so nothing is grabbed until `resume_recording`.
+pub fn pause_recording(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.recording_busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let segment = lock(&state.recording).as_mut().and_then(|a| a.recording.pause());
+    let Some(segment) = segment else {
+        state.recording_busy.store(false, Ordering::SeqCst);
+        return;
+    };
+    let _ = app.emit("recording-paused", true);
+    let app = app.clone();
+    // Finishing the file takes a moment: away from the lock the bar's status reads.
+    thread::spawn(move || {
+        let finished = segment.finish();
+        let state = app.state::<AppState>();
+        if let Some(a) = lock(&state.recording).as_mut() {
+            a.recording.add_done(finished);
+        }
+        state.recording_busy.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Goes on recording after `pause_recording`, into a new segment.
+pub fn resume_recording(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.recording_busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let next = lock(&state.recording).as_ref().and_then(|a| a.recording.next_segment());
+    let Some(next) = next else {
+        state.recording_busy.store(false, Ordering::SeqCst);
+        return;
+    };
+    let app = app.clone();
+    thread::spawn(move || {
+        let started = next.start();
+        let state = app.state::<AppState>();
+        let result = match lock(&state.recording).as_mut() {
+            Some(a) => {
+                let r = a.recording.resume(started);
+                if r.is_ok() {
+                    a.note.pauses_ms = a.recording.pauses_ms.clone();
+                    if let Err(e) = crate::settings::write_json(&a.recording.work.join(RECORDING_NOTE), &a.note) {
+                        eprintln!("mscreen: could not write the recording note: {e}");
+                    }
+                }
+                r
+            }
+            None => Ok(()),
+        };
+        state.recording_busy.store(false, Ordering::SeqCst);
+        match result {
+            Ok(()) => {
+                let _ = app.emit("recording-paused", false);
+            }
+            // Still paused: what was recorded is kept, and Stop saves it.
+            Err(e) => report_error(&app, &e),
+        }
+    });
+}
+
 pub fn stop_recording(app: &AppHandle) {
+    // A pause or resume under way finishes first, so its segment is in the saved video.
+    if app.state::<AppState>().recording_busy.load(Ordering::SeqCst) {
+        let app = app.clone();
+        thread::spawn(move || {
+            let state = app.state::<AppState>();
+            let begun = std::time::Instant::now();
+            while state.recording_busy.load(Ordering::SeqCst) && begun.elapsed() < Duration::from_secs(30) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            state.recording_busy.store(false, Ordering::SeqCst);
+            stop_recording(&app);
+        });
+        return;
+    }
     let Some(active) = end_recording_ui(app) else { return };
     let restore = active.restore_library;
     if !restore {
@@ -597,7 +718,13 @@ pub fn stop_recording(app: &AppHandle) {
         match save_recording(&app, active) {
             Ok(path) => {
                 let _ = app.emit("library-changed", ());
+                let _ = app.emit("capture-created", path.to_string_lossy());
                 let s = app.state::<AppState>().settings();
+                // Like a screenshot, but as the file: the recording is saved either way, so a failure only says so.
+                let copied = s.copy_after_capture
+                    && copy_file_list(&[path.to_string_lossy().to_string()])
+                        .map_err(|e| notify(&app, &format!("The recording was saved, but not copied: {e}")))
+                        .is_ok();
                 if s.open_editor_after_capture && !s.quick_panel {
                     if restore {
                         app.state::<AppState>().library_after_viewer.store(true, Ordering::SeqCst);
@@ -611,7 +738,7 @@ pub fn stop_recording(app: &AppHandle) {
                 } else if restore {
                     windows::show_library(&app);
                 }
-                quick::saved(&app, &path);
+                quick::saved(&app, &path, copied);
             }
             Err(e) => {
                 if restore {
@@ -626,16 +753,15 @@ pub fn stop_recording(app: &AppHandle) {
 
 fn save_recording(app: &AppHandle, active: ActiveRecording) -> Result<std::path::PathBuf, String> {
     let ffmpeg = convert::locate_ffmpeg()?;
-    let mut finished = active.recording.stop()?;
+    let finished = active.recording.stop()?;
     let out = finished.work.join("recording.mp4");
     let metadata = video_metadata(active.ticket.as_deref(), active.title.as_deref(), active.app_name.as_deref(), active.started_at);
-    if let Err(e) = record::mux(&ffmpeg, &finished, &metadata, &out) {
-        if finished.tracks.is_empty() {
+    if let Err(e) = record::assemble(&ffmpeg, &finished, &metadata, &out, true) {
+        if finished.segments.iter().all(|s| s.tracks.is_empty()) {
             return Err(e);
         }
         // Keep the picture even if the sound cannot be added.
-        finished.tracks.clear();
-        record::mux(&ffmpeg, &finished, &metadata, &out)?;
+        record::assemble(&ffmpeg, &finished, &metadata, &out, false)?;
         notify(app, &format!("The recording was saved without sound: {e}"));
     }
     if !finished.warnings.is_empty() {
@@ -654,6 +780,22 @@ pub fn copy_rgba(app: &AppHandle, img: &RgbaImage) -> Result<(), String> {
     app.clipboard()
         .write_image(&image)
         .map_err(|e| format!("Could not copy to the clipboard: {e}"))
+}
+
+/// Puts files on the clipboard as Ctrl+C in Explorer does: they paste into a folder, an upload box or a chat.
+/// A recording goes on it this way, as no app takes a video pasted as anything else.
+pub fn copy_file_list(files: &[String]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use clipboard_win::{options::DoClear, raw, Clipboard};
+        let _open = Clipboard::new_attempts(10).map_err(|e| format!("The clipboard is busy: {e}"))?;
+        raw::set_file_list_with(files, DoClear).map_err(|e| format!("Could not copy the files: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = files;
+        Err("Copying files is only supported on Windows".into())
+    }
 }
 
 /// MP4 tags for a recording: the ticket as its title, where it was recorded as its comment.
@@ -716,25 +858,18 @@ fn recover_one(ffmpeg: &std::path::Path, root: &std::path::Path, work: &std::pat
         .and_then(|n| clock::parse_rfc3339(&n.started_at))
         .or_else(|| std::fs::metadata(video).and_then(|m| m.created()).ok().map(clock::local))
         .unwrap_or_else(clock::now);
-    let (ticket, title, app_name) = note.map(|n| (n.ticket, n.title, n.app_name)).unwrap_or_default();
+    let (ticket, title, app_name, pauses_ms) =
+        note.map(|n| (n.ticket, n.title, n.app_name, n.pauses_ms)).unwrap_or_default();
     let out = work.join("recovered.mp4");
     let metadata = video_metadata(ticket.as_deref(), title.as_deref(), app_name.as_deref(), started_at);
-    let mut cmd = convert::command(ffmpeg);
-    cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"]).arg(video).args(["-map", "0:v", "-c:v", "copy"]);
-    for (key, value) in metadata.iter().filter(|(_, v)| !v.is_empty()) {
-        cmd.arg("-metadata").arg(format!("{key}={value}"));
-    }
-    let result = cmd
-        .args(["-movflags", "+faststart"])
-        .arg(&out)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
-    if !result.status.success() || !out.is_file() {
-        return Err(convert::last_line(&result.stderr));
-    }
+    // Every segment with a picture, joined as at a normal stop, without the sound.
+    let segments = record::segment_videos(work)
+        .into_iter()
+        .filter(|v| std::fs::metadata(v).is_ok_and(|m| m.len() > 0))
+        .map(|video| record::SegmentDone { video, video_start: 0.0, tracks: Vec::new() })
+        .collect();
+    let finished = record::Finished { work: work.to_path_buf(), segments, pauses_ms, warnings: Vec::new() };
+    record::assemble(ffmpeg, &finished, &metadata, &out, false)?;
     let duration = convert::probe_duration_ms(ffmpeg, &out).unwrap_or(0);
     if let Some(t) = &ticket {
         library::create_ticket(root, t)?;

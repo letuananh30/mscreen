@@ -32,6 +32,20 @@
     animation: none;
   }
 }
+/* Paused: a still amber dot and the word, so it reads apart from recording without colour too. */
+.rec-bar.paused .rec-dot {
+  background: var(--warn);
+  animation: none;
+}
+.rec-paused {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+  font-weight: 600;
+}
 
 .rec-time {
   flex: none;
@@ -88,6 +102,12 @@
   color: var(--warn);
 }
 
+.btn.rec-pause {
+  height: 28px;
+  padding: 0 10px;
+  gap: 5px;
+}
+
 .btn.rec-stop {
   height: 28px;
   padding: 0 10px;
@@ -107,6 +127,37 @@
   border-radius: 3px;
   pointer-events: none;
 }
+.rec-frame.paused {
+  border: 2px dashed #f59e0b;
+}
+
+/* A click, in the video: a filled dot that grows into a fading ring. Fixed colours, not the theme's: the
+   video is watched by people who never saw the app. A right click is blue, a left one amber. */
+.click-ring {
+  position: fixed;
+  width: 36px;
+  height: 36px;
+  margin: -18px 0 0 -18px;
+  border: 3px solid #f59e0b;
+  border-radius: 50%;
+  background: rgba(245, 158, 11, 0.35);
+  pointer-events: none;
+  animation: click-ring 600ms ease-out forwards;
+}
+.click-ring.right {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.35);
+}
+@keyframes click-ring {
+  from {
+    transform: scale(0.4);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
 
 .countdown {
   position: fixed;
@@ -122,7 +173,6 @@
   border-radius: 50%;
   background: rgba(15, 17, 22, 0.82);
   color: #fff;
-  cursor: pointer;
 }
 .countdown-number {
   font-size: 72px;
@@ -152,9 +202,37 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.countdown-hint {
-  font-size: 11px;
-  opacity: 0.7;
+/* Start now and Cancel, small enough to sit inside the circle under the number. */
+.countdown-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.countdown-actions button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.countdown-actions button:hover {
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.countdown-actions button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+.countdown-actions .countdown-start {
+  border-color: #ef4444;
+  background: #ef4444;
+}
+.countdown-actions .countdown-start:hover {
+  border-color: #f87171;
+  background: #f87171;
 }
 @keyframes countdown-pop {
   from {

@@ -19,6 +19,8 @@ pub const EDITOR: &str = "editor";
 pub const PLAYER: &str = "player";
 pub const RECORDER: &str = "recorder";
 pub const REC_FRAME: &str = "rec-frame";
+/// Rings where the mouse is pressed, over the recorded area; recorded with it (crate::clicks).
+pub const REC_CLICKS: &str = "rec-clicks";
 pub const COUNTDOWN: &str = "countdown";
 pub const OVERLAY: &str = "overlay";
 /// Longest the editor or player stays hidden waiting for its page to draw.
@@ -61,7 +63,7 @@ pub(crate) fn native_theme(pref: ThemePref) -> Option<Theme> {
     match pref {
         ThemePref::System => None,
         ThemePref::Light | ThemePref::Twice => Some(Theme::Light),
-        ThemePref::Dark => Some(Theme::Dark),
+        ThemePref::Dark | ThemePref::PinkDark => Some(Theme::Dark),
     }
 }
 
@@ -137,6 +139,7 @@ pub fn open_video(app: &AppHandle, video: &Path) -> tauri::Result<()> {
 pub(crate) fn page_background(app: &AppHandle) -> Color {
     let light = match app.state::<AppState>().settings().theme {
         ThemePref::Twice => return Color(0xff, 0xf0, 0xf6, 0xff),
+        ThemePref::PinkDark => return Color(0x12, 0x10, 0x14, 0xff),
         ThemePref::Light => true,
         ThemePref::Dark => false,
         ThemePref::System => app.get_webview_window(LIBRARY).and_then(|w| w.theme().ok()) == Some(Theme::Light),
@@ -261,10 +264,11 @@ pub(crate) fn hide_shown(w: &WebviewWindow) {
 
 /// The stop/timer bar, placed above or below the recorded area when there is room, and a thin frame
 /// around the area. Both are left out of the recording itself.
-pub fn open_recorder(app: &AppHandle, region: Region, screen: Region, scale: f32) -> tauri::Result<()> {
+pub fn open_recorder(app: &AppHandle, region: Region, screen: Region, scale: f32, show_clicks: bool) -> tauri::Result<()> {
     close_recorder(app);
     let px = |v: f64| (v * scale as f64).round() as i32;
-    let (bar_w, bar_h, gap) = (px(470.0), px(44.0), px(8.0));
+    // Wide enough for Pause beside Stop.
+    let (bar_w, bar_h, gap) = (px(550.0), px(44.0), px(8.0));
     let screen_right = screen.x + screen.width as i32;
     let screen_bottom = screen.y + screen.height as i32;
     let region_bottom = region.y + region.height as i32;
@@ -315,6 +319,26 @@ pub fn open_recorder(app: &AppHandle, region: Region, screen: Region, scale: f32
     disable_transitions(&frame);
     // See-through from its first paint (index.html), so it can show at once.
     show_in_place(&frame);
+
+    if show_clicks {
+        // Exactly over the area and left in the capture: the rings it draws are part of the video.
+        let clicks = WebviewWindowBuilder::new(app, REC_CLICKS, WebviewUrl::App("index.html#/rec-clicks".into()))
+            .title("mscreen clicks")
+            .decorations(false)
+            .transparent(true)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .focused(false)
+            .visible(false)
+            .build()?;
+        clicks.set_ignore_cursor_events(true)?;
+        clicks.set_size(PhysicalSize::new(region.width, region.height))?;
+        clicks.set_position(PhysicalPosition::new(region.x, region.y))?;
+        disable_transitions(&clicks);
+        show_in_place(&clicks);
+    }
     Ok(())
 }
 
@@ -367,7 +391,7 @@ pub fn close_countdown(app: &AppHandle) {
 
 /// Hides the bar and frame at once; `close_recorder` destroys them once any call from the bar has returned.
 pub fn hide_recorder(app: &AppHandle) {
-    for label in [RECORDER, REC_FRAME] {
+    for label in [RECORDER, REC_FRAME, REC_CLICKS] {
         if let Some(w) = app.get_webview_window(label) {
             // Shown through Win32 (`show_in_place`), which Tauri's `hide()` does not know about.
             hide_shown(&w);
@@ -376,7 +400,7 @@ pub fn hide_recorder(app: &AppHandle) {
 }
 
 pub fn close_recorder(app: &AppHandle) {
-    for label in [RECORDER, REC_FRAME] {
+    for label in [RECORDER, REC_FRAME, REC_CLICKS] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.destroy();
         }
@@ -487,7 +511,7 @@ mod tests {
     fn every_window_label_is_in_the_capability() {
         let capability: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         let listed: Vec<&str> = capability["windows"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-        let labels = [LIBRARY, EDITOR, PLAYER, RECORDER, REC_FRAME, COUNTDOWN, OVERLAY, crate::quick::QUICK];
+        let labels = [LIBRARY, EDITOR, PLAYER, RECORDER, REC_FRAME, REC_CLICKS, COUNTDOWN, OVERLAY, crate::quick::QUICK];
         for label in labels {
             let covered = listed.iter().any(|p| match p.strip_suffix('*') {
                 Some(prefix) => label.starts_with(prefix),

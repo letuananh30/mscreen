@@ -44,6 +44,10 @@ function styleKindOf(tool: ToolId, selected: Shape | undefined): ToolStyleKind {
       return "step";
     case "highlight":
       return "highlight";
+    case "pixelate":
+      return "pixelate";
+    case "redact":
+      return "redact";
     default:
       return "none";
   }
@@ -103,6 +107,13 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     selectedShapes.length > 0 && selectedShapes.every((s) => styleKindOf("select", s) === styleKindOf("select", selectedShapes[0]))
       ? selectedShapes[0]
       : undefined;
+  // A picked pixelate box shows its own size and look: a box drawn as blocks must not read as smooth.
+  const toolbarStyle: StyleState =
+    styleTarget?.type === "pixelate"
+      ? { ...style, pixelSize: styleTarget.pixelSize, blur: styleTarget.blur ?? "blocks" }
+      : styleTarget?.type === "redact"
+        ? { ...style, redact: styleTarget.fill }
+        : style;
   /** Annotations picked with the Select tool, which Ctrl+C, Ctrl+X, Ctrl+D and the menu act on. */
   const picked = tool === "select" ? selectedShapes : [];
 
@@ -364,6 +375,11 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     userView((v) => zoomAround(v, cx, cy, kind === "actual" ? 1 / v.zoom : kind === "in" ? 1.25 : 0.8));
   };
 
+  /** A typed percent, around the middle of the window; zoomAround keeps it within its limits. */
+  const zoomTo = (pct: number) => {
+    userView((v) => zoomAround(v, size.width / 2, size.height / 2, pct / 100 / v.zoom));
+  };
+
   const copy = async () => {
     try {
       const png = await exportCurrent();
@@ -610,7 +626,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
       <Toolbar
         tool={tool}
         styleKind={styleKindOf(tool, styleTarget)}
-        style={style}
+        style={toolbarStyle}
         canUndo={hist.canUndo}
         canRedo={hist.canRedo}
         onTool={chooseTool}
@@ -621,6 +637,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
         onCopy={() => void copy()}
         onLibrary={() => void backToLibrary()}
         onZoom={zoom}
+        onZoomTo={zoomTo}
         onCropApply={applyCrop}
         onCropCancel={cancelCrop}
         onCropReset={() => setCropDraft(fullRect)}

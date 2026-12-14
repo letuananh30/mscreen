@@ -38,6 +38,12 @@ export function mergeRanges(ranges: Range[]): Range[] {
   return out;
 }
 
+/** "32 s", "4 min 5 s": how long a pause lasted. */
+export function pauseLength(seconds: number): string {
+  const s = Math.round(seconds);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
 /** The parts of [0, duration] that are not cut. */
 export function keptRanges(removed: Range[], duration: number): Range[] {
   const kept: Range[] = [];
@@ -194,6 +200,21 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     setHistory([]);
     setSel(null);
     setError(null);
+  }, [path]);
+
+  /** Where the recording was paused: [seconds into the video, seconds paused], from the file's own tag. */
+  const [pauses, setPauses] = useState<[number, number][]>([]);
+  useEffect(() => {
+    setPauses([]);
+    if (!path) return;
+    let gone = false;
+    api.videoPauses(path).then(
+      (p) => gone || setPauses(p.map(([at, paused]) => [at / 1000, paused / 1000])),
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
   }, [path]);
 
   const kept = keptRanges(removed, duration);
@@ -612,6 +633,12 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
               </div>
             )}
           </div>
+          {/* Not before the length is known: every mark would sit at the start. */}
+          {pauses.filter(([at]) => at > 0 && at < duration).map(([at, paused]) => (
+            <div key={`p${at}`} className="timeline-pause" style={{ left: pct(at) }}>
+              <span className="timeline-pause-flag" title={`Paused here for ${pauseLength(paused)}: the video skips that time`} />
+            </div>
+          ))}
           <div className="playhead" style={{ left: pct(time) }} />
         </div>
       </div>

@@ -15,7 +15,13 @@ interface MockEntry {
 const ROOT = "C:\\Users\\me\\Pictures\\mscreen";
 const PEOPLE = ["Olivia Bennett", "James Carter", "Sophia Turner", "Liam Foster", "Emma Hughes", "Noah Reed"];
 // The pictures on the project page ask for a theme with ?theme=light; the real app keeps it in settings.
-const THEMES = ["system", "light", "dark", "twice"] as const;
+/** The pretend recording's pause: when it began, and the pauses that have ended. */
+let mockPausedSince: number | null = null;
+let mockPausedTotal = 0;
+/** Fixed once, as the backend's is: the timer is worked out from it. */
+const mockStarted = Date.now() - 83_000;
+
+const THEMES = ["system", "light", "dark", "twice", "pinkdark"] as const;
 const urlTheme = new URLSearchParams(location.search).get("theme");
 const startTheme: Settings["theme"] = (THEMES as readonly string[]).includes(urlTheme ?? "") ? (urlTheme as Settings["theme"]) : "light";
 
@@ -141,6 +147,7 @@ export function createMockApi(): Api {
     recordSystemAudio: true,
     recordFps: 30,
     recordCountdown: 3,
+    recordShowClicks: true,
     exportQuality: 80,
     confirmDelete: true,
     hotkeyRegionCopy: "Ctrl+Shift+PrintScreen",
@@ -419,10 +426,22 @@ export function createMockApi(): Api {
     async cancelCountdown() {
       console.info("[mock] cancel countdown");
     },
+    async skipCountdown() {
+      console.info("[mock] skip countdown");
+    },
+    async pauseRecording() {
+      mockPausedSince = Date.now();
+    },
+    async resumeRecording() {
+      if (mockPausedSince !== null) mockPausedTotal += Date.now() - mockPausedSince;
+      mockPausedSince = null;
+    },
+    // Every mock recording was paused once, 5 s in, for 32 s: the player shows where.
+    videoPauses: async () => [[5_000, 32_000]],
     recordingStatus: async () => ({
       // Only the recording bar's own page pretends a recording is running.
       active: location.hash.startsWith("#/recorder"),
-      startedMs: Date.now() - 83_000,
+      startedMs: mockStarted,
       microphone: settings.recordMicrophone,
       systemAudio: settings.recordSystemAudio,
       warnings: [],
@@ -430,6 +449,10 @@ export function createMockApi(): Api {
       // #/recorder?mb=8 sets the video written so far, to see the bar near or over the limit.
       bytes: Number(/[?&]mb=([\d.]+)/.exec(location.hash)?.[1] ?? 12.8) * 1048576,
       limitMb: settings.attachmentLimitMb,
+      paused: mockPausedSince !== null,
+      pausedSinceMs: mockPausedSince,
+      pausedTotalMs: mockPausedTotal,
+      busy: false,
     }),
     listMicrophones: async () => ["Microphone Array (Realtek Audio)", "Headset Microphone (USB Audio)"],
     async cutVideo(path, keep) {
@@ -504,6 +527,7 @@ export function createMockApi(): Api {
       c.getContext("2d")!.drawImage(img, x, y, width, height, 0, 0, width, height);
       const path = add(settings.activeTicket, c.toDataURL("image/png"), width, height, newDoc(result.kind, result.windowTitle), new Date());
       emit("library-changed");
+      emit("capture-created", path);
       location.hash = `#/editor?path=${encodeURIComponent(path)}`;
     },
     pickFolder: async (current) => window.prompt("Library folder", current),
@@ -512,7 +536,8 @@ export function createMockApi(): Api {
       console.info("[mock] drag out:", paths);
       setTimeout(() => emit("drag-ended"), 300);
     },
-    quickState: async () => ({ seq: 1, path: null, saving: false, copied: false, waiting: false, autoHide: false }),
+    quickState: async () => ({ seq: 1, path: null, saving: false, copied: false, waiting: false, autoHide: false, shown: true }),
+    async quickReady() {},
     async hideQuick() {
       console.info("[mock] hide the quick panel");
     },

@@ -1,12 +1,13 @@
-//! The quick panel: a window in the corner of the screen with the latest captures in a 4×4 grid, newest
-//! first, ready to be dragged into a chat or a ticket. With the setting on, every capture lands in it instead of the editor
+//! The quick panel: a window in the corner of the screen with the latest captures in a grid, the newest
+//! appended last, ready to be dragged into a chat or a ticket. With the setting on, every capture lands in it instead of the editor
 //! (its Edit button opens one), and a left click on the tray icon opens it instead of the library.
 //!
 //! It is shown and hidden through Win32 directly: Tauri's `show()` activates the window, which would take
 //! the keyboard away from the chat the user is typing in.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -27,6 +28,12 @@ const WIDE_WIDTH: f64 = 960.0;
 const WIDE_HEIGHT: f64 = 720.0;
 const WIDE_SHARE: f64 = 0.9;
 
+/// The last showing (`QuickState::seq`) the page has drawn, ready to be seen: `quick_ready`.
+static READY: AtomicU64 = AtomicU64::new(0);
+/// How long a hidden panel waits for its page before it shows anyway: a page still loading, or one that
+/// cannot answer, must not keep the panel away.
+const READY_WAIT: Duration = Duration::from_millis(700);
+
 /// The panel is wide: its page has the Combine dialog open.
 static WIDE: AtomicBool = AtomicBool::new(false);
 
@@ -46,6 +53,9 @@ pub struct QuickState {
     pub waiting: bool,
     /// Hides itself after the seconds in settings; false when the user opened it from the tray.
     pub auto_hide: bool,
+    /// The panel was already on screen: the page shows the change as it happens. Otherwise it gets the new
+    /// state drawn out of sight and says so (`ready`) before the panel shows, so it never redraws in view.
+    pub shown: bool,
 }
 
 fn enabled(app: &AppHandle) -> bool {
@@ -77,7 +87,8 @@ pub fn after_capture(app: &AppHandle, path: &Path, copied: bool) {
     if !enabled(app) {
         return;
     }
-    let pinned = visible(app) && !state(app).auto_hide;
+    let shown = visible(app);
+    let pinned = shown && !state(app).auto_hide;
     update(app, |q| {
         *q = QuickState {
             seq: q.seq + 1,
@@ -86,6 +97,7 @@ pub fn after_capture(app: &AppHandle, path: &Path, copied: bool) {
             copied,
             waiting: false,
             auto_hide: !pinned,
+            shown,
         }
     });
     show(app, false);
@@ -96,14 +108,15 @@ pub fn saving(app: &AppHandle) {
     if !enabled(app) {
         return;
     }
-    update(app, |q| *q = QuickState { seq: q.seq + 1, saving: true, auto_hide: true, ..QuickState::default() });
+    let shown = visible(app);
+    update(app, |q| *q = QuickState { seq: q.seq + 1, saving: true, auto_hide: true, shown, ..QuickState::default() });
     show(app, false);
 }
 
 /// The recording announced by `saving` is in the library.
-pub fn saved(app: &AppHandle, path: &Path) {
+pub fn saved(app: &AppHandle, path: &Path, copied: bool) {
     if state(app).saving {
-        after_capture(app, path, false);
+        after_capture(app, path, copied);
     }
 }
 
@@ -142,6 +155,8 @@ pub fn viewer_closed(app: &AppHandle) {
 pub fn hide(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(QUICK) {
         windows::hide_shown(&w);
+        // Out of sight, the page changes without showing it (no glide, no fade) until it is shown again.
+        let _ = app.emit_to(QUICK, "quick-hidden", ());
     }
 }
 
@@ -202,7 +217,14 @@ pub fn set_wide(app: &AppHandle, wide: bool) {
     windows::show_no_activate(&w, pos.x, pos.y, width as u32, height as u32);
 }
 
-/// Builds the window on another thread: creating one on the main thread while it waits can deadlock.
+/// The page has drawn showing `seq`: the panel may show now.
+pub fn ready(seq: u64) {
+    READY.fetch_max(seq, Ordering::SeqCst);
+}
+
+/// Builds the window on another thread: creating one on the main thread while it waits can deadlock. A
+/// hidden panel shows once its page has drawn the current state (`ready`), not before, so it never appears
+/// with the last captures and then redraws.
 fn show(app: &AppHandle, activate: bool) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -210,6 +232,13 @@ fn show(app: &AppHandle, activate: bool) {
             Ok(w) => w,
             Err(e) => return eprintln!("mscreen: could not open the quick panel: {e}"),
         };
+        if !visible(&app) {
+            let seq = state(&app).seq;
+            let asked = Instant::now();
+            while READY.load(Ordering::SeqCst) < seq && asked.elapsed() < READY_WAIT {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         let Some((pos, (width, height))) = placement(&app) else { return };
         windows::show_no_activate(&w, pos.x, pos.y, width as u32, height as u32);
         if activate {

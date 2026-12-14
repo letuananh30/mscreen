@@ -67,9 +67,14 @@ export interface HighlightShape extends ShapeBase, Rect {
   fill: string;
 }
 
+/** How a pixelate box looks: soft, or as square blocks. Both keep the same averages of what is under it. */
+export type BlurStyle = "smooth" | "blocks";
+
 export interface PixelateShape extends ShapeBase, Rect {
   type: "pixelate";
   pixelSize: number;
+  /** Missing on boxes drawn before there was a choice: those stay "blocks". */
+  blur?: BlurStyle;
 }
 
 /** An opaque box: what it covers is gone from the saved image for good. */
@@ -167,6 +172,14 @@ export interface RecordingStatus {
   bytes: number;
   /** The tracker's attachment limit from settings; 0 is off. */
   limitMb: number;
+  /** Paused: nothing is being grabbed until it resumes. */
+  paused: boolean;
+  /** When the current pause began, in ms since 1970; the timer stands still from there. */
+  pausedSinceMs: number | null;
+  /** The pauses that have ended, together, in ms: left out of the timer. */
+  pausedTotalMs: number;
+  /** A pause or resume is under way. */
+  busy: boolean;
 }
 
 export interface Failure {
@@ -223,6 +236,8 @@ export interface Settings {
   recordFps: number;
   /** Seconds counted down before a recording starts; 0 starts at once. */
   recordCountdown: number;
+  /** Rings where the mouse is pressed, recorded with the video. */
+  recordShowClicks: boolean;
   /** Percent kept by lossy exports (JPEG, WebP, AVIF, WebM; MP4, MKV and MOV below 100). */
   exportQuality: number;
   /** Ask before sending captures or exported files to the Recycle Bin. */
@@ -243,7 +258,7 @@ export interface Settings {
   windowTagsStripped: boolean;
 }
 
-export type ThemePref = "system" | "light" | "dark" | "twice";
+export type ThemePref = "system" | "light" | "dark" | "twice" | "pinkdark";
 
 /** What the quick panel shows; it starts over each time `seq` changes. */
 export interface QuickState {
@@ -258,6 +273,8 @@ export interface QuickState {
   waiting: boolean;
   /** Hides itself after the seconds in settings; false when opened from the tray. */
   autoHide: boolean;
+  /** Already on screen: the change shows as it happens. Otherwise the page gets it drawn out of sight first. */
+  shown: boolean;
 }
 
 export interface HotkeyStatus {

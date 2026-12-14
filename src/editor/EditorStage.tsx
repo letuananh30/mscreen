@@ -6,7 +6,7 @@ import { intersect, isTooSmall, normRect, snapAngle, squareCorner, uid } from ".
 import { finishStroke, stabilize, type Pt } from "./smooth";
 import { ShapeNode, TEXT_FONT, TEXT_LINE_HEIGHT, TEXT_WEIGHT, textPadding } from "./ShapeNode";
 import { snapMove, snapPoint, snapResize, type Box, type Guide } from "./snap";
-import { PIXEL_BLOCK, REDACT_FILL, stepRadius, textColors, type StyleState } from "./style";
+import { stepRadius, textColors, type StyleState } from "./style";
 
 export interface DocState {
   shapes: Shape[];
@@ -26,8 +26,11 @@ interface EditingText {
   isNew: boolean;
 }
 
+export const ZOOM_MIN = 0.05;
+export const ZOOM_MAX = 8;
+
 export function zoomAround(v: View, px: number, py: number, factor: number): View {
-  const zoom = Math.min(8, Math.max(0.05, v.zoom * factor));
+  const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.zoom * factor));
   const k = zoom / v.zoom;
   return { zoom, x: px - (px - v.x) * k, y: py - (py - v.y) * k };
 }
@@ -334,10 +337,10 @@ export function EditorStage(props: Props) {
         setDraft({ id, type: "highlight", x: p.x, y: p.y, width: 0, height: 0, fill: style.highlight });
         break;
       case "pixelate":
-        setDraft({ id, type: "pixelate", x: p.x, y: p.y, width: 0, height: 0, pixelSize: PIXEL_BLOCK });
+        setDraft({ id, type: "pixelate", x: p.x, y: p.y, width: 0, height: 0, pixelSize: style.pixelSize, blur: style.blur });
         break;
       case "redact":
-        setDraft({ id, type: "redact", x: p.x, y: p.y, width: 0, height: 0, fill: REDACT_FILL });
+        setDraft({ id, type: "redact", x: p.x, y: p.y, width: 0, height: 0, fill: style.redact });
         break;
     }
     drawStart.current = p;

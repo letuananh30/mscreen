@@ -1,4 +1,5 @@
 mod audio;
+mod clicks;
 mod autostart;
 mod capture;
 mod clock;
@@ -186,7 +187,12 @@ pub fn run() {
             commands::export_images,
             commands::list_exports,
             commands::stop_recording,
+            commands::quick_ready,
+            commands::pause_recording,
+            commands::resume_recording,
+            commands::video_pauses,
             commands::cancel_countdown,
+            commands::skip_countdown,
             commands::recording_status,
             commands::list_microphones,
             commands::cut_video,

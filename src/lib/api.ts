@@ -26,16 +26,20 @@ import { createMockApi } from "./mock";
 export type AppEvent =
   | "library-changed"
   | "capture-saved"
+  | "capture-created"
   | "editor-open"
   | "video-open"
   | "open-settings"
   | "settings-changed"
   | "recording-changed"
+  | "recording-paused"
+  | "rec-click"
   | "export-progress"
   | "cut-progress"
   | "capture-renamed"
   | "notice"
   | "quick-changed"
+  | "quick-hidden"
   | "drag-ended"
   | "overlay-session"
   | "scroll-progress";
@@ -106,6 +110,13 @@ export interface Api {
   stopRecording(): Promise<void>;
   /** Esc on the countdown: the recording does not start. */
   cancelCountdown(): Promise<void>;
+  /** Start now on the countdown: the recording starts without waiting for the count. */
+  skipCountdown(): Promise<void>;
+  /** Stops grabbing until `resumeRecording`; the pause is marked in the saved video. */
+  pauseRecording(): Promise<void>;
+  resumeRecording(): Promise<void>;
+  /** Where a recording was paused: [where in the video, how long], in ms. */
+  videoPauses(path: string): Promise<[number, number][]>;
   recordingStatus(): Promise<RecordingStatus>;
   listMicrophones(): Promise<string[]>;
   /** Saves the kept [startMs, endMs) parts, joined, as a new recording next to the original; returns its path. */
@@ -129,6 +140,8 @@ export interface Api {
   /** Drags files out of the app like Explorer does; call it from dragstart, while the button is down. */
   startDrag(paths: string[]): Promise<void>;
   quickState(): Promise<QuickState>;
+  /** The quick panel has drawn showing `seq`: a hidden panel waits for this before it shows. */
+  quickReady(seq: number): Promise<void>;
   hideQuick(): Promise<void>;
   /** Widens the quick panel for the Combine dialog (`true`), or brings it back to its usual size. */
   setQuickWide(wide: boolean): Promise<void>;
@@ -197,6 +210,10 @@ function createTauriApi(): Api {
     openEditor: (path) => invoke("open_editor", { path }),
     stopRecording: () => invoke("stop_recording"),
     cancelCountdown: () => invoke("cancel_countdown"),
+    skipCountdown: () => invoke("skip_countdown"),
+    pauseRecording: () => invoke("pause_recording"),
+    resumeRecording: () => invoke("resume_recording"),
+    videoPauses: (path) => invoke<[number, number][]>("video_pauses", { path }),
     recordingStatus: () => invoke<RecordingStatus>("recording_status"),
     listMicrophones: () => invoke<string[]>("list_microphones"),
     cutVideo: (path, keep) => invoke<string>("cut_video", { path, keep }),
@@ -215,6 +232,7 @@ function createTauriApi(): Api {
     takeNotices: () => invoke<string[]>("take_notices"),
     startDrag: (paths) => invoke("start_drag", { paths }),
     quickState: () => invoke<QuickState>("quick_state"),
+    quickReady: (seq) => invoke("quick_ready", { seq }),
     hideQuick: () => invoke("hide_quick"),
     setQuickWide: (wide) => invoke("set_quick_wide", { wide }),
     on: (event, cb) => listen(event, (e) => cb(e.payload as never)),

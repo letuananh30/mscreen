@@ -3,7 +3,7 @@ import { Editor } from "./editor/Editor";
 import { Library } from "./library/Library";
 import { Overlay } from "./overlay/Overlay";
 import { QuickPanel } from "./quick/QuickPanel";
-import { Countdown, RecFrame, RecorderBar } from "./recorder/RecorderBar";
+import { Countdown, RecClicks, RecFrame, RecorderBar } from "./recorder/RecorderBar";
 import { VideoEditor } from "./video/VideoEditor";
 
 interface Route {
@@ -42,6 +42,8 @@ export function App() {
       return <RecorderBar />;
     case "rec-frame":
       return <RecFrame />;
+    case "rec-clicks":
+      return <RecClicks />;
     case "quick":
       return <QuickPanel />;
     case "countdown":

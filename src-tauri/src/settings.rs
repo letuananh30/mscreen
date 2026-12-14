@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::sanitize_ticket;
 
-/// Colour theme of the app's windows; System follows the Windows light/dark setting, Twice is a light theme in pink.
+/// Colour theme of the app's windows; System follows the Windows light/dark setting. Twice is pink on light
+/// (shown as "Pink, light"; the stored name stays for old settings), PinkDark pink on near-black.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
@@ -14,6 +15,7 @@ pub enum ThemePref {
     Light,
     Dark,
     Twice,
+    PinkDark,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +38,8 @@ pub struct Settings {
     pub record_fps: u32,
     /// Seconds counted down on screen before a recording starts; 0 starts at once.
     pub record_countdown: u32,
+    /// Rings where the mouse is pressed, recorded with the video.
+    pub record_show_clicks: bool,
     /// Percent kept by lossy exports (JPEG, WebP, AVIF, WebM; MP4, MKV and MOV below 100).
     pub export_quality: u8,
     /// Ask before sending captures or exported files to the Recycle Bin.
@@ -80,6 +84,7 @@ impl Default for Settings {
             record_system_audio: true,
             record_fps: 30,
             record_countdown: 3,
+            record_show_clicks: true,
             export_quality: 80,
             confirm_delete: true,
             hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
@@ -198,6 +203,8 @@ mod tests {
         assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Dark);
         fs::write(&p, br#"{"theme":"twice"}"#).unwrap();
         assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::Twice);
+        fs::write(&p, br#"{"theme":"pinkdark"}"#).unwrap();
+        assert_eq!(load(&p, Path::new("D:/lib")).theme, ThemePref::PinkDark);
         fs::write(&p, br#"{"theme":"purple","hotkeyRegion":"F9"}"#).unwrap();
         let s = load(&p, Path::new("D:/lib"));
         assert_eq!(s.theme, ThemePref::Light);

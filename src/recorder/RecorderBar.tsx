@@ -1,6 +1,7 @@
-import { Mic, MicOff, Square, TriangleAlert, Volume2, VolumeX } from "lucide-react";
+import { Mic, MicOff, Pause, Play, Square, TriangleAlert, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { isOnButton } from "../lib/dom";
 import type { RecordingStatus } from "../types";
 import "./recorder.css";
 
@@ -41,7 +42,22 @@ export function RecorderBar() {
     void api.stopRecording();
   };
 
-  const elapsed = status?.active ? Math.max(0, now - status.startedMs) : 0;
+  const paused = !!status?.paused;
+  /** Set on click, so the button answers at once; the next status says whether the pause or resume is done. */
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const showPaused = asked ?? paused;
+  const togglePause = () => {
+    const next = !showPaused;
+    setAsked(next);
+    void (next ? api.pauseRecording() : api.resumeRecording())
+      .then(() => api.recordingStatus())
+      .then(setStatus)
+      .finally(() => setAsked(null));
+  };
+  // The time recorded: the pauses are left out, and during one the timer stands still.
+  const elapsed = status?.active
+    ? Math.max(0, (status.pausedSinceMs ?? now) - status.startedMs - (status.pausedTotalMs ?? 0))
+    : 0;
   const warnings = status?.warnings ?? [];
   const withSound = !!status && (status.microphone || status.systemAudio);
   // The sound is written apart and joined at stop, so it is estimated from its bitrate.
@@ -52,11 +68,16 @@ export function RecorderBar() {
   const about = withSound ? "About the size of the file so far, sound included" : "Size of the file so far";
 
   return (
-    <div className="rec-bar" data-tauri-drag-region>
-      <span className="rec-dot" data-tauri-drag-region />
+    <div className={showPaused ? "rec-bar paused" : "rec-bar"} data-tauri-drag-region>
+      <span className="rec-dot" data-tauri-drag-region title={showPaused ? "Paused: nothing is being recorded" : "Recording"} />
       <span className="rec-time" data-tauri-drag-region>
         {clock(elapsed)}
       </span>
+      {showPaused && (
+        <span className="rec-paused" data-tauri-drag-region>
+          Paused
+        </span>
+      )}
       {!!status?.bytes && (
         <span
           className={`rec-size${nearLimit ? " near" : ""}${overLimit ? " over" : ""}`}
@@ -92,6 +113,15 @@ export function RecorderBar() {
       </span>
       <span className="spacer" data-tauri-drag-region />
       <button
+        className="btn rec-pause"
+        onClick={togglePause}
+        disabled={stopping || asked !== null || !!status?.busy}
+        title={showPaused ? "Go on recording" : "Pause: nothing is recorded until you resume, and the video marks where"}
+      >
+        {showPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />}
+        {showPaused ? "Resume" : "Pause"}
+      </button>
+      <button
         className="btn rec-stop"
         onClick={stop}
         disabled={stopping}
@@ -104,7 +134,7 @@ export function RecorderBar() {
   );
 }
 
-/** "3, 2, 1" before a recording starts. Esc or a click cancels it. */
+/** "3, 2, 1" before a recording starts. Enter starts it now, Esc cancels it. */
 export function Countdown({
   seconds,
   microphone,
@@ -122,7 +152,11 @@ export function Countdown({
     const t = window.setInterval(() => {
       setLeft(Math.max(1, seconds - Math.floor((performance.now() - started) / 1000)));
     }, 100);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && void api.cancelCountdown();
+    // A focused button takes Enter itself: Enter on Cancel cancels.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") void api.cancelCountdown();
+      else if (e.key === "Enter" && !isOnButton(e.target)) void api.skipCountdown();
+    };
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearInterval(t);
@@ -130,7 +164,7 @@ export function Countdown({
     };
   }, [seconds]);
   return (
-    <button className="countdown" onClick={() => void api.cancelCountdown()} title="Esc or click to cancel">
+    <div className="countdown">
       <span key={left} className="countdown-number">
         {left}
       </span>
@@ -143,12 +177,71 @@ export function Countdown({
         </span>
         <span className="countdown-ticket">{ticket ?? "Inbox"}</span>
       </span>
-      <span className="countdown-hint">Esc to cancel</span>
-    </button>
+      <span className="countdown-actions">
+        <button className="countdown-start" onClick={() => void api.skipCountdown()} title="Start recording now (Enter)">
+          Start now
+        </button>
+        <button className="countdown-cancel" onClick={() => void api.cancelCountdown()} title="Do not record (Esc)">
+          Cancel
+        </button>
+      </span>
+    </div>
   );
 }
 
-/** A red outline around the recorded area; the window is click-through and left out of the recording. */
+interface ClickAt {
+  x: number;
+  y: number;
+  right: boolean;
+}
+
+/** How long a click's ring stays, in ms: matches the animation in recorder.css. */
+const RING_MS = 600;
+
+/**
+ * Rings where the mouse is pressed, in a click-through window exactly over the recorded area. Unlike the
+ * bar and the frame, this window is recorded: the rings are there for whoever watches the video.
+ */
+export function RecClicks() {
+  const [rings, setRings] = useState<(ClickAt & { id: number })[]>([]);
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    let next = 0;
+    void api
+      .on<ClickAt>("rec-click", (at) => {
+        const id = next++;
+        setRings((r) => [...r, { ...at, id }]);
+        window.setTimeout(() => setRings((r) => r.filter((x) => x.id !== id)), RING_MS);
+      })
+      .then((u) => (gone ? u() : (unlisten = u)));
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
+  return (
+    <>
+      {rings.map((r) => (
+        <span key={r.id} className={r.right ? "click-ring right" : "click-ring"} style={{ left: r.x, top: r.y }} />
+      ))}
+    </>
+  );
+}
+
+/** A red outline around the recorded area; the window is click-through and left out of the recording.
+ *  While paused it turns to a dashed amber line: nothing inside is being recorded. */
 export function RecFrame() {
-  return <div className="rec-frame" />;
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void api.recordingStatus().then((s) => setPaused(s.paused), () => undefined);
+    void api.on<boolean>("recording-paused", setPaused).then((u) => (gone ? u() : (unlisten = u)));
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
+  return <div className={paused ? "rec-frame paused" : "rec-frame"} />;
 }

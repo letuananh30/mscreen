@@ -59,7 +59,7 @@
 .tool-hint.warn {
   color: var(--warn-text);
 }
-/* Live zoom: the number is the state, the click is "fit". */
+/* Live zoom: the number is the state; a click turns it into a field to type one. */
 .zoom-pct {
   height: var(--control-h);
   min-width: 46px;
@@ -73,6 +73,41 @@
 }
 .zoom-pct:hover {
   border-color: var(--border-strong);
+}
+.zoom-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* A number typed in the toolbar: zoom percent, blur size. Sized for three or four digits. */
+.num-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: var(--control-h);
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 12px;
+}
+.num-field:hover {
+  border-color: var(--border-strong);
+}
+.num-field:focus-within {
+  border-color: var(--accent);
+}
+.num-field input {
+  /* Three digits and the up/down arrows, which the field keeps for stepping with the mouse. */
+  width: calc(3ch + 18px);
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 /* The width and size pickers dress like the toolbar, not like a form. */
 .toolbar select {

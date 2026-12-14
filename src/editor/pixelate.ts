@@ -1,10 +1,19 @@
 import type { Rect, RedactShape } from "../types";
+import { opaqueFill } from "./style";
 
 /**
  * Renders `r` of `img` as coarse blocks. Downscaling happens in halving steps so each block is
  * a real average of its pixels: bilinear sampling in a single big step can leave text readable.
+ * `smooth` blends the blocks into each other instead of showing their edges: it is drawn from the
+ * same averages, so it gives away nothing the blocks would not.
  */
-export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number, covers: RedactShape[] = []): HTMLCanvasElement {
+export function pixelateRegion(
+  img: HTMLImageElement,
+  r: Rect,
+  blockSize: number,
+  covers: RedactShape[] = [],
+  smooth = false,
+): HTMLCanvasElement {
   const w = Math.max(1, Math.round(r.width));
   const h = Math.max(1, Math.round(r.height));
   const targetW = Math.max(1, Math.ceil(w / blockSize));
@@ -16,7 +25,7 @@ export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number
   const sg = src.getContext("2d")!;
   sg.drawImage(img, r.x, r.y, r.width, r.height, 0, 0, w, h);
   for (const c of covers) {
-    sg.fillStyle = c.fill;
+    sg.fillStyle = opaqueFill(c.fill);
     sg.fillRect((c.x - r.x) * (w / r.width), (c.y - r.y) * (h / r.height), c.width * (w / r.width), c.height * (h / r.height));
   }
 
@@ -39,6 +48,12 @@ export function pixelateRegion(img: HTMLImageElement, r: Rect, blockSize: number
   const g = out.getContext("2d")!;
   g.imageSmoothingEnabled = false;
   g.drawImage(small, 0, 0, w, h);
+  if (smooth) {
+    // Over the blocks, not instead of them: where smoothing fades at the edges, the blocks keep the box opaque.
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(small, 0, 0, w, h);
+  }
   return out;
 }
 

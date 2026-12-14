@@ -145,17 +145,7 @@ pub fn copy_files(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<(
         .iter()
         .map(|p| checked(&state, p).map(|p| p.to_string_lossy().to_string()))
         .collect::<CmdResult<Vec<_>>>()?;
-    #[cfg(windows)]
-    {
-        use clipboard_win::{options::DoClear, raw, Clipboard};
-        let _open = Clipboard::new_attempts(10).map_err(|e| format!("The clipboard is busy: {e}"))?;
-        raw::set_file_list_with(&files, DoClear).map_err(|e| format!("Could not copy the files: {e}"))
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = files;
-        Err("Copying several files is only supported on Windows".into())
-    }
+    flow::copy_file_list(&files)
 }
 
 #[tauri::command(async)]
@@ -420,9 +410,38 @@ pub fn stop_recording(app: AppHandle) {
     flow::stop_recording(&app);
 }
 
+/// The quick panel's page has drawn showing `seq`; a hidden panel waits for this before it shows.
+#[tauri::command]
+pub fn quick_ready(seq: u64) {
+    crate::quick::ready(seq);
+}
+
+#[tauri::command]
+pub fn pause_recording(app: AppHandle) {
+    flow::pause_recording(&app);
+}
+
+#[tauri::command]
+pub fn resume_recording(app: AppHandle) {
+    flow::resume_recording(&app);
+}
+
+/// Where a recording was paused: (where in the video, how long), in ms, from its description tag.
+#[tauri::command(async)]
+pub fn video_pauses(state: State<'_, AppState>, path: String) -> CmdResult<Vec<(u64, u64)>> {
+    let video = checked(&state, &path)?;
+    let ffmpeg = convert::locate_ffmpeg()?;
+    Ok(convert::probe_tag(&ffmpeg, &video, "description").map(|d| crate::record::parse_pause_note(&d)).unwrap_or_default())
+}
+
 #[tauri::command]
 pub fn cancel_countdown(state: State<'_, AppState>) {
     state.countdown_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn skip_countdown(state: State<'_, AppState>) {
+    state.countdown_skipped.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[tauri::command]

@@ -635,6 +635,28 @@ pub fn probe_duration_ms(ffmpeg: &Path, input: &Path) -> Result<u64> {
     parse_clock(stamp.trim()).ok_or_else(|| format!("Unexpected duration “{stamp}”"))
 }
 
+/// A tag of the file as a whole (title, description…), from FFmpeg's description of it.
+pub fn probe_tag(ffmpeg: &Path, input: &Path, key: &str) -> Option<String> {
+    let out = command(ffmpeg)
+        .args(["-nostdin", "-i"])
+        .arg(input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    read_tag(&String::from_utf8_lossy(&out.stderr), key)
+}
+
+/// "    title           : AX-1" in the file's own Metadata block, before its first stream.
+fn read_tag(description: &str, key: &str) -> Option<String> {
+    let file = description.split("Stream #").next()?;
+    file.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        (name.trim() == key).then(|| value.trim().to_string())
+    })
+}
+
 /// "01:02:03.45" → milliseconds.
 fn parse_clock(s: &str) -> Option<u64> {
     let mut parts = s.split(':');
@@ -710,8 +732,14 @@ pub fn keep_segments(
     cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(input)
         .args(["-filter_complex", &segments_graph(&segments, audio), "-map", "[v]"])
-        .args(if audio { &["-map", "[a]"][..] } else { &[][..] })
-        .args(H264)
+        .args(if audio { &["-map", "[a]"][..] } else { &[][..] });
+    // The pauses of a recording move with the cuts; the tags are copied from the input as they are.
+    let pauses = probe_tag(ffmpeg, input, "description").map(|d| crate::record::parse_pause_note(&d)).unwrap_or_default();
+    if !pauses.is_empty() {
+        let kept = crate::record::remap_pauses(&pauses, &segments);
+        cmd.arg("-metadata").arg(format!("description={}", crate::record::pause_note(&kept)));
+    }
+    cmd.args(H264)
         .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"])
         .args(["-progress", "pipe:1", "-nostats"])
         .arg(output)
@@ -774,6 +802,15 @@ pub fn keep_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_are_read_from_the_file_not_its_streams() {
+        let text = "Input #0, mov,mp4, from 'a.mp4':\n  Metadata:\n    title           : AX-1\n    description     : Paused at 1.000 s for 2.0 s\n  Duration: 00:00:04.00, start: 0.000000\n  Stream #0:0: Video: h264\n    Metadata:\n      handler_name    : VideoHandler\n      title           : stream\n";
+        assert_eq!(read_tag(text, "title").as_deref(), Some("AX-1"));
+        assert_eq!(read_tag(text, "description").as_deref(), Some("Paused at 1.000 s for 2.0 s"));
+        assert_eq!(read_tag(text, "handler_name"), None);
+        assert_eq!(read_tag(text, "comment"), None);
+    }
     use crate::library::encode_png;
     use image::{Rgba, RgbaImage};
 
