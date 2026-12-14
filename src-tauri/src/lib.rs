@@ -1,4 +1,5 @@
 mod audio;
+mod autostart;
 mod capture;
 mod combine;
 mod commands;
@@ -27,7 +28,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use crate::state::AppState;
 
 /// Passed by the autostart entry so the app starts in the tray without opening the library.
-const MINIMIZED_ARG: &str = "--minimized";
+pub(crate) const MINIMIZED_ARG: &str = "--minimized";
 /// Thumbnails not shown for this long are deleted at startup.
 const THUMBNAIL_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -67,12 +68,14 @@ pub fn run() {
                 eprintln!("mscreen: moved {moved} originals out of the ticket folders");
             }
             let theme = settings.theme;
+            let launch_at_startup = settings.launch_at_startup;
             let take_over_win_shift_s = settings.take_over_win_shift_s;
             let show_capture_hint = !settings.seen_capture_hint;
             let strip_window_tags = !settings.window_tags_stripped;
             let capture_key = settings.hotkey_region.replace("PrintScreen", "PrtScn");
             app.manage(AppState::new(settings, settings_path, default_root, thumbs_dir, window_state_path));
             windows::apply_theme(&handle, theme);
+            autostart::sync(&handle, launch_at_startup);
 
             tray::create(&handle)?;
             // Built and loaded now, so the first capture does not wait for a WebView2 to start.
