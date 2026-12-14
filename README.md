@@ -6,7 +6,7 @@ Capture a bug, mark it up, file it under its ticket. A Windows screenshot and sc
 [![Security](https://github.com/letuananh30/mscreen/actions/workflows/security.yml/badge.svg)](https://github.com/letuananh30/mscreen/actions/workflows/security.yml)
 [![CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml/badge.svg)](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/letuananh30/mscreen/badge)](https://scorecard.dev/viewer/?uri=github.com/letuananh30/mscreen)
-[![VirusTotal](https://img.shields.io/badge/VirusTotal-scanned-394EFF)](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-scanned-394EFF)](https://www.virustotal.com/gui/file/0c443b2a97e6574d0b4015309c25f9d37f5a1d7851b2f2431bdf49b7690a1543)
 
 - **Capture** an area, the whole screen or a page that scrolls, from a hotkey.
 - **Mark up** with arrows, numbered steps, text and highlights; redact or pixelate what must not be shown.
@@ -18,7 +18,7 @@ Everything stays on your PC. mscreen has no account, no telemetry and no update 
 
 > [!TIP]
 > **Checked in public, not taken on trust.**
-> - Every installer is built by GitHub Actions from this source code, with a signed build attestation, and scanned by the antivirus engines on [VirusTotal](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e).
+> - Every installer is built by GitHub Actions from this source code, with a signed build attestation, and scanned by the antivirus engines on [VirusTotal](https://www.virustotal.com/gui/file/0c443b2a97e6574d0b4015309c25f9d37f5a1d7851b2f2431bdf49b7690a1543).
 > - Every change is scanned by [CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml) and [SonarCloud](https://sonarcloud.io/summary/overall?id=letuananh30_mscreen&branch=main), and every dependency is checked against known vulnerabilities, on each change and every week.
 > - The app has no code that can open a network connection, and the build fails if any is added.
 >
@@ -72,14 +72,14 @@ Every release lists the installer's SHA-256 and carries a build attestation.
    gh attestation verify .\mscreen_0.1.5_x64-setup.exe --repo letuananh30/mscreen
    ```
 
-3. **What antivirus engines say.** Every release is sent to [VirusTotal](https://www.virustotal.com), and its release page shows how many engines flag the installer, with a link to the full report. See the [report for 0.1.4](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e). Two of 66 engines flag it by a machine-learning score (Sophos: "Generic ML PUA", Trapmine: "Suspicious.low.ml.score"), a verdict new installers that are not code-signed often get; VirusTotal's sandbox saw no network connection.
+3. **What antivirus engines say.** Every release is sent to [VirusTotal](https://www.virustotal.com), and its release page shows how many engines flag the installer, with a link to the full report. See the [report for 0.1.5](https://www.virustotal.com/gui/file/0c443b2a97e6574d0b4015309c25f9d37f5a1d7851b2f2431bdf49b7690a1543). Two of 66 engines flag it by a machine-learning score (Sophos: "Generic ML PUA", Trapmine: "Suspicious.low.ml.score"), a verdict new installers that are not code-signed often get; VirusTotal's sandbox saw no network connection.
 
 ## What is checked, and where to see it
 
 | Claim | How it is checked | See it |
 |---|---|---|
 | The installer comes from this source code | Releases are built by GitHub Actions from a tagged commit, never on a personal computer, and signed with a build attestation | [release.yml](.github/workflows/release.yml) |
-| Antivirus engines have scanned the installer | Each release is sent to VirusTotal, and the release page shows the result | [Report for 0.1.4](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e) |
+| Antivirus engines have scanned the installer | Each release is sent to VirusTotal, and the release page shows the result | [Report for 0.1.5](https://www.virustotal.com/gui/file/0c443b2a97e6574d0b4015309c25f9d37f5a1d7851b2f2431bdf49b7690a1543) |
 | It sends nothing over the network | No HTTP, WebSocket or TLS client is compiled into the app, and the build fails if one is added | [deny.toml](src-tauri/deny.toml) |
 | No dependency has a known vulnerability | Rust crates and npm packages are checked against the advisory databases on every change and every week | [Security](https://github.com/letuananh30/mscreen/actions/workflows/security.yml) |
 | The code is scanned for security bugs | CodeQL analyses the Rust, the TypeScript and the workflows | [CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml) |
