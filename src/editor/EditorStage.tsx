@@ -470,7 +470,7 @@ export function EditorStage(props: Props) {
     const e = editing;
     setEditing(null);
     if (!e) return;
-    const text = raw.replace(/\s+$/, "");
+    const text = raw.trimEnd();
     if (e.isNew) {
       if (!text) return;
       const shape = { ...e.shape, text };

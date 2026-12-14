@@ -24,6 +24,13 @@ jobs:
           # Full history, so new code and blame are attributed correctly.
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Unit tests with coverage; the scan reads coverage/lcov.info.
+      - run: npm run coverage
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

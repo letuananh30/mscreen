@@ -1293,7 +1293,7 @@ export function Library() {
               )}
             </div>
           ) : view === "thumbs" || view === "small" ? (
-            <div className={view === "small" ? "grid small" : "grid"} onClick={deselectOnBlank}>
+            <div className={view === "small" ? "grid small" : "grid"} role="presentation" onClick={deselectOnBlank}>
               {sections.map((s) => (
                 <Fragment key={s.group}>
                   {s.heading && <div className="day">{s.heading}</div>}
@@ -1308,7 +1308,7 @@ export function Library() {
               ))}
             </div>
           ) : view === "list" ? (
-            <div className="rows list" onClick={deselectOnBlank}>
+            <div className="rows list" role="presentation" onClick={deselectOnBlank}>
               {sections.map((s) => (
                 <Fragment key={s.group}>
                   {s.heading && <div className="day">{s.heading}</div>}
@@ -1329,6 +1329,7 @@ export function Library() {
           ) : (
             <div
               className="rows details"
+              role="presentation"
               style={{ "--cols": ["40px", ...columns.map((c) => c.width)].join(" ") } as CSSProperties}
               onClick={deselectOnBlank}
             >

@@ -204,7 +204,7 @@ export function Editor({ initialPath }: { initialPath: string | null }) {
     if (!path) return;
     let cancelled = false;
     setLoadError(null);
-    (async () => {
+    void (async () => {
       try {
         const c = await api.loadCapture(path);
         const img = new Image();

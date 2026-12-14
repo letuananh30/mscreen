@@ -254,6 +254,8 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
   return (
     <div
       className="modal-backdrop"
+      // Presentation only: Escape closes the panel from the keyboard.
+      role="presentation"
       ref={ref}
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;

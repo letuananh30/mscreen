@@ -42,17 +42,39 @@ const DEFAULT_STYLE: StyleState = {
 
 const KEY = "mscreen.editor.style";
 
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function hexOr(v: unknown, fallback: string): string {
+  return typeof v === "string" && HEX.test(v) ? v : fallback;
+}
+
+function numberOr(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+}
+
+/** Keeps only fields of the right shape, so an edited or stale stored value cannot reach the canvas. */
+export function sanitizeStyle(v: unknown): StyleState {
+  const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  return {
+    color: hexOr(o.color, DEFAULT_STYLE.color),
+    highlight: hexOr(o.highlight, DEFAULT_STYLE.highlight),
+    strokeWidth: numberOr(o.strokeWidth, 1, 50, DEFAULT_STYLE.strokeWidth),
+    fontSize: numberOr(o.fontSize, 8, 200, DEFAULT_STYLE.fontSize),
+    textBg: typeof o.textBg === "boolean" ? o.textBg : DEFAULT_STYLE.textBg,
+  };
+}
+
 export function loadStyle(): StyleState {
   try {
     const raw = localStorage.getItem(KEY);
-    return raw ? { ...DEFAULT_STYLE, ...JSON.parse(raw) } : DEFAULT_STYLE;
+    return raw ? sanitizeStyle(JSON.parse(raw)) : DEFAULT_STYLE;
   } catch {
     return DEFAULT_STYLE;
   }
 }
 
 export function saveStyle(s: StyleState): void {
-  localStorage.setItem(KEY, JSON.stringify(s));
+  localStorage.setItem(KEY, JSON.stringify(sanitizeStyle(s)));
 }
 
 export function textColors(color: string, textBg: boolean): { fill: string; background: string | null } {

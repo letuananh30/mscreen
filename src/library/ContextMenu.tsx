@@ -77,6 +77,7 @@ function MenuList({
       ref={ref}
       className="context-menu"
       role="menu"
+      tabIndex={-1}
       style={{ left: pos.left, top: pos.top, visibility: pos.ready ? "visible" : "hidden" }}
       onContextMenu={(e) => e.preventDefault()}
     >

@@ -617,7 +617,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
       </div>
 
       {asking && (
-        <div className="video-dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setAsking(null)}>
+        <div className="video-dialog-backdrop" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && setAsking(null)}>
           <div className="video-dialog" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-text" ref={askRef}>
             <h2 id="leave-title">Save the cuts as an edited copy?</h2>
             <p id="leave-text">
