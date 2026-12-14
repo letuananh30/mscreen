@@ -352,7 +352,7 @@ export function QuickPanel() {
             </div>
           </div>
         )}
-        {shown.map(tile)}
+        {shown.map((it, index) => tile(it, index))}
         {items.length === 0 && !saving && <div className="quick-empty">No captures yet. Capture an area or the screen.</div>}
         {items.length >= LIMIT && (
           <button className="quick-more" onClick={openLibrary}>
