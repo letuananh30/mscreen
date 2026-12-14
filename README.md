@@ -108,6 +108,7 @@ npm run tauri build
 
 - **Missing something?** [Request a feature](https://github.com/letuananh30/mscreen/issues/new?template=feature_request.yml): say what you were doing and what got in the way. An idea of how to fix it is welcome, not required.
 - **Something broken?** [Report a bug](https://github.com/letuananh30/mscreen/issues/new?labels=bug) with what you tried and what happened. A capture made with mscreen helps.
+- **Want to change the code?** [CONTRIBUTING.md](CONTRIBUTING.md) says how to build it, run the checks and send a pull request.
 
 ## Security
 
