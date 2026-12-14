@@ -9,7 +9,6 @@ use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_autostart::ManagerExt;
 
 use crate::combine;
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
@@ -240,9 +239,8 @@ pub fn save_settings(
         }
     }
     if next.launch_at_startup != prev.launch_at_startup {
-        let autolaunch = app.autolaunch();
-        let result = if next.launch_at_startup { autolaunch.enable() } else { autolaunch.disable() };
-        result.map_err(|e| format!("Could not change the startup setting: {e}"))?;
+        crate::autostart::set(&app, next.launch_at_startup)
+            .map_err(|e| format!("Could not change the startup setting: {e}"))?;
     }
     let hotkeys_changed = next.hotkey_region != prev.hotkey_region
         || next.hotkey_fullscreen != prev.hotkey_fullscreen
