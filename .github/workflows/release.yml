@@ -94,7 +94,8 @@ jobs:
           fi
           installer=$(ls release/*-setup.exe)
           upload_url=$(curl -sSf https://www.virustotal.com/api/v3/files/upload_url -H "x-apikey: $VT_API_KEY" | jq -r .data)
-          curl -sSf -X POST "$upload_url" -H "x-apikey: $VT_API_KEY" -F "file=@$installer" > /dev/null
+          analysis=$(curl -sSf -X POST "$upload_url" -H "x-apikey: $VT_API_KEY" -F "file=@$installer" | jq -r .data.id)
+          echo "analysis=$analysis" >> "$GITHUB_OUTPUT"
           echo "report=https://www.virustotal.com/gui/file/$(sha256sum "$installer" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Publish the GitHub release
         env:
@@ -124,7 +125,7 @@ jobs:
             echo "   Or check it against the signed provenance attached to this release: \`gh attestation verify .\\$installer --repo $GH_REPO --bundle .\\$installer.intoto.jsonl\`"
             echo
             if [ -n "$VT_REPORT" ]; then
-              echo "3. **Antivirus engines.** [VirusTotal report for this file]($VT_REPORT)."
+              echo "3. **Antivirus engines.** VirusTotal is still scanning this file: [report]($VT_REPORT)."
               echo
             fi
             echo "The installer is not code-signed yet, so Windows SmartScreen says \"Windows protected your PC\". After checking the file, choose **More info**, then **Run anyway**."
@@ -133,3 +134,40 @@ jobs:
             echo
           } > notes.md
           gh release create "$GITHUB_REF_NAME" release/* --title "mscreen $GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag
+      # The release is out already; this waits for the scan and puts its result in place of "still scanning".
+      - name: Write the VirusTotal result on the release
+        if: steps.virustotal.outputs.analysis != ''
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          ANALYSIS: ${{ steps.virustotal.outputs.analysis }}
+          VT_REPORT: ${{ steps.virustotal.outputs.report }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # The free API allows 4 requests a minute; a scan usually takes a few minutes.
+          status=queued
+          for _ in $(seq 25); do
+            sleep 60
+            if curl -sSf "https://www.virustotal.com/api/v3/analyses/$ANALYSIS" -H "x-apikey: $VT_API_KEY" > analysis.json; then
+              status=$(jq -r .data.attributes.status analysis.json)
+              if [ "$status" = completed ]; then break; fi
+            fi
+          done
+          if [ "$status" != completed ]; then
+            echo "::warning::VirusTotal did not finish in time; the release keeps the link to the report."
+            exit 0
+          fi
+          line=$(jq -r --arg url "$VT_REPORT" '
+            .data.attributes as $a
+            | ($a.stats.malicious + $a.stats.suspicious) as $flagged
+            | ($flagged + $a.stats.undetected + $a.stats.harmless) as $engines
+            | [$a.results[] | select(.category == "malicious" or .category == "suspicious") | "\(.engine_name): \(.result)"] as $names
+            | "3. **Antivirus engines.** VirusTotal: \($flagged) of \($engines) engines flag this file"
+              + (if $flagged > 0 then " (\($names | join(", ")))" else "" end)
+              + ". [Full report](\($url))."' analysis.json)
+          gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
+          LINE="$line" awk '/^3\. \*\*Antivirus engines\.\*\*/ { print ENVIRON["LINE"]; next } { print }' notes.md > notes-result.md
+          gh release edit "$GITHUB_REF_NAME" --notes-file notes-result.md
+          echo "$line"
