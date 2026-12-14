@@ -263,6 +263,8 @@ export function Overlay() {
   return (
     <div
       className={session.record ? "overlay record" : "overlay"}
+      // A pointer surface: the drag picks the area; Escape cancels from the keyboard.
+      role="presentation"
       onMouseDown={(e) => {
         if (e.button === 2) return finish(null);
         if (e.button !== 0) return;
@@ -307,7 +309,7 @@ export function Overlay() {
       )}
       {scrollCss && (
         <div className="overlay-scroll" style={{ left: scrollCss.x, top: scrollCss.y, width: scrollCss.width, height: scrollCss.height }}>
-          <div className="overlay-scroll-actions" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
+          <div className="overlay-scroll-actions" role="toolbar" aria-label="Scroll capture" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
             {scrollArea.vertical && (
               <button onClick={() => startScroll(false)} title="Capture the whole area, scrolling it from top to bottom">
                 <ArrowDown size={14} /> Scroll capture down

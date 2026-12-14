@@ -1,11 +1,39 @@
 // Drives a headless Chrome over the DevTools protocol and saves screenshots. No dependencies (Node 22+).
 // Usage: node driver.mjs <chrome.exe> <profile dir> <out dir> <scenario.mjs>
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [, , chromePath, profileDir, outDir, scenarioPath] = process.argv;
+const USAGE = "Usage: node driver.mjs <chrome.exe> <profile dir> <out dir> <scenario.mjs>";
+const HERE = dirname(fileURLToPath(import.meta.url));
+const BROWSERS = /^(chrome|msedge|chromium|chromium-browser|google-chrome)(\.exe)?$/i;
+
+function fail(message) {
+  console.error(`${message}\n${USAGE}`);
+  process.exit(2);
+}
+
+function isFile(p) {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function parseArgs(argv) {
+  if (argv.length !== 4 || argv.some((a) => !a)) fail("Expected exactly four arguments.");
+  const [chrome, profile, out, scenario] = argv.map((a) => resolve(a));
+  if (!BROWSERS.test(basename(chrome)) || !isFile(chrome)) fail(`Not a Chrome or Edge executable: ${chrome}`);
+  const inHere = relative(HERE, scenario);
+  if (inHere.startsWith("..") || isAbsolute(inHere) || !scenario.endsWith(".mjs") || !isFile(scenario)) {
+    fail(`The scenario must be a .mjs file in ${HERE}: ${scenario}`);
+  }
+  return { chromePath: chrome, profileDir: profile, outDir: out, scenarioPath: scenario };
+}
+
+const { chromePath, profileDir, outDir, scenarioPath } = parseArgs(process.argv.slice(2));
 const PORT = 9333;
 mkdirSync(outDir, { recursive: true });
 

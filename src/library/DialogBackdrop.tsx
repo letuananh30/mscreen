@@ -15,7 +15,8 @@ export function DialogBackdrop({ onClose, children }: { onClose(): void; childre
     };
   }, [opener]);
   return (
-    <div className="modal-backdrop" ref={ref} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    // Presentation only: Escape closes the dialog from the keyboard; a click outside is the pointer shortcut.
+    <div className="modal-backdrop" role="presentation" ref={ref} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       {children}
     </div>
   );
