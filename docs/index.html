@@ -150,6 +150,14 @@
                 See the demo
               </a>
             </div>
+            <div role="note" class="prose-link alert alert-warning alert-soft text-base-content mt-6 max-w-xl items-start text-sm">
+              <svg class="size-5 shrink-0 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>
+              <p>
+                <strong>Windows will warn you when you install.</strong> The installer is not code-signed yet, so SmartScreen says
+                &ldquo;Windows protected your PC&rdquo;. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.
+                <a href="#safe">Why that is safe, and how to check the file first</a>.
+              </p>
+            </div>
             <ul class="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-base-content/70">
               <li class="flex items-center gap-1.5"><svg class="size-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>Open source, GPL-3.0</li>
               <li class="flex items-center gap-1.5"><svg class="size-4 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>No account</li>
@@ -636,7 +644,7 @@
             <h2 id="safe-title" class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Is it safe to install?</h2>
             <p class="mt-4 text-lg text-base-content/75">mscreen sees your screen and can record your microphone, so nothing here asks you to take its word. Each claim is checked by a machine, in public, and links to where you can see it.</p>
           </div>
-          <ul class="prose-link mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <ul class="prose-link mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
               <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
               <h3 class="card-title text-base">The code is open</h3>
@@ -667,12 +675,22 @@
               <h3 class="card-title text-base">It is tested on Windows</h3>
               <p class="text-sm text-base-content/75">The tests run on Windows <a href="https://github.com/letuananh30/mscreen/actions/workflows/ci.yml">on every change</a>.</p>
             </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">Every change gets a quality report</h3>
+              <p class="text-sm text-base-content/75">SonarCloud checks each pull request and the main branch for bugs, vulnerabilities and risky dependencies. <a href="https://sonarcloud.io/summary/overall?id=letuananh30_mscreen">See the live report</a>.</p>
+            </div></li>
+            <li class="card border border-base-300 bg-base-100"><div class="card-body gap-2">
+              <svg class="size-6 text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+              <h3 class="card-title text-base">The build pipeline is graded</h3>
+              <p class="text-sm text-base-content/75">Actions are pinned to exact commits and each job gets the least access it needs. <a href="https://scorecard.dev/viewer/?uri=github.com/letuananh30/mscreen">OpenSSF Scorecard</a> grades the setup.</p>
+            </div></li>
           </ul>
           <div role="note" class="prose-link alert alert-warning alert-soft text-base-content mt-6 items-start">
             <div>
               <h3 class="font-semibold">What this does not prove</h3>
               <ul class="mt-2 list-disc space-y-1 pl-5 text-sm">
-                <li>The installer is not code-signed yet, so Windows cannot confirm who published it.</li>
+                <li><strong>The installer is not code-signed yet</strong>, so Windows cannot confirm who published it. SmartScreen says &ldquo;Windows protected your PC&rdquo;: check the file as below, then choose <strong>More info</strong> and <strong>Run anyway</strong>.</li>
                 <li>Scanners find known kinds of problems. Nobody independent has audited the code.</li>
               </ul>
               <p class="mt-2 text-sm">You can check the file you downloaded against the release: <a href="https://github.com/letuananh30/mscreen#check-your-download">how to check your download</a>.</p>
