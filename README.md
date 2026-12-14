@@ -63,11 +63,14 @@ Every release lists the installer's SHA-256 and carries a build attestation.
    gh attestation verify .\mscreen_0.1.4_x64-setup.exe --repo letuananh30/mscreen
    ```
 
+3. **What antivirus engines say.** Every release is sent to [VirusTotal](https://www.virustotal.com), and its release page shows how many engines flag the installer, with a link to the full report. See the [report for 0.1.4](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e). Two of 66 engines flag it by a machine-learning score (Sophos: "Generic ML PUA", Trapmine: "Suspicious.low.ml.score"), a verdict new installers that are not code-signed often get; VirusTotal's sandbox saw no network connection.
+
 ## What is checked, and where to see it
 
 | Claim | How it is checked | See it |
 |---|---|---|
 | The installer comes from this source code | Releases are built by GitHub Actions from a tagged commit, never on a personal computer, and signed with a build attestation | [release.yml](.github/workflows/release.yml) |
+| Antivirus engines have scanned the installer | Each release is sent to VirusTotal, and the release page shows the result | [Report for 0.1.4](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e) |
 | It sends nothing over the network | No HTTP, WebSocket or TLS client is compiled into the app, and the build fails if one is added | [deny.toml](src-tauri/deny.toml) |
 | No dependency has a known vulnerability | Rust crates and npm packages are checked against the advisory databases on every change and every week | [Security](https://github.com/letuananh30/mscreen/actions/workflows/security.yml) |
 | The code is scanned for security bugs | CodeQL analyses the Rust, the TypeScript and the workflows | [CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml) |
