@@ -71,6 +71,7 @@ Every release lists the installer's SHA-256 and carries a build attestation.
 | It sends nothing over the network | No HTTP, WebSocket or TLS client is compiled into the app, and the build fails if one is added | [deny.toml](src-tauri/deny.toml) |
 | No dependency has a known vulnerability | Rust crates and npm packages are checked against the advisory databases on every change and every week | [Security](https://github.com/letuananh30/mscreen/actions/workflows/security.yml) |
 | The code is scanned for security bugs | CodeQL analyses the Rust, the TypeScript and the workflows | [CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml) |
+| Each change is checked for bugs and code smells | SonarCloud scans every pull request and the main branch, including the dependencies | [SonarCloud](https://sonarcloud.io/summary/overall?id=letuananh30_mscreen) |
 | No password or key is in the repository | gitleaks scans every commit | [Security](https://github.com/letuananh30/mscreen/actions/workflows/security.yml) |
 | The build pipeline is hard to tamper with | Actions are pinned to exact commits, each job gets the least access it needs, and OpenSSF Scorecard grades the setup | [Scorecard](https://scorecard.dev/viewer/?uri=github.com/letuananh30/mscreen) |
 | It works | The tests run on Windows on every change | [CI](https://github.com/letuananh30/mscreen/actions/workflows/ci.yml) |
