@@ -69,3 +69,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# clippy.toml lists the network types and calls the app's code may not use; these make a use fail the build.
+[lints.clippy]
+disallowed_types = "deny"
+disallowed_methods = "deny"
