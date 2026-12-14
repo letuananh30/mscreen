@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # SonarCloud adds rules over time, so main is scanned every week even when it does not change.
+  schedule:
+    - cron: "29 6 * * 4"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +21,7 @@ jobs:
     name: SonarCloud · code quality and security
     runs-on: ubuntu-latest
     # Pull requests from forks get no secrets, so they cannot be scanned.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
