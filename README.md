@@ -6,6 +6,7 @@ Capture a bug, mark it up, file it under its ticket. A Windows screenshot and sc
 [![Security](https://github.com/letuananh30/mscreen/actions/workflows/security.yml/badge.svg)](https://github.com/letuananh30/mscreen/actions/workflows/security.yml)
 [![CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml/badge.svg)](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/letuananh30/mscreen/badge)](https://scorecard.dev/viewer/?uri=github.com/letuananh30/mscreen)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-scanned-394EFF)](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e)
 
 - **Capture** an area, the whole screen or a page that scrolls, from a hotkey.
 - **Mark up** with arrows, numbered steps, text and highlights; redact or pixelate what must not be shown.
@@ -14,6 +15,14 @@ Capture a bug, mark it up, file it under its ticket. A Windows screenshot and sc
 - **Organize** by ticket: one folder per ticket, and the original of every screenshot is kept.
 
 Everything stays on your PC. mscreen has no account, no telemetry and no update check.
+
+> [!TIP]
+> **Checked in public, not taken on trust.**
+> - Every installer is built by GitHub Actions from this source code, with a signed build attestation, and scanned by the antivirus engines on [VirusTotal](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e).
+> - Every change is scanned by [CodeQL](https://github.com/letuananh30/mscreen/actions/workflows/codeql.yml) and [SonarCloud](https://sonarcloud.io/summary/overall?id=letuananh30_mscreen&branch=main), and every dependency is checked against known vulnerabilities, on each change and every week.
+> - The app has no code that can open a network connection, and the build fails if any is added.
+>
+> [What is checked, and where to see it](#what-is-checked-and-where-to-see-it)
 
 **[Website and step-by-step guide](https://letuananh30.github.io/mscreen/)**
 
@@ -54,13 +63,13 @@ Every release lists the installer's SHA-256 and carries a build attestation.
 1. **The checksum.** In PowerShell, this prints the SHA-256 shown on the release page:
 
    ```powershell
-   (Get-FileHash .\mscreen_0.1.4_x64-setup.exe -Algorithm SHA256).Hash
+   (Get-FileHash .\mscreen_0.1.5_x64-setup.exe -Algorithm SHA256).Hash
    ```
 
 2. **Where it was built.** With the [GitHub CLI](https://cli.github.com), this confirms that GitHub Actions built this exact file from this repository, and shows the commit:
 
    ```powershell
-   gh attestation verify .\mscreen_0.1.4_x64-setup.exe --repo letuananh30/mscreen
+   gh attestation verify .\mscreen_0.1.5_x64-setup.exe --repo letuananh30/mscreen
    ```
 
 3. **What antivirus engines say.** Every release is sent to [VirusTotal](https://www.virustotal.com), and its release page shows how many engines flag the installer, with a link to the full report. See the [report for 0.1.4](https://www.virustotal.com/gui/file/86d5bd018f1b3d6ddeb345dd49acfbfb93d31564dc2884f54652fb039d54324e). Two of 66 engines flag it by a machine-learning score (Sophos: "Generic ML PUA", Trapmine: "Suspicious.low.ml.score"), a verdict new installers that are not code-signed often get; VirusTotal's sandbox saw no network connection.
