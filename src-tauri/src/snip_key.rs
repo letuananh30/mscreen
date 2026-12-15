@@ -362,8 +362,36 @@ mod imp {
     mod tests {
         use super::*;
 
+        /// `apply` writes process-wide state: put back what was there, even when the test panics.
+        struct Restore {
+            snip: bool,
+            escape: bool,
+            print: [u8; 16],
+        }
+
+        impl Restore {
+            fn save() -> Self {
+                Self {
+                    snip: SNIP.load(Ordering::SeqCst),
+                    escape: ESCAPE.load(Ordering::SeqCst),
+                    print: std::array::from_fn(|i| PRINT[i].load(Ordering::SeqCst)),
+                }
+            }
+        }
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                SNIP.store(self.snip, Ordering::SeqCst);
+                ESCAPE.store(self.escape, Ordering::SeqCst);
+                for (slot, code) in PRINT.iter().zip(self.print) {
+                    slot.store(code, Ordering::SeqCst);
+                }
+            }
+        }
+
         #[test]
         fn the_helper_reads_what_the_app_sends() {
+            let _restore = Restore::save();
             let mut print = [0; 16];
             print[0] = code(Mode::Region);
             print[CTRL as usize] = code(Mode::Fullscreen);

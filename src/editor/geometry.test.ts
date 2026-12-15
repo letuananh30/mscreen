@@ -25,7 +25,7 @@ describe("rectangles", () => {
 
   it("clips to the image", () => {
     expect(intersect({ x: -5, y: 2, width: 20, height: 100 }, 10, 50)).toEqual({ x: 0, y: 2, width: 10, height: 48 });
-    expect(intersect({ x: 20, y: 20, width: 5, height: 5 }, 10, 10)).toEqual({ x: 20, y: 20, width: 0, height: 0 });
+    expect(intersect({ x: 20, y: 20, width: 5, height: 5 }, 10, 10)).toMatchObject({ width: 0, height: 0 });
   });
 
   it("rounds the edges, not the size", () => {

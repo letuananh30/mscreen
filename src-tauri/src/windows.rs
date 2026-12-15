@@ -21,6 +21,9 @@ pub const RECORDER: &str = "recorder";
 pub const REC_FRAME: &str = "rec-frame";
 pub const COUNTDOWN: &str = "countdown";
 pub const OVERLAY: &str = "overlay";
+/// Every window the app opens, for the test that checks the capability covers them all.
+#[cfg(test)]
+const ALL_LABELS: &[&str] = &[LIBRARY, EDITOR, PLAYER, RECORDER, REC_FRAME, COUNTDOWN, OVERLAY, crate::quick::QUICK];
 /// Longest the editor or player stays hidden waiting for its page to draw.
 const REVEAL_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -487,8 +490,7 @@ mod tests {
     fn every_window_label_is_in_the_capability() {
         let capability: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         let listed: Vec<&str> = capability["windows"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-        let labels = [LIBRARY, EDITOR, PLAYER, RECORDER, REC_FRAME, COUNTDOWN, OVERLAY, crate::quick::QUICK];
-        for label in labels {
+        for &label in ALL_LABELS {
             let covered = listed.iter().any(|p| match p.strip_suffix('*') {
                 Some(prefix) => label.starts_with(prefix),
                 None => *p == label,

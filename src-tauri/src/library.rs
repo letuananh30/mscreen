@@ -1303,4 +1303,211 @@ mod tests {
         assert_eq!(prune_thumbnails(cache.path(), Duration::from_secs(30 * 86_400), now), 1);
         assert!(!old.exists() && fresh.exists() && other.exists());
     }
+
+    /// Every file and folder under `dir` with its bytes (None for folders), to compare before and after.
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        fn walk(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, Option<Vec<u8>>)>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let rel = path.strip_prefix(base).unwrap().to_path_buf();
+                if path.is_dir() {
+                    out.push((rel, None));
+                    walk(base, &path, out);
+                } else {
+                    out.push((rel, Some(fs::read(&path).unwrap())));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn lb_1_windows_device_names_are_reserved_in_any_letter_case() {
+        let mut names: Vec<String> = ["CON", "PRN", "AUX", "NUL", "con", "Prn", "aUx", "nUl"].map(String::from).to_vec();
+        for n in 1..=9 {
+            names.push(format!("COM{n}"));
+            names.push(format!("LPT{n}"));
+            names.push(format!("com{n}"));
+            names.push(format!("Lpt{n}"));
+        }
+        for name in names {
+            assert!(is_reserved_name(&name), "{name} is a device name");
+        }
+    }
+
+    #[test]
+    fn lb_1_com0_lpt0_and_longer_or_shorter_lookalikes_are_not_reserved() {
+        for name in ["COM0", "LPT0", "COM10", "LPT10", "COM", "LPT", "CO", "PR", "AU", "NU", "COM1A"] {
+            assert!(!is_reserved_name(name), "{name} is not a device name");
+        }
+    }
+
+    #[test]
+    fn lb_2_ordinary_names_that_merely_contain_a_reserved_word_are_not_reserved() {
+        for name in ["CONSOLE", "AUXILIARY", "COMX", "NULL", "PRINTER", "MYCON", "XNUL", "LPTX", "Lỗi đăng nhập"] {
+            assert!(!is_reserved_name(name), "{name} is an ordinary name");
+        }
+    }
+
+    #[test]
+    fn lb_3_deleting_a_name_that_is_not_already_clean_is_refused_and_touches_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("lib");
+        create_capture(&root, Some("AX-1"), &img(4, 4), src("a"), when(1)).unwrap();
+        fs::create_dir_all(tmp.path().join("AX-1")).unwrap(); // a folder outside the library, reached by "../AX-1"
+        let long = "x".repeat(MAX_TICKET_LEN + 20);
+        fs::create_dir_all(root.join(&long)).unwrap();
+        let before = snapshot(tmp.path());
+        for bad in ["../AX-1", "AX-1/.mscreen", "AX-1/", "AX-1 ", "AX-1.", "a:b", "a?b", "con", long.as_str()] {
+            assert!(delete_ticket(&root, bad).is_err(), "{bad:?} should be refused");
+        }
+        assert_eq!(snapshot(tmp.path()), before);
+    }
+
+    #[test]
+    fn lb_4_the_inbox_exports_and_whiteboards_folders_cannot_be_deleted_even_when_they_exist() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_capture(tmp.path(), None, &img(4, 4), src("a"), when(1)).unwrap();
+        for dir in [EXPORTS_DIR, BOARDS_DIR] {
+            fs::create_dir_all(tmp.path().join(dir)).unwrap();
+            fs::write(tmp.path().join(dir).join("keep.txt"), b"keep").unwrap();
+        }
+        let before = snapshot(tmp.path());
+        for name in [INBOX_DIR, EXPORTS_DIR, BOARDS_DIR] {
+            assert!(tmp.path().join(name).is_dir(), "{name} exists");
+            assert!(delete_ticket(tmp.path(), name).is_err(), "{name} should be refused");
+            assert!(tmp.path().join(name).is_dir(), "{name} is still there");
+        }
+        assert_eq!(snapshot(tmp.path()), before);
+    }
+
+    #[test]
+    fn lb_5_a_ticket_that_does_not_exist_is_refused_by_name_and_nothing_is_created() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_capture(tmp.path(), Some("AX-1"), &img(4, 4), src("a"), when(1)).unwrap();
+        let before = snapshot(tmp.path());
+        let err = delete_ticket(tmp.path(), "AX-9").unwrap_err();
+        assert!(err.contains("AX-9"), "the message names the ticket: {err}");
+        assert!(!tmp.path().join("AX-9").exists());
+        assert_eq!(snapshot(tmp.path()), before);
+    }
+
+    #[test]
+    fn lb_6_a_refused_deletion_leaves_folders_captures_sidecars_and_exports_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = create_capture(tmp.path(), Some("AX-1"), &img(4, 4), src("a"), when(1)).unwrap();
+        create_capture(tmp.path(), None, &img(4, 4), src("b"), when(2)).unwrap();
+        let exports = tmp.path().join(EXPORTS_DIR).join("AX-1");
+        fs::create_dir_all(&exports).unwrap();
+        fs::write(exports.join("shot.jpg"), b"export").unwrap();
+        let before = snapshot(tmp.path());
+        assert!(before.iter().any(|(p, _)| p.ends_with("shot.jpg")), "the export is part of the snapshot");
+        for refused in ["AX-2", "", "..", "_inbox", "_exports", "AX-1/.mscreen", "../x", "AX-1 "] {
+            assert!(delete_ticket(tmp.path(), refused).is_err(), "{refused:?} should be refused");
+        }
+        assert_eq!(snapshot(tmp.path()), before);
+        assert!(shot.exists() && files_for(&shot).doc.exists() && exports.join("shot.jpg").exists());
+    }
+
+    #[test]
+    fn lb_7_exports_of_a_ticket_capture_go_under_the_ticket_name() {
+        let root = Path::new("D:/lib");
+        assert_eq!(export_dir_for(root, &root.join("AX-1").join("a.png")), root.join("_exports").join("AX-1"));
+    }
+
+    #[test]
+    fn lb_7_exports_of_an_inbox_capture_go_under_the_inbox_name() {
+        let root = Path::new("D:/lib");
+        assert_eq!(export_dir_for(root, &root.join("_inbox").join("a.png")), root.join("_exports").join("_inbox"));
+    }
+
+    #[test]
+    fn lb_7_a_path_without_a_parent_folder_name_lands_under_the_inbox_name() {
+        let root = Path::new("D:/lib");
+        assert_eq!(export_dir_for(root, Path::new("a.png")), root.join("_exports").join("_inbox"));
+    }
+
+    #[test]
+    fn lb_8_the_export_location_depends_only_on_the_capture_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let shot = create_capture(root, Some("AX-1"), &img(4, 4), src("a"), when(1)).unwrap();
+        let expected = root.join("_exports").join("AX-1");
+        assert_eq!(export_dir_for(root, &shot), expected, "an existing capture");
+        assert_eq!(export_dir_for(root, &root.join("AX-1").join("missing.png")), expected, "a file that does not exist");
+        assert_eq!(export_dir_for(root, &root.join("AX-1").join("other name.mp4")), expected, "another name and type");
+        assert!(!expected.exists(), "nothing is created");
+    }
+
+    #[test]
+    fn lb_9_a_video_is_recognised_by_the_mp4_extension_in_any_letter_case() {
+        for name in ["clip.mp4", "CLIP.MP4", "Clip.Mp4", "AX-1/rec 1.mp4", "a.b.mp4"] {
+            assert!(is_video(Path::new(name)), "{name} is a video");
+        }
+    }
+
+    #[test]
+    fn lb_9_other_extensions_no_extension_and_a_trailing_dot_are_not_videos() {
+        for name in ["clip.png", "clip.mkv", "clip", "clip.", "clip.mp4x", "mp4", "clip.mp4.png", ""] {
+            assert!(!is_video(Path::new(name)), "{name:?} is not a video");
+        }
+    }
+
+    #[test]
+    fn lb_10_an_existing_png_or_mp4_in_any_letter_case_is_a_capture() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["a.png", "B.PNG", "c.mp4", "D.MP4", "e.Png"] {
+            let path = tmp.path().join(name);
+            fs::write(&path, b"x").unwrap();
+            assert!(is_capture_file(&path), "{name} is a capture");
+        }
+    }
+
+    #[test]
+    fn lb_10_directories_missing_files_and_other_types_are_not_captures() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("x.png")).unwrap();
+        fs::create_dir(tmp.path().join("y.mp4")).unwrap();
+        for name in ["j.jpg", "t.txt", "s.json", "noext"] {
+            fs::write(tmp.path().join(name), b"x").unwrap();
+        }
+        for name in ["x.png", "y.mp4", "missing.png", "missing.mp4", "j.jpg", "t.txt", "s.json", "noext"] {
+            assert!(!is_capture_file(&tmp.path().join(name)), "{name} is not a capture");
+        }
+    }
+
+    #[test]
+    fn lb_11_a_free_name_is_used_as_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(free_name(tmp.path(), "shot.jpg"), tmp.path().join("shot.jpg"));
+        assert_eq!(free_name(tmp.path(), "notes"), tmp.path().join("notes"));
+    }
+
+    #[test]
+    fn lb_11_a_taken_name_gets_the_first_free_number_and_keeps_the_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("shot.jpg"), b"x").unwrap();
+        assert_eq!(free_name(dir, "shot.jpg"), dir.join("shot-2.jpg"));
+        fs::write(dir.join("shot-2.jpg"), b"x").unwrap();
+        assert_eq!(free_name(dir, "shot.jpg"), dir.join("shot-3.jpg"));
+        fs::remove_file(dir.join("shot-2.jpg")).unwrap();
+        fs::write(dir.join("shot-3.jpg"), b"x").unwrap();
+        assert_eq!(free_name(dir, "shot.jpg"), dir.join("shot-2.jpg"), "the first one that is free");
+    }
+
+    #[test]
+    fn lb_11_names_without_an_extension_are_numbered_too_and_nothing_is_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("notes"), b"x").unwrap();
+        assert_eq!(free_name(dir, "notes"), dir.join("notes-2"));
+        for name in ["notes", "shot.jpg"] {
+            fs::write(dir.join(name), b"x").unwrap();
+            assert!(!free_name(dir, name).exists(), "{name}: the chosen name is free");
+        }
+    }
 }
