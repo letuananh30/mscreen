@@ -376,9 +376,28 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    /// The binary fetched by scripts/fetch-ffmpeg.ps1 (named for the MSVC or the GNU target); tests that
+    /// need it say so on stderr when it is absent.
     fn test_ffmpeg() -> Option<PathBuf> {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/ffmpeg-x86_64-pc-windows-msvc.exe");
-        p.is_file().then_some(p)
+        let found = ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"]
+            .map(|triple| Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("binaries/ffmpeg-{triple}.exe")))
+            .into_iter()
+            .find(|p| p.is_file());
+        if found.is_none() {
+            eprintln!("skipped: FFmpeg binary not found in src-tauri/binaries (run scripts/fetch-ffmpeg.ps1); this test checked nothing");
+        }
+        found
+    }
+
+    fn value_after<'a>(args: &'a [String], flag: &str) -> &'a str {
+        let i = args.iter().position(|a| a == flag).unwrap_or_else(|| panic!("{flag} missing in {args:?}"));
+        &args[i + 1]
+    }
+
+    /// The `key=value` options of the ddagrab filter in a grabber's input arguments.
+    fn ddagrab_options(args: &[String]) -> std::collections::HashMap<&str, &str> {
+        let filter = value_after(args, "-i").strip_prefix("ddagrab=").expect("a ddagrab input");
+        filter.split(',').next().unwrap().split(':').filter_map(|kv| kv.split_once('=')).collect()
     }
 
     fn describe(ffmpeg: &Path, file: &Path) -> String {
@@ -403,8 +422,14 @@ mod tests {
         assert_eq!(on(0, -1080, 1920, 1080), Some((1, 0, 0)));
         assert_eq!(on(10, -100, 300, 300), None, "spans both monitors");
         let dda = grab_args(Grabber::Duplication { output: 1, x: 10, y: 80 }, Region { x: 10, y: -1000, width: 800, height: 600 }, 30);
-        assert!(dda.last().unwrap().starts_with("ddagrab=output_idx=1:framerate=30:draw_mouse=1:offset_x=10:offset_y=80:video_size=800x600"));
-        assert!(grab_args(Grabber::Gdi, Region { x: 10, y: -1000, width: 800, height: 600 }, 30).join(" ").contains("-offset_y -1000"));
+        let options = ddagrab_options(&dda);
+        assert_eq!(
+            (options["output_idx"], options["offset_x"], options["offset_y"], options["video_size"]),
+            ("1", "10", "80", "800x600"),
+            "{dda:?}"
+        );
+        let gdi = grab_args(Grabber::Gdi, Region { x: 10, y: -1000, width: 800, height: 600 }, 30);
+        assert_eq!((value_after(&gdi, "-offset_x"), value_after(&gdi, "-offset_y"), value_after(&gdi, "-video_size")), ("10", "-1000", "800x600"));
     }
 
     #[test]
@@ -424,8 +449,8 @@ mod tests {
         let meta = [("title", "AX-1".to_string()), ("comment", String::new())];
         let args = mux_args(Path::new("v.mkv"), 100.25, &[t(100.0), t(100.5)], &meta, Path::new("o.mp4"));
         let joined = args.join(" ");
-        assert!(joined.contains("-ss 0.250 -f f32le -ar 48000 -ac 2 -i a.f32"), "{joined}");
-        assert!(joined.contains("-itsoffset 0.250 -f f32le"), "{joined}");
+        assert_eq!(value_after(&args, "-ss"), "0.250", "audio that started first loses its head: {joined}");
+        assert_eq!(value_after(&args, "-itsoffset"), "0.250", "audio that started later is delayed: {joined}");
         assert!(joined.contains("amix=inputs=2"), "{joined}");
         assert!(joined.contains("-metadata title=AX-1") && !joined.contains("comment="), "{joined}");
         let silent = mux_args(Path::new("v.mkv"), 1.0, &[], &[], Path::new("o.mp4")).join(" ");

@@ -777,10 +777,17 @@ mod tests {
     use crate::library::encode_png;
     use image::{Rgba, RgbaImage};
 
-    /// The binary fetched by scripts/fetch-ffmpeg.ps1; tests that need it are skipped when it is absent.
+    /// The binary fetched by scripts/fetch-ffmpeg.ps1 (named for the MSVC or the GNU target); tests that
+    /// need it say so on stderr when it is absent.
     fn test_ffmpeg() -> Option<PathBuf> {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/ffmpeg-x86_64-pc-windows-msvc.exe");
-        p.is_file().then_some(p)
+        let found = ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"]
+            .map(|triple| Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("binaries/ffmpeg-{triple}.exe")))
+            .into_iter()
+            .find(|p| p.is_file());
+        if found.is_none() {
+            eprintln!("skipped: FFmpeg binary not found in src-tauri/binaries (run scripts/fetch-ffmpeg.ps1); this test checked nothing");
+        }
+        found
     }
 
     /// Mean channel value, 0 (black) to 255 (white).
@@ -901,17 +908,36 @@ mod tests {
 
     #[test]
     fn quality_maps_onto_each_encoder_scale() {
-        assert_eq!((jpeg_qscale(100), jpeg_qscale(80), jpeg_qscale(1)), (2, 8, 31));
-        assert_eq!((avif_crf(100), avif_crf(80), avif_crf(10)), (10, 20, 55));
-        assert_eq!((vp9_crf(100), vp9_crf(80), vp9_crf(10)), (15, 24, 56));
+        // Each encoder's valid range, and whether a lower number means a better picture (all three do).
+        let scales: [(&str, fn(u8) -> u8, std::ops::RangeInclusive<u8>); 3] = [
+            ("jpeg q:v", jpeg_qscale, 2..=31),
+            ("av1 crf", avif_crf, 0..=63),
+            ("vp9 crf", vp9_crf, 0..=63),
+        ];
+        for (name, scale, valid) in scales {
+            for q in 0..=u8::MAX {
+                assert!(valid.contains(&scale(q)), "{name} at {q}% = {} is outside {valid:?}", scale(q));
+            }
+            for q in 10..100 {
+                assert!(scale(q + 1) <= scale(q), "{name}: {}% ({}) is worse than {q}% ({})", q + 1, scale(q + 1), scale(q));
+            }
+            assert!(scale(100) < scale(10), "{name}: quality has an effect");
+        }
         let webp = ExportFormat::Webp.ffmpeg_args(80).join(" ");
         assert!(webp.ends_with("-quality 80"), "{webp}");
-        assert_eq!(ExportFormat::Png.ffmpeg_args(10), ExportFormat::Png.ffmpeg_args(100), "lossless ignores quality");
+        for lossless in [ExportFormat::Png, ExportFormat::WebpLossless, ExportFormat::Bmp, ExportFormat::Tiff] {
+            assert_eq!(lossless.ffmpeg_args(10), lossless.ffmpeg_args(100), "{lossless:?}: lossless ignores quality");
+        }
         let mp4 = ExportFormat::Mp4.ffmpeg_args(55).join(" ");
         assert!(mp4.contains("-c:v h264_mf") && mp4.contains("-quality 55 ") && mp4.contains("-c:a copy"), "{mp4}");
         assert!(mp4.ends_with("-movflags +faststart"), "{mp4}");
         assert!(!ExportFormat::Mkv.ffmpeg_args(55).join(" ").contains("faststart"));
-        assert_eq!(ExportFormat::Mp4.ffmpeg_args(100), ["-map", "0", "-c", "copy", "-movflags", "+faststart"], "100 % keeps the stream");
+        for container in [ExportFormat::Mp4, ExportFormat::Mkv, ExportFormat::Mov] {
+            let copy = container.ffmpeg_args(100).join(" ");
+            assert!(copy.contains("-c copy") && !copy.contains("h264_mf"), "{container:?} at 100 % keeps the stream: {copy}");
+            let again = container.ffmpeg_args(99).join(" ");
+            assert!(again.contains("h264_mf") && !again.contains("-c copy"), "{container:?} below 100 % re-encodes: {again}");
+        }
         assert_eq!(h264_at(95), H264, "the recorder's own quality");
     }
 

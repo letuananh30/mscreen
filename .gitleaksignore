@@ -1,2 +1,4 @@
 # A hotkey preset ("Ctrl+Shift+KeyA") that reads like a key to the generic rule.
 59b4d7c31ee7407d73eaae72592ab122c23f2b2f:src/library/SettingsPanel.tsx:generic-api-key:11
+# A hotkey preset ("Ctrl+Shift+KeyA") in a test that reads like a key to the generic rule.
+72f48113172d32d7868bb47573ed9b3d65a3960a:src/lib/hotkey.test.ts:generic-api-key:9

@@ -760,3 +760,148 @@ pub fn report_error(app: &AppHandle, message: &str) {
         .kind(MessageDialogKind::Error)
         .show(|_| {});
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> OverlayRect {
+        OverlayRect { x, y, width, height }
+    }
+
+    fn when() -> Moment {
+        time::Date::from_calendar_date(2026, time::Month::December, 8)
+            .unwrap()
+            .with_hms(14, 30, 5)
+            .unwrap()
+            .assume_offset(time::UtcOffset::from_hms(7, 0, 0).unwrap())
+    }
+
+    fn tag<'a>(tags: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
+        tags.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn fl_1_the_overlay_is_the_smallest_rectangle_holding_every_monitor() {
+        // Right edge: max(0 + 1920, 1920 + 1080, 3000 + 640) = 3640. Bottom: max(1080, -200 + 1920, 0 + 480) = 1720.
+        let monitors = [rect(0, 0, 1920, 1080), rect(1920, -200, 1080, 1920), rect(3000, 0, 640, 480)];
+        let overlay = OverlayRect::around(&monitors);
+        // Left edge 0, top edge -200 (the second monitor): width 3640 - 0, height 1720 - (-200).
+        assert_eq!(overlay, rect(0, -200, 3640, 1920));
+        for m in monitors {
+            assert!(overlay.x <= m.x && overlay.y <= m.y, "{m:?} starts inside");
+            assert!(overlay.x + overlay.width as i32 >= m.x + m.width as i32, "{m:?} ends inside horizontally");
+            assert!(overlay.y + overlay.height as i32 >= m.y + m.height as i32, "{m:?} ends inside vertically");
+        }
+    }
+
+    #[test]
+    fn fl_1_two_side_by_side_monitors_span_both_without_extra_rows_or_columns() {
+        // Widths 1920 + 1280 = 3200; heights 1080 and 1024, so the taller one decides: 1080.
+        assert_eq!(OverlayRect::around(&[rect(0, 0, 1920, 1080), rect(1920, 0, 1280, 1024)]), rect(0, 0, 3200, 1080));
+    }
+
+    #[test]
+    fn fl_2_a_monitor_left_of_the_primary_starts_the_rectangle_at_a_negative_x() {
+        // Left monitor at -1920, primary at 0 with 2560 width: right edge 2560, so width 2560 - (-1920) = 4480.
+        assert_eq!(OverlayRect::around(&[rect(-1920, 0, 1920, 1080), rect(0, 0, 2560, 1440)]), rect(-1920, 0, 4480, 1440));
+    }
+
+    #[test]
+    fn fl_2_a_monitor_above_the_primary_starts_the_rectangle_at_a_negative_y() {
+        // Top monitor at -1080, primary at 0 with 1080 height: bottom edge 1080, so height 1080 - (-1080) = 2160.
+        assert_eq!(OverlayRect::around(&[rect(0, -1080, 1920, 1080), rect(0, 0, 1920, 1080)]), rect(0, -1080, 1920, 2160));
+    }
+
+    #[test]
+    fn fl_2_a_monitor_up_and_to_the_left_extends_both_axes() {
+        // Left edge -1280, top edge -200. Right edge max(0, 1920) = 1920: width 3200. Bottom max(-200 + 1024, 1080) = 1080: height 1280.
+        assert_eq!(OverlayRect::around(&[rect(-1280, -200, 1280, 1024), rect(0, 0, 1920, 1080)]), rect(-1280, -200, 3200, 1280));
+    }
+
+    #[test]
+    fn fl_3_one_monitor_gives_exactly_that_monitor() {
+        assert_eq!(OverlayRect::around(&[rect(0, 0, 1920, 1080)]), rect(0, 0, 1920, 1080));
+        assert_eq!(OverlayRect::around(&[rect(-2560, 300, 2560, 1440)]), rect(-2560, 300, 2560, 1440));
+    }
+
+    #[test]
+    fn fl_3_gaps_between_monitors_are_part_of_the_bounding_area() {
+        // Right edge 300 + 100 = 400; bottom edge 400 + 100 = 500; the empty space between the two is inside.
+        assert_eq!(OverlayRect::around(&[rect(0, 0, 100, 100), rect(300, 400, 100, 100)]), rect(0, 0, 400, 500));
+    }
+
+    #[test]
+    fn fl_4_no_monitors_give_an_empty_rectangle() {
+        let overlay = OverlayRect::around(&[]);
+        assert_eq!((overlay.width, overlay.height), (0, 0));
+    }
+
+    #[test]
+    fn fl_5_the_recording_title_tag_is_the_ticket() {
+        let tags = video_metadata(Some("AX-1234"), Some("Chrome"), Some("chrome.exe"), when());
+        assert_eq!(tag(&tags, "title"), Some("AX-1234"));
+    }
+
+    #[test]
+    fn fl_5_with_no_ticket_the_title_is_empty_not_a_placeholder() {
+        let tags = video_metadata(None, Some("Chrome"), Some("chrome.exe"), when());
+        assert_eq!(tag(&tags, "title").unwrap_or(""), "");
+    }
+
+    #[test]
+    fn fl_6_the_comment_tag_names_the_window_and_the_app_in_one_line() {
+        let tags = video_metadata(Some("AX-1"), Some("Checkout - Chrome"), Some("chrome.exe"), when());
+        let comment = tag(&tags, "comment").expect("a comment tag");
+        assert!(comment.contains("Checkout - Chrome") && comment.contains("chrome.exe"), "{comment}");
+        assert!(!comment.contains('\n'), "one line: {comment:?}");
+        // Each part is labelled, so the comment is longer than the two facts put together.
+        assert!(comment.len() > "Checkout - Chrome".len() + "chrome.exe".len(), "{comment}");
+    }
+
+    #[test]
+    fn fl_6_a_missing_part_is_left_out_of_the_comment() {
+        let only_window = video_metadata(None, Some("Checkout - Chrome"), None, when());
+        let comment = tag(&only_window, "comment").expect("a comment tag");
+        assert!(comment.contains("Checkout - Chrome"), "{comment}");
+        let only_app = video_metadata(None, None, Some("chrome.exe"), when());
+        let comment = tag(&only_app, "comment").expect("a comment tag");
+        assert!(comment.contains("chrome.exe"), "{comment}");
+        assert!(!comment.contains("Checkout"), "{comment}");
+    }
+
+    #[test]
+    fn fl_6_with_neither_window_nor_app_the_comment_is_empty() {
+        let tags = video_metadata(Some("AX-1"), None, None, when());
+        assert_eq!(tag(&tags, "comment").unwrap_or(""), "");
+    }
+
+    #[test]
+    fn fl_7_the_creation_time_tag_is_the_start_moment_in_rfc_3339() {
+        let tags = video_metadata(Some("AX-1"), None, None, when());
+        let created = tag(&tags, "creation_time").expect("a creation time tag");
+        assert_eq!(created, clock::rfc3339(when()));
+        // 14:30:05 on 2026-12-08 at +07:00.
+        assert!(created.starts_with("2026-12-08T14:30:05") && created.ends_with("+07:00"), "{created}");
+    }
+
+    #[test]
+    fn fl_8_every_recording_is_tagged_as_made_by_mscreen() {
+        for tags in [
+            video_metadata(Some("AX-1"), Some("Chrome"), Some("chrome.exe"), when()),
+            video_metadata(None, None, None, when()),
+        ] {
+            let encoder = tag(&tags, "encoder").expect("an encoder tag");
+            assert!(encoder.to_lowercase().contains("mscreen"), "{encoder}");
+        }
+    }
+
+    #[test]
+    fn fl_9_only_the_two_record_modes_count_as_recording() {
+        assert!(Mode::RecordRegion.records());
+        assert!(Mode::RecordFullscreen.records());
+        assert!(!Mode::Region.records());
+        assert!(!Mode::RegionCopy.records());
+        assert!(!Mode::Fullscreen.records());
+    }
+}
