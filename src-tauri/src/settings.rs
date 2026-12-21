@@ -50,6 +50,8 @@ pub struct Settings {
     pub hotkey_region_copy: String,
     /// Records the whole screen the mouse is on, with the countdown; pressed again, it stops.
     pub hotkey_record_fullscreen: String,
+    /// Pauses or resumes the recording; held only while one is running, so other apps keep it otherwise.
+    pub hotkey_pause: String,
     /// The largest attachment the ticket tracker takes, in MB; larger files are flagged. 0 turns it off.
     pub attachment_limit_mb: u32,
     /// Win+Shift+S opens mscreen's area capture instead of Snipping Tool.
@@ -94,6 +96,7 @@ impl Default for Settings {
             confirm_delete: true,
             hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
             hotkey_record_fullscreen: "Ctrl+Alt+PrintScreen".into(),
+            hotkey_pause: "Ctrl+Alt+KeyP".into(),
             attachment_limit_mb: 10,
             take_over_win_shift_s: false,
             quick_panel: false,

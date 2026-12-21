@@ -180,6 +180,7 @@ export function createMockApi(): Api {
     confirmDelete: true,
     hotkeyRegionCopy: "Ctrl+Shift+PrintScreen",
     hotkeyRecordFullscreen: "Ctrl+Alt+PrintScreen",
+    hotkeyPause: "Ctrl+Alt+KeyP",
     attachmentLimitMb: 10,
     takeOverWinShiftS: false,
     quickPanel: false,
@@ -191,6 +192,8 @@ export function createMockApi(): Api {
   let cutCancelled = false;
   /** Edited copies saved without sound. */
   const silentVideos = new Set<string>();
+  let mockVoiceId = 0;
+  const mockVoiceStarts = new Map<number, number>();
 
   const emit = (event: AppEvent, payload?: unknown) =>
     bus.dispatchEvent(new CustomEvent(event, { detail: payload }));
@@ -431,7 +434,7 @@ export function createMockApi(): Api {
       emit("settings-changed", settings);
       return { ...settings };
     },
-    hotkeyStatus: async () => ({ region: null, regionCopy: null, fullscreen: null, record: null, recordFullscreen: null }),
+    hotkeyStatus: async () => ({ region: null, regionCopy: null, fullscreen: null, record: null, recordFullscreen: null, pause: null }),
     async setActiveTicket(ticket) {
       settings = { ...settings, activeTicket: ticket };
       emit("settings-changed", settings);
@@ -509,6 +512,20 @@ export function createMockApi(): Api {
       return next;
     },
     videoHasSound: async (path) => !silentVideos.has(path),
+    async startVoiceover() {
+      await new Promise((r) => setTimeout(r, 150));
+      const id = ++mockVoiceId;
+      mockVoiceStarts.set(id, Date.now());
+      return id;
+    },
+    async stopVoiceover(id) {
+      const startedMs = mockVoiceStarts.get(id) ?? Date.now();
+      return { id, startedMs, durationMs: Date.now() - startedMs };
+    },
+    pickMusic: async () => ({ id: ++mockVoiceId, name: "Calm piano loop.mp3", durationMs: 42_000 }),
+    // No sound to play in the browser: the player still lines the pieces up.
+    voiceUrl: () => "",
+    musicUrl: () => "",
     mediaUrl: () => mockVideo(),
     filmstripUrl: (_path, count) => mockFilmstrip(count),
     async windowReady() {},

@@ -16,6 +16,7 @@ const PRESETS = [
   "Ctrl+Shift+KeyS",
   "Ctrl+Alt+KeyA",
   "Ctrl+Alt+KeyS",
+  "Ctrl+Alt+KeyP",
   "F9",
   "F10",
 ];
@@ -155,6 +156,7 @@ const HOTKEYS = [
   { key: "hotkeyFullscreen", status: "fullscreen", label: "Capture screen" },
   { key: "hotkeyRecord", status: "record", label: "Record area" },
   { key: "hotkeyRecordFullscreen", status: "recordFullscreen", label: "Record screen" },
+  { key: "hotkeyPause", status: "pause", label: "Pause or resume recording" },
 ] as const;
 
 /** Another action that has the same key in the draft; the backend refuses it too, but only after Save. */
@@ -182,7 +184,7 @@ interface Props {
   onSaved(s: Settings, status: HotkeyStatus): void;
 }
 
-const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record || st?.recordFullscreen);
+const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record || st?.recordFullscreen || st?.pause);
 
 export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus = null, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState(settings);
@@ -449,6 +451,9 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                     />
                     {h.key === "hotkeyRegionCopy" && (
                       <p className="hint">Saves to the library too, but skips the editor: paste it straight into the ticket.</p>
+                    )}
+                    {h.key === "hotkeyPause" && (
+                      <p className="hint">Only while recording: the rest of the time other apps keep this key.</p>
                     )}
                   </Fragment>
                 ))}

@@ -12,6 +12,7 @@ use std::thread;
 use serde::Serialize;
 
 use crate::library::{files_for, is_video, write_atomic, Result};
+use crate::soundtrack::VoicePiece;
 
 const FFMPEG_EXE: &str = "ffmpeg.exe";
 const MAX_WORKERS: usize = 4;
@@ -728,21 +729,87 @@ pub fn normalize_segments(segments: &[(u64, u64)]) -> Vec<(u64, u64)> {
 }
 
 /// `trim`/`atrim` each part to keep, then `concat` them: one stream out, cut on exact frames.
+#[cfg(test)]
 pub fn segments_graph(segments: &[(u64, u64)], audio: bool) -> String {
+    edit_graph(segments, audio, &[], None).0
+}
+
+/// Sound added to an edited copy (see `soundtrack`): voice-over pieces with their WAV files, and the
+/// music file with its volume.
+#[derive(Debug, Default)]
+pub struct AddedSound {
+    pub voices: Vec<(PathBuf, VoicePiece)>,
+    pub music: Option<(PathBuf, f32)>,
+}
+
+/// Every sound the same way before it is mixed: amix and concat need them alike.
+const SOUND_FORMAT: &str = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
+/// The music fades out over the last this many milliseconds of the copy.
+const MUSIC_FADE_MS: u64 = 2000;
+
+/// The filter graph of an edited copy, and whether it has sound. Inputs: 0 the video, then one per voice
+/// piece, then the music (looped). The voice pieces are laid on the recording's own timeline, `adelay`ed
+/// to their place and mixed with its sound (`original`), before the cuts: they stay with the picture they
+/// were spoken to. The music is laid over the result from its start and fades out at its end.
+pub fn edit_graph(segments: &[(u64, u64)], original: bool, voices: &[VoicePiece], music: Option<f32>) -> (String, bool) {
     let secs = |ms: u64| format!("{:.3}", ms as f64 / 1000.0);
+    let n = segments.len();
     let mut graph = String::new();
+    // Where each part's sound comes from: the recording's own track, or the mix split once per part.
+    let bed: Option<Box<dyn Fn(usize) -> String>> = if voices.is_empty() {
+        original.then(|| Box::new(|_| "[0:a]".to_string()) as Box<dyn Fn(usize) -> String>)
+    } else {
+        let mut sources = String::new();
+        if original {
+            graph.push_str(&format!("[0:a]{SOUND_FORMAT}[orig];"));
+            sources.push_str("[orig]");
+        }
+        for (k, p) in voices.iter().enumerate() {
+            graph.push_str(&format!(
+                "[{}:a]atrim=start={}:end={},asetpts=PTS-STARTPTS,{SOUND_FORMAT},adelay={}:all=1[voice{k}];",
+                k + 1,
+                secs(p.from_ms),
+                secs(p.from_ms + p.len_ms),
+                p.at_ms
+            ));
+            sources.push_str(&format!("[voice{k}]"));
+        }
+        let count = voices.len() + usize::from(original);
+        let mix = if count > 1 { format!("amix=inputs={count}:duration=longest:normalize=0,") } else { String::new() };
+        // Padded with silence, so a part after the last sound still has its full length of it.
+        let outs: String = (0..n).map(|i| format!("[bed{i}]")).collect();
+        graph.push_str(&format!("{sources}{mix}apad,asplit={n}{outs};"));
+        Some(Box::new(|i| format!("[bed{i}]")))
+    };
     let mut inputs = String::new();
     for (i, (a, b)) in segments.iter().enumerate() {
         graph.push_str(&format!("[0:v]trim=start={}:end={},setpts=PTS-STARTPTS[v{i}];", secs(*a), secs(*b)));
         inputs.push_str(&format!("[v{i}]"));
-        if audio {
-            graph.push_str(&format!("[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS[a{i}];", secs(*a), secs(*b)));
+        if let Some(bed) = &bed {
+            graph.push_str(&format!("{}atrim=start={}:end={},asetpts=PTS-STARTPTS[a{i}];", bed(i), secs(*a), secs(*b)));
             inputs.push_str(&format!("[a{i}]"));
         }
     }
-    let streams = if audio { "[v][a]" } else { "[v]" };
-    graph.push_str(&format!("{inputs}concat=n={}:v=1:a={}{streams}", segments.len(), u8::from(audio)));
-    graph
+    let joined = bed.is_some();
+    let sound_out = match (joined, music.is_some()) {
+        (false, _) => "",
+        (true, false) => "[a]",
+        (true, true) => "[joined]",
+    };
+    graph.push_str(&format!("{inputs}concat=n={n}:v=1:a={}[v]{sound_out}", u8::from(joined)));
+    if let Some(volume) = music {
+        let total: u64 = segments.iter().map(|(a, b)| b - a).sum();
+        let fade = total.min(MUSIC_FADE_MS);
+        graph.push_str(&format!(
+            ";[{}:a]{SOUND_FORMAT},volume={volume:.2},atrim=end={},afade=t=out:st={}:d={},asetpts=PTS-STARTPTS[music];",
+            voices.len() + 1,
+            secs(total),
+            secs(total - fade),
+            secs(fade)
+        ));
+        graph.push_str(if joined { "[joined][music]amix=inputs=2:duration=first:normalize=0[a]" } else { "[music]anull[a]" });
+    }
+    (graph, joined || music.is_some())
 }
 
 /// Keeps the given parts of a video, in order, and drops the rest. Re-encoded, so every cut lands on
@@ -753,6 +820,7 @@ pub fn keep_segments(
     input: &Path,
     segments: &[(u64, u64)],
     sound: bool,
+    added: &AddedSound,
     output: &Path,
     on_share: &dyn Fn(f64),
     cancel: &AtomicBool,
@@ -762,11 +830,18 @@ pub fn keep_segments(
         return Err("Nothing would be left of the video".into());
     }
     let total_ms: u64 = segments.iter().map(|(a, b)| b - a).sum();
-    let audio = sound && has_audio(ffmpeg, input);
+    let original = sound && has_audio(ffmpeg, input);
+    let pieces: Vec<VoicePiece> = added.voices.iter().map(|(_, p)| *p).collect();
+    let (graph, audio) = edit_graph(&segments, original, &pieces, added.music.as_ref().map(|(_, v)| *v));
     let mut cmd = command(ffmpeg);
-    cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"])
-        .arg(input)
-        .args(["-filter_complex", &segments_graph(&segments, audio), "-map", "[v]"])
+    cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"]).arg(input);
+    for (wav, _) in &added.voices {
+        cmd.arg("-i").arg(wav);
+    }
+    if let Some((music, _)) = &added.music {
+        cmd.args(["-stream_loop", "-1", "-i"]).arg(music);
+    }
+    cmd.args(["-filter_complex", &graph, "-map", "[v]"])
         .args(if audio { &["-map", "[a]"][..] } else { &[][..] });
     // The pauses of a recording move with the cuts; the tags are copied from the input as they are.
     let pauses = probe_tag(ffmpeg, input, "description").map(|d| crate::record::parse_pause_note(&d)).unwrap_or_default();
@@ -949,13 +1024,13 @@ mod tests {
         let cut = tmp.path().join("cut.mp4");
         let shares = Mutex::new(Vec::new());
         let on_share = |s: f64| shares.lock().unwrap().push(s);
-        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], true, &cut, &on_share, &AtomicBool::new(false)).unwrap();
+        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], true, &AddedSound::default(), &cut, &on_share, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1900..2150).contains(&ms), "cut to {ms} ms");
         assert!(has_audio(&ffmpeg, &cut));
         let shares = shares.into_inner().unwrap();
         assert!(shares.windows(2).all(|w| w[0] <= w[1]) && shares.last() == Some(&1.0), "{shares:?}");
-        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], true, &cut, &|_| {}, &AtomicBool::new(false)).is_err());
+        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], true, &AddedSound::default(), &cut, &|_| {}, &AtomicBool::new(false)).is_err());
 
         // A silent video is cut without an audio branch in the graph.
         let silent = tmp.path().join("silent.mp4");
@@ -966,7 +1041,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(ok.success() && !has_audio(&ffmpeg, &silent));
-        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], true, &cut, &|_| {}, &AtomicBool::new(false)).unwrap();
+        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], true, &AddedSound::default(), &cut, &|_| {}, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1100..1300).contains(&ms), "silent cut to {ms} ms");
     }

@@ -60,6 +60,15 @@ fn route(app: &AppHandle, request: &Request<Vec<u8>>) -> Reply {
             let bytes = fs::read(thumb).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             Ok(image(&bytes, "image/jpeg", "max-age=31536000, immutable"))
         }
+        // Voice-overs and music for the player, named by id: only files registered in `soundtrack` are served.
+        "/voice" | "/music" => {
+            let id: u64 = query.get("id").and_then(|v| v.parse().ok()).ok_or(bad_request("missing id"))?;
+            let sounds = lock(&state.sounds);
+            let file = if request.uri().path() == "/voice" { sounds.voice(id) } else { sounds.music(id) };
+            let file = file.ok_or((StatusCode::NOT_FOUND, "No such sound".into()))?.to_path_buf();
+            drop(sounds);
+            media(&file, request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()))
+        }
         "/filmstrip" => {
             let path = library_path(&state, &query)?;
             let count: u32 = query.get("n").and_then(|v| v.parse().ok()).ok_or(bad_request("missing n"))?;
@@ -83,6 +92,11 @@ fn media_type(path: &Path) -> &'static str {
         Some("mov") => "video/quicktime",
         Some("mkv") => "video/x-matroska",
         Some("gif") => "image/gif",
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") | Some("aac") => "audio/mp4",
+        Some("ogg") | Some("opus") => "audio/ogg",
+        Some("flac") => "audio/flac",
         _ => "application/octet-stream",
     }
 }

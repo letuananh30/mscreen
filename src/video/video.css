@@ -291,3 +291,91 @@
     display: none;
   }
 }
+
+/* Sound added to the copy: voice-over, music and the recording's own sound, together under the timeline
+   controls. */
+.video-sound .btn {
+  flex: none;
+}
+/* Recording a voice-over: a red button with a beating dot, read apart from the others without colour too.
+   Its hover keeps the red: the shared .btn:hover (0,3,0) would otherwise turn the border grey. */
+.btn.voice-live,
+.btn.voice-live:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger-text);
+  font-variant-numeric: tabular-nums;
+}
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: voice-beat 1.2s ease-in-out infinite;
+}
+@keyframes voice-beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot {
+    animation: none;
+  }
+}
+.video-music {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-h);
+  padding: 0 2px 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-weak);
+}
+.video-music-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.video-music input[type="range"] {
+  width: 90px;
+  accent-color: var(--accent);
+}
+
+/* The voice-overs, on a lane under the track at the same zoom. Each piece is a button that removes its
+   voice-over; hover brightens it rather than recolour it, so it still reads as a voice-over. */
+.timeline-lane {
+  position: relative;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.timeline-voice {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  cursor: pointer;
+}
+.timeline-voice:hover {
+  filter: brightness(1.2);
+}
+.timeline-voice:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+.timeline-voice.live {
+  background: var(--danger);
+  opacity: 0.8;
+  cursor: default;
+  pointer-events: none;
+}

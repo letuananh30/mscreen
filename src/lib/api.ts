@@ -20,6 +20,9 @@ import type {
   Settings,
   TicketInfo,
   CombineRequest,
+  Music,
+  VoiceClip,
+  VoicePiece,
 } from "../types";
 import { createMockApi } from "./mock";
 
@@ -122,8 +125,24 @@ export interface Api {
   recordingStatus(): Promise<RecordingStatus>;
   listMicrophones(): Promise<string[]>;
   /** Saves the kept [startMs, endMs) parts, joined, as a new recording next to the original; returns its path. */
-  /** `sound` false leaves the sound out of the saved copy. */
-  cutVideo(path: string, keep: [number, number][], sound?: boolean): Promise<string>;
+  /**
+   * Saves the kept parts as an edited copy. `sound` false leaves the recording's own sound out; `voices`
+   * and `music` (from `stopVoiceover` and `pickMusic`) are mixed in.
+   */
+  cutVideo(
+    path: string,
+    keep: [number, number][],
+    sound?: boolean,
+    voices?: VoicePiece[],
+    music?: { id: number; volume: number } | null,
+  ): Promise<string>;
+  /** Starts recording a voice-over from the microphone chosen in Settings; resolves once it listens. */
+  startVoiceover(): Promise<number>;
+  stopVoiceover(id: number): Promise<VoiceClip>;
+  /** Asks for a music file; null when the dialog was closed. */
+  pickMusic(): Promise<Music | null>;
+  voiceUrl(id: number): string;
+  musicUrl(id: number): string;
   /** Whether a recording has sound to leave out. */
   videoHasSound(path: string): Promise<boolean>;
   /** A URL the <video> element can seek in. */
@@ -224,7 +243,13 @@ function createTauriApi(): Api {
     videoPauses: (path) => invoke<[number, number][]>("video_pauses", { path }),
     recordingStatus: () => invoke<RecordingStatus>("recording_status"),
     listMicrophones: () => invoke<string[]>("list_microphones"),
-    cutVideo: (path, keep, sound = true) => invoke<string>("cut_video", { path, keep, sound }),
+    cutVideo: (path, keep, sound = true, voices = [], music = null) =>
+      invoke<string>("cut_video", { path, keep, sound, voices, music }),
+    startVoiceover: () => invoke<number>("start_voiceover"),
+    stopVoiceover: (id) => invoke<VoiceClip>("stop_voiceover", { id }),
+    pickMusic: () => invoke<Music | null>("pick_music"),
+    voiceUrl: (id) => protoUrl("voice", { id }),
+    musicUrl: (id) => protoUrl("music", { id }),
     videoHasSound: (path) => invoke<boolean>("video_has_sound", { path }),
     mediaUrl: (path) => protoUrl("media", { path }),
     filmstripUrl: (path, count) => protoUrl("filmstrip", { path, n: count }),

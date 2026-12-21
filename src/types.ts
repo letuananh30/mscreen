@@ -248,6 +248,8 @@ export interface Settings {
   hotkeyRegionCopy: string;
   /** Records the whole screen the mouse is on; pressed again, it stops. */
   hotkeyRecordFullscreen: string;
+  /** Pauses or resumes the recording; held only while one is running. */
+  hotkeyPause: string;
   /** Largest attachment the ticket tracker takes, in MB; 0 turns the warning off. */
   attachmentLimitMb: number;
   /** Win+Shift+S opens mscreen's area capture instead of Snipping Tool. */
@@ -287,6 +289,7 @@ export interface HotkeyStatus {
   fullscreen: string | null;
   record: string | null;
   recordFullscreen: string | null;
+  pause: string | null;
 }
 
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */
@@ -348,4 +351,27 @@ export interface OverlayResult {
   kind: CaptureKind;
   windowTitle: string | null;
   appName: string | null;
+}
+
+/** A voice-over just recorded in the player: when its first sample was heard, and how long it is. */
+export interface VoiceClip {
+  id: number;
+  /** Milliseconds since 1970. */
+  startedMs: number;
+  durationMs: number;
+}
+
+/** A piece of a voice-over on the recording's own timeline: `lenMs` of voice `id` from `fromMs`, heard at `atMs`. */
+export interface VoicePiece {
+  id: number;
+  atMs: number;
+  fromMs: number;
+  lenMs: number;
+}
+
+/** A music file picked for the edited copy. */
+export interface Music {
+  id: number;
+  name: string;
+  durationMs: number;
 }

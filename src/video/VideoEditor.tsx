@@ -1,7 +1,25 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FolderOpen, Images, Pause, Play, RotateCcw, Save, Scissors, TriangleAlert, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  FolderOpen,
+  Images,
+  Mic,
+  Music2,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+  Scissors,
+  TriangleAlert,
+  Undo2,
+  Volume2,
+  VolumeX,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
+import type { Music } from "../types";
 import { useDialogFocus } from "../lib/dialog";
 import { isOnButton, isTextEntry } from "../lib/dom";
 import { useNotices } from "../lib/notices";
@@ -116,6 +134,42 @@ export function joinStart(removed: Range[], cut: Range, duration: number): numbe
   return kept.find(([a]) => a >= cut[1] - 1e-6)?.[0] ?? 0;
 }
 
+/** A piece of a voice-over, in seconds: `len` of the voice file from `from`, heard at `at` in the recording. */
+export interface Piece {
+  at: number;
+  from: number;
+  len: number;
+}
+
+/**
+ * Where a voice-over lands on the recording. Playback started at `t0` once `lead` seconds of the voice
+ * file were already recorded, and played the kept parts in order, jumping over the cut ones; so the voice
+ * after `lead` follows the kept parts from `t0`, one piece per part it was heard over. Voice before Play
+ * and after the end of the recording is dropped.
+ */
+export function voicePieces(kept: Range[], t0: number, lead: number, length: number): Piece[] {
+  const pieces: Piece[] = [];
+  let from = Math.max(0, lead);
+  let left = length - from;
+  let at = t0;
+  for (const [a, b] of kept) {
+    if (left <= 1e-3) break;
+    if (b <= at) continue;
+    const start = Math.max(at, a);
+    const take = Math.min(b - start, left);
+    if (take > 1e-3) pieces.push({ at: start, from, len: take });
+    from += take;
+    left -= take;
+    at = b;
+  }
+  return pieces;
+}
+
+/** Where time `t` of the recording falls in the edited copy: the kept time before it. */
+export function keptPosition(kept: Range[], t: number): number {
+  return kept.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, t) - a), 0);
+}
+
 function megabytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -129,12 +183,33 @@ type Drag =
 /** Where the window goes when the user leaves the open video. */
 type Leave = { kind: "library" } | { kind: "open"; path: string } | { kind: "close" };
 
+/** A voice-over recorded in the player, laid on the recording in pieces (see `voicePieces`). */
+interface VoiceOver {
+  id: number;
+  pieces: Piece[];
+}
+
+/** The music picked for the copy, and how loud: 0 to 1. */
+type MusicPick = Music & { volume: number };
+
+/** What Undo steps back through: the cuts, the voice-overs and the music. */
+interface Snapshot {
+  removed: Range[];
+  voices: VoiceOver[];
+  music: MusicPick | null;
+}
+
+/** Recording a voice-over: starting the microphone, talking over the playing video, or saving it. */
+type VoiceState = "idle" | "starting" | "recording" | "stopping";
+
 /** The edited copy just saved, and what it was made from, so the cut can still be adjusted. */
 interface Saved {
   original: string;
   cuts: Range[];
   /** The copy was saved without sound. */
   noSound: boolean;
+  voices: VoiceOver[];
+  music: MusicPick | null;
   copy: string;
   size: number | null;
   limitMb: number;
@@ -149,7 +224,16 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [removed, setRemoved] = useState<Range[]>([]);
-  const [history, setHistory] = useState<Range[][]>([]);
+  const [history, setHistory] = useState<Snapshot[]>([]);
+  const [voices, setVoices] = useState<VoiceOver[]>([]);
+  const [music, setMusic] = useState<MusicPick | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  /** The voice-over being recorded: its id, and the video time and clock time playback started at. */
+  const voiceRec = useRef<{ id: number; t0: number; playWall: number } | null>(null);
+  /** When the voice-over being recorded started, for the time shown on its button. */
+  const [voiceSince, setVoiceSince] = useState(0);
+  const voiceAudio = useRef(new Map<number, HTMLAudioElement>());
+  const musicAudio = useRef<HTMLAudioElement>(null);
   const [sel, setSel] = useState<Range | null>(null);
   /** The saved copy leaves the sound out; the preview is muted to match. */
   const [noSound, setNoSound] = useState(false);
@@ -182,6 +266,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   /** Cuts to put back on the next video opened: the original's, when going back to it. */
   const restoreCuts = useRef<Range[] | null>(null);
   const restoreNoSound = useRef(false);
+  const restoreSound = useRef<{ voices: VoiceOver[]; music: MusicPick | null } | null>(null);
   /** The first frame is decoded: the window can be shown without a blank flash. */
   const [frameReady, setFrameReady] = useState(false);
   useRevealWhen(frameReady || !!error || !path);
@@ -271,6 +356,9 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     restoreCuts.current = null;
     setNoSound(restoreNoSound.current);
     restoreNoSound.current = false;
+    setVoices(restoreSound.current?.voices ?? []);
+    setMusic(restoreSound.current?.music ?? null);
+    restoreSound.current = null;
     setHistory([]);
     setSel(null);
     setView({ zoom: 1, start: 0 });
@@ -306,8 +394,8 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   }, [path]);
 
   const kept = keptRanges(removed, duration);
-  /** Something to save: parts cut, or the sound left out. */
-  const edited = removed.length > 0 || noSound;
+  /** Something to save: parts cut, the sound left out, a voice-over or music added. */
+  const edited = removed.length > 0 || noSound || voices.length > 0 || music !== null;
   /** Seconds across the track at the current zoom. */
   const viewLen = duration / view.zoom;
   // The filmstrip: one frame per cell, each cell as wide as the recording's shape at the track's height.
@@ -381,6 +469,34 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     return () => el.removeEventListener("wheel", onWheel);
   }, [path]);
 
+  // The voice-overs and the music play along with the video, at their places, so the copy can be heard
+  // before it is saved. Not while a voice-over is recorded: the microphone would pick them up.
+  useEffect(() => {
+    const active = playing && voiceState === "idle";
+    for (const [id, audio] of voiceAudio.current) {
+      const voice = voices.find((v) => v.id === id);
+      const piece = active ? voice?.pieces.find((p) => time >= p.at && time < p.at + p.len) : undefined;
+      if (!piece) {
+        if (!audio.paused) audio.pause();
+        continue;
+      }
+      const want = piece.from + (time - piece.at);
+      if (audio.paused || Math.abs(audio.currentTime - want) > 0.3) audio.currentTime = want;
+      if (audio.paused) void audio.play().catch(() => undefined);
+    }
+    const m = musicAudio.current;
+    if (!m) return;
+    if (!active || !music) {
+      if (!m.paused) m.pause();
+      return;
+    }
+    const length = music.durationMs / 1000;
+    const want = length > 0 ? keptPosition(kept, time) % length : 0;
+    m.volume = music.volume;
+    if (m.paused || Math.abs(m.currentTime - want) > 0.3) m.currentTime = want;
+    if (m.paused) void m.play().catch(() => undefined);
+  });
+
   /** Zooms the track around the playhead, which keeps its place on screen. */
   const zoomBy = (factor: number) => setView((v) => zoomView(duration, v, v.zoom * factor, time));
   const keptLength = kept.reduce((sum, [a, b]) => sum + b - a, 0);
@@ -434,6 +550,8 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const seek = (t: number) => {
     const v = videoRef.current;
     if (!v || duration === 0) return;
+    // A jump would put the voice-over being recorded out of step with the picture: it ends here.
+    if (voiceRec.current) void stopVoice();
     v.currentTime = Math.min(duration, Math.max(0, t));
     setTime(v.currentTime);
   };
@@ -441,6 +559,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const toggle = () => {
     const v = videoRef.current;
     if (!v || duration === 0) return;
+    if (voiceRec.current) return void stopVoice();
     if (v.paused) {
       if (v.currentTime >= duration - 0.05) v.currentTime = kept[0]?.[0] ?? 0;
       const cut = removedAt(v.currentTime);
@@ -451,8 +570,9 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     }
   };
 
+  const snapshot = (): Snapshot => ({ removed, voices, music });
   const commit = (next: Range[]) => {
-    setHistory((h) => [...h, removed]);
+    setHistory((h) => [...h, snapshot()]);
     setRemoved(mergeRanges(next));
   };
 
@@ -487,8 +607,82 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     const prev = history[history.length - 1];
     if (!prev) return;
     setHistory((h) => h.slice(0, -1));
-    setRemoved(prev);
+    setRemoved(prev.removed);
+    setVoices(prev.voices);
+    setMusic(prev.music);
     setSel(null);
+  };
+
+  /** Records the microphone while the video plays from the playhead; Stop, Space or any seek ends it. */
+  const startVoice = async () => {
+    const v = videoRef.current;
+    if (!v || duration === 0 || voiceState !== "idle" || saving) return;
+    v.pause();
+    setVoiceState("starting");
+    let id: number;
+    try {
+      id = await api.startVoiceover();
+    } catch (e) {
+      setVoiceState("idle");
+      return fail("Recording a voice-over", () => void startVoice(), "Check the microphone in Settings > Recording.")(e);
+    }
+    if (v.currentTime >= duration - 0.05) v.currentTime = kept[0]?.[0] ?? 0;
+    const cut = removedAt(v.currentTime);
+    if (cut) v.currentTime = cut[1] >= duration - 0.01 ? (kept[0]?.[0] ?? 0) : cut[1];
+    try {
+      await v.play();
+    } catch {
+      // Playback refused: the microphone is closed again below, with nothing kept.
+    }
+    voiceRec.current = { id, t0: v.currentTime, playWall: Date.now() };
+    setVoiceSince(Date.now());
+    setVoiceState("recording");
+    if (v.paused) void stopVoice();
+  };
+
+  const stopVoice = async () => {
+    const r = voiceRec.current;
+    if (!r) return;
+    voiceRec.current = null;
+    videoRef.current?.pause();
+    setVoiceState("stopping");
+    try {
+      const clip = await api.stopVoiceover(r.id);
+      const pieces = voicePieces(kept, r.t0, (r.playWall - clip.startedMs) / 1000, clip.durationMs / 1000);
+      if (pieces.length === 0) {
+        showToast("Nothing was recorded: play a part of the recording and talk over it");
+      } else {
+        setHistory((h) => [...h, snapshot()]);
+        setVoices((vs) => [...vs, { id: r.id, pieces }]);
+        showToast("Voice-over added: it plays with the video, and goes into the edited copy");
+      }
+    } catch (e) {
+      fail("Saving the voice-over")(e);
+    } finally {
+      setVoiceState("idle");
+    }
+  };
+
+  const removeVoice = (id: number) => {
+    setHistory((h) => [...h, snapshot()]);
+    setVoices((vs) => vs.filter((v) => v.id !== id));
+    showToast("Voice-over removed · Ctrl+Z puts it back");
+  };
+
+  const addMusic = async () => {
+    try {
+      const picked = await api.pickMusic();
+      if (!picked) return;
+      setHistory((h) => [...h, snapshot()]);
+      setMusic({ ...picked, volume: music?.volume ?? 0.3 });
+    } catch (e) {
+      fail("Adding music", () => void addMusic())(e);
+    }
+  };
+
+  const removeMusic = () => {
+    setHistory((h) => [...h, snapshot()]);
+    setMusic(null);
   };
 
   const go = async (to: Leave) => {
@@ -500,22 +694,34 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   };
 
   const save = async () => {
-    if (!path || !edited || saving || duration === 0) return;
+    if (!path || !edited || saving || duration === 0 || voiceState !== "idle") return;
     const source = path;
     const cuts = removed;
     const silent = noSound;
+    const addedVoices = voices;
+    const addedMusic = music;
     setSaving(true);
     setProgress(0);
     setProblem(null);
     videoRef.current?.pause();
     try {
       const keep = kept.map(([a, b]) => [Math.round(a * 1000), Math.round(b * 1000)] as [number, number]);
-      const next = await api.cutVideo(source, keep, !silent);
+      const ms = (s: number) => Math.round(s * 1000);
+      const pieces = addedVoices.flatMap((v) =>
+        v.pieces.map((p) => ({ id: v.id, atMs: ms(p.at), fromMs: ms(p.from), lenMs: ms(p.len) })),
+      );
+      const next = await api.cutVideo(
+        source,
+        keep,
+        !silent,
+        pieces,
+        addedMusic && { id: addedMusic.id, volume: addedMusic.volume },
+      );
       showToast(`Saved ${fileName(next)}; the original is kept`);
       const then = afterSave.current;
       afterSave.current = null;
       if (then) return void go(then);
-      setSaved({ original: source, cuts, noSound: silent, copy: next, size: null, limitMb: 0 });
+      setSaved({ original: source, cuts, noSound: silent, voices: addedVoices, music: addedMusic, copy: next, size: null, limitMb: 0 });
       setPath(next);
       void Promise.all([api.listLibrary(), api.getSettings()])
         .then(([listing, settings]) => {
@@ -567,6 +773,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     if (!saved) return;
     restoreCuts.current = saved.cuts;
     restoreNoSound.current = saved.noSound;
+    restoreSound.current = { voices: saved.voices, music: saved.music };
     setSaved(null);
     setPath(saved.original);
   };
@@ -580,6 +787,14 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         return;
       }
       if (isTextEntry(e.target)) return;
+      // While a voice-over is recorded, the keys only stop it: an edit now would move what it was spoken to.
+      if (voiceState !== "idle") {
+        if (e.key === " " || e.key === "Escape") {
+          e.preventDefault();
+          void stopVoice();
+        }
+        return;
+      }
       if ((e.key === " " || e.key === "Enter") && isOnButton(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       const big = e.shiftKey ? 1 : STEP;
@@ -670,6 +885,16 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     }
   };
 
+  const unsavedParts = [
+    removed.length > 0 && `${removed.length} ${removed.length === 1 ? "cut is" : "cuts are"} marked`,
+    noSound && "the sound is set to be removed",
+    voices.length > 0 && `${voices.length} ${voices.length === 1 ? "voice-over is" : "voice-overs are"} added`,
+    music && "music is added",
+  ].filter((p): p is string => !!p);
+  const unsavedList =
+    unsavedParts.length > 1 ? `${unsavedParts.slice(0, -1).join(", ")} and ${unsavedParts[unsavedParts.length - 1]}` : (unsavedParts[0] ?? "");
+  const unsavedText = unsavedList.charAt(0).toUpperCase() + unsavedList.slice(1);
+
   /** On the ruler: the whole recording. */
   const pct = (t: number) => `${duration ? (t / duration) * 100 : 0}%`;
   /** On the track: the part in view. */
@@ -718,7 +943,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         </button>
         <button
           className="btn primary"
-          disabled={!edited || saving || duration === 0}
+          disabled={!edited || saving || duration === 0 || voiceState !== "idle"}
           onClick={() => void save()}
           title="Save the recording without the cut parts or the sound you left out, as a new file (Ctrl+S)"
         >
@@ -741,10 +966,13 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           onLoadedData={() => setFrameReady(true)}
           onTimeUpdate={onTime}
           onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onPause={() => {
+            setPlaying(false);
+            if (voiceRec.current) void stopVoice();
+          }}
           onError={() => setError("This recording cannot be played here. Use Show in folder to open it.")}
           onClick={toggle}
-          muted={noSound}
+          muted={noSound || voiceState !== "idle"}
           preload="auto"
         />
         {error && <div className="video-error">{error}</div>}
@@ -806,22 +1034,14 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           <button className="icon-btn" onClick={undo} disabled={history.length === 0} title="Undo (Ctrl+Z)">
             <Undo2 size={16} />
           </button>
-          {hasSound && (
-            <button
-              className="btn"
-              aria-pressed={noSound}
-              onClick={() => setNoSound((n) => !n)}
-              title={noSound ? "The saved copy will have no sound: click to keep it" : "Leave the sound out of the saved copy"}
-            >
-              {noSound ? <VolumeX size={14} /> : <Volume2 size={14} />} Remove sound
-            </button>
-          )}
           {edited ? (
             <span className="video-keep muted">
               {removed.length > 0
                 ? `Keeping ${stamp(keptLength)} of ${stamp(duration)} · ${removed.length} ${removed.length === 1 ? "cut" : "cuts"}`
                 : `Keeping all ${stamp(duration)}`}
               {noSound && " · no sound"}
+              {voices.length > 0 && ` · ${voices.length} ${voices.length === 1 ? "voice-over" : "voice-overs"}`}
+              {music && " · music"}
             </span>
           ) : saved?.copy === path ? (
             <>
@@ -840,6 +1060,78 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
               Drag on the timeline to select a part to cut · ←/→ steps a frame · I and O set the edges
             </span>
           )}
+        </div>
+
+        <div className="video-row video-sound">
+          <button
+            className={`btn${voiceState === "recording" ? " voice-live" : ""}`}
+            onClick={() => void (voiceState === "recording" ? stopVoice() : startVoice())}
+            disabled={!duration || saving || voiceState === "starting" || voiceState === "stopping"}
+            title={
+              voiceState === "recording"
+                ? "Stop the voice-over (Space)"
+                : "Play from the playhead and record the microphone: talk over the video to explain what happens"
+            }
+          >
+            {voiceState === "recording" ? (
+              <>
+                <span className="voice-dot" aria-hidden /> Stop voice-over {stamp((Date.now() - voiceSince) / 1000)}
+              </>
+            ) : (
+              <>
+                <Mic size={14} /> {voiceState === "starting" ? "Opening the microphone" : "Record voice-over"}
+              </>
+            )}
+          </button>
+          {music ? (
+            <span className="video-music" title={music.name}>
+              <Music2 size={14} aria-hidden />
+              <span className="video-music-name">{music.name}</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={music.volume}
+                onChange={(e) => setMusic((m) => m && { ...m, volume: Number(e.target.value) })}
+                aria-label="Music volume"
+                title={`Music volume: ${Math.round(music.volume * 100)}%`}
+              />
+              <button className="icon-btn" onClick={removeMusic} aria-label="Remove the music" title="Remove the music (Ctrl+Z puts it back)">
+                <X size={14} />
+              </button>
+            </span>
+          ) : (
+            <button
+              className="btn"
+              onClick={() => void addMusic()}
+              disabled={!duration || saving || voiceState !== "idle"}
+              title="Lay a music file over the edited copy: from its start, looped, fading out at the end"
+            >
+              <Music2 size={14} /> Add music
+            </button>
+          )}
+          {hasSound && (
+            <button
+              className="btn"
+              aria-pressed={noSound}
+              onClick={() => setNoSound((n) => !n)}
+              title={
+                noSound
+                  ? "The saved copy will not have the recording's own sound: click to keep it"
+                  : "Leave the recording's own sound out of the saved copy; voice-overs and music stay"
+              }
+            >
+              {noSound ? <VolumeX size={14} /> : <Volume2 size={14} />} Remove sound
+            </button>
+          )}
+          <span className="video-keep video-hint muted">
+            {voiceState === "recording"
+              ? "Talk over the video. Its own sound is muted, so the microphone does not pick it up"
+              : voices.length > 0
+                ? "Click a voice-over under the timeline to remove it"
+                : ""}
+          </span>
         </div>
 
         <div className="timeline-wrap" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)}>
@@ -889,6 +1181,40 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
             ))}
             <div className="playhead" style={{ left: pctV(time) }} />
           </div>
+          {(voices.length > 0 || voiceState === "recording") && (
+            <div className="timeline-lane" aria-label="Voice-overs">
+              {voices.flatMap((v) =>
+                v.pieces.map((p, i) => (
+                  <button
+                    key={`${v.id}-${i}`}
+                    className="timeline-voice"
+                    style={{ left: pctV(p.at), width: widthV(p.len) }}
+                    onClick={() => removeVoice(v.id)}
+                    aria-label={`Remove the voice-over at ${stamp(p.at)}`}
+                    title={`Voice-over ${stamp(p.at)} to ${stamp(p.at + p.len)}: click to remove it (Ctrl+Z puts it back)`}
+                  />
+                )),
+              )}
+              {voiceState === "recording" && voiceRec.current && (
+                <div
+                  className="timeline-voice live"
+                  style={{ left: pctV(voiceRec.current.t0), width: widthV(Math.max(0, time - voiceRec.current.t0)) }}
+                />
+              )}
+            </div>
+          )}
+          {voices.map((v) => (
+            <audio
+              key={v.id}
+              ref={(el) => {
+                if (el) voiceAudio.current.set(v.id, el);
+                else voiceAudio.current.delete(v.id);
+              }}
+              src={api.voiceUrl(v.id)}
+              preload="auto"
+            />
+          ))}
+          {music && <audio ref={musicAudio} src={api.musicUrl(music.id)} preload="auto" />}
         </div>
       </div>
 
@@ -897,13 +1223,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           <div className="video-dialog" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-text" ref={askRef}>
             <h2 id="leave-title">Save the changes as an edited copy?</h2>
             <p id="leave-text">
-              {[
-                removed.length > 0 && `${removed.length} ${removed.length === 1 ? "cut is" : "cuts are"} marked`,
-                noSound && `${removed.length > 0 ? "the" : "The"} sound is set to be removed`,
-              ]
-                .filter(Boolean)
-                .join(" and ")}
-              , not saved yet. The original recording stays as it is either way.
+              {unsavedText}, not saved yet. The original recording stays as it is either way.
             </p>
             <div className="video-dialog-foot">
               <button className="btn" onClick={() => answer("stay")} title="Esc">

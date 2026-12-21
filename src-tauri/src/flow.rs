@@ -58,6 +58,12 @@ pub struct ActiveRecording {
     clicks: Option<crate::clicks::ClickWatch>,
 }
 
+impl ActiveRecording {
+    pub fn paused(&self) -> bool {
+        self.recording.paused()
+    }
+}
+
 /// Written next to a recording in progress, so a recording cut short by a crash can be saved later.
 #[derive(Debug, Clone, serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -543,6 +549,7 @@ fn start_recording(
         clicks: s.record_show_clicks.then(|| crate::clicks::watch(app.clone(), region.even(), scale, recording_paused)),
     };
     *lock(&state.recording) = Some(active);
+    refresh_hotkeys(app);
     if let Err(e) = windows::open_recorder(app, region.even(), screen, scale, s.record_show_clicks) {
         eprintln!("mscreen: could not show the recording bar: {e}");
     }
@@ -602,6 +609,12 @@ pub fn recording_status(app: &AppHandle) -> RecordingStatus {
     }
 }
 
+/// Registers the hotkeys again, on the main thread: the pause hotkey is held only while recording.
+fn refresh_hotkeys(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || crate::hotkeys::apply(&handle));
+}
+
 /// Paused, or no recording at all: no click is shown then.
 fn recording_paused(app: &AppHandle) -> bool {
     lock(&app.state::<AppState>().recording).as_ref().is_none_or(|a| a.recording.paused())
@@ -625,6 +638,7 @@ fn end_recording_ui(app: &AppHandle) -> Option<ActiveRecording> {
         });
         tray::set_recording(app, false);
         let _ = app.emit("recording-changed", false);
+        refresh_hotkeys(app);
     }
     active
 }

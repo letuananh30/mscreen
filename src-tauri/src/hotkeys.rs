@@ -13,6 +13,7 @@ pub struct Registered {
     pub fullscreen: Option<Shortcut>,
     pub record: Option<Shortcut>,
     pub record_fullscreen: Option<Shortcut>,
+    pub pause: Option<Shortcut>,
 }
 
 /// Why a hotkey is not active, per action; shown in the library and in Settings.
@@ -24,6 +25,7 @@ pub struct HotkeyStatus {
     pub fullscreen: Option<String>,
     pub record: Option<String>,
     pub record_fullscreen: Option<String>,
+    pub pause: Option<String>,
 }
 
 fn parse(text: &str) -> Result<Shortcut, String> {
@@ -91,6 +93,17 @@ pub fn apply(app: &AppHandle) {
             Err(e) => status.record_fullscreen = Some(e),
         }
     }
+    // Pause is held only while recording: the rest of the time the key is left to other apps.
+    let pause = &settings.hotkey_pause;
+    let others = [&settings.hotkey_region, &settings.hotkey_fullscreen, record, copy, record_screen];
+    if others.iter().any(|h| pause.eq_ignore_ascii_case(h)) {
+        status.pause = Some("The Pause recording hotkey is the same as another hotkey".into());
+    } else if lock(&state.recording).is_some() {
+        match parse(pause).and_then(|s| gs.register(s).map(|()| s).map_err(|e| failed(pause, "The Pause recording", e))) {
+            Ok(s) => registered.pause = Some(s),
+            Err(e) => status.pause = Some(e),
+        }
+    }
     let keys: Vec<(Shortcut, Mode)> = print.iter().map(|(s, mode, ..)| (*s, *mode)).collect();
     if !snip_key::take_print_screen(app, &keys) {
         // No hook: register them as hotkeys, which work while Windows leaves PrtScn alone.
@@ -123,8 +136,17 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state() != ShortcutState::Pressed {
         return;
     }
+    let state = app.state::<AppState>();
+    if lock(&state.hotkeys).pause.as_ref() == Some(shortcut) {
+        let paused = lock(&state.recording).as_ref().is_some_and(|a| a.paused());
+        if paused {
+            flow::resume_recording(app);
+        } else {
+            flow::pause_recording(app);
+        }
+        return;
+    }
     let mode = {
-        let state = app.state::<AppState>();
         let reg = lock(&state.hotkeys);
         if reg.region.as_ref() == Some(shortcut) {
             Mode::Region

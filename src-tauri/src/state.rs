@@ -59,6 +59,8 @@ pub struct AppState {
     /// A scrolling capture is under way, and whether the user asked it to stop (keeping what it has).
     pub scrolling: AtomicBool,
     pub scroll_stop: AtomicBool,
+    /// Voice-overs and music picked in the player, for its edited copies.
+    pub sounds: Mutex<crate::soundtrack::Sounds>,
 }
 
 impl AppState {
@@ -97,6 +99,7 @@ impl AppState {
             overlay_page_ready: AtomicBool::new(false),
             scrolling: AtomicBool::new(false),
             scroll_stop: AtomicBool::new(false),
+            sounds: Mutex::new(crate::soundtrack::Sounds::default()),
         }
     }
 

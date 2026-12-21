@@ -31,9 +31,17 @@ export function RecorderBar() {
     const t = window.setInterval(() => setNow(Date.now()), 250);
     // The size grows as FFmpeg writes; once a second is fresh enough to act on.
     const s = window.setInterval(() => void api.recordingStatus().then(setStatus), 1000);
+    // Paused or resumed by its hotkey: the bar shows it at once, not at the next second.
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void api
+      .on<boolean>("recording-paused", () => void api.recordingStatus().then(setStatus))
+      .then((u) => (gone ? u() : (unlisten = u)));
     return () => {
       window.clearInterval(t);
       window.clearInterval(s);
+      gone = true;
+      unlisten?.();
     };
   }, []);
 

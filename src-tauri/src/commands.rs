@@ -11,6 +11,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::combine;
+use crate::soundtrack::{self, Music, MusicChoice, VoiceClip, VoicePiece};
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
 use crate::flow::{self, Mode, Origin, OverlayResult, RecordingStatus};
 use crate::hotkeys::{self, HotkeyStatus};
@@ -236,7 +237,8 @@ pub fn save_settings(
         || next.hotkey_fullscreen != prev.hotkey_fullscreen
         || next.hotkey_record != prev.hotkey_record
         || next.hotkey_region_copy != prev.hotkey_region_copy
-        || next.hotkey_record_fullscreen != prev.hotkey_record_fullscreen;
+        || next.hotkey_record_fullscreen != prev.hotkey_record_fullscreen
+        || next.hotkey_pause != prev.hotkey_pause;
     let saved = commit_settings(&app, &state, next)?;
     if hotkeys_changed {
         hotkeys::apply(&app);
@@ -476,11 +478,30 @@ pub fn cut_video(
     path: String,
     keep: Vec<(u64, u64)>,
     sound: Option<bool>,
+    voices: Option<Vec<VoicePiece>>,
+    music: Option<MusicChoice>,
 ) -> CmdResult<String> {
     let video = checked(&state, &path)?;
     if !library::is_video(&video) {
         return Err("Only recordings can be cut".into());
     }
+    // The page names the voice-overs and the music by id; only files registered here are mixed in.
+    let added = {
+        let sounds = lock(&state.sounds);
+        let voices = voices
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| sounds.voice(p.id).map(|f| (f.to_path_buf(), p)).ok_or("A voice-over is no longer there; record it again"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let music = match music {
+            Some(m) => Some((
+                sounds.music(m.id).ok_or("The music file is no longer there; add it again")?.to_path_buf(),
+                m.volume.clamp(0.0, 2.0),
+            )),
+            None => None,
+        };
+        convert::AddedSound { voices, music }
+    };
     let ffmpeg = convert::locate_ffmpeg()?;
     let n = state.next_session.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let tmp = std::env::temp_dir().join(format!("mscreen-trim-{}-{n}.mp4", std::process::id()));
@@ -492,7 +513,7 @@ pub fn cut_video(
             let _ = app.emit("cut-progress", percent);
         }
     };
-    convert::keep_segments(&ffmpeg, &video, &keep, sound.unwrap_or(true), &tmp, &on_share, &cancel)?;
+    convert::keep_segments(&ffmpeg, &video, &keep, sound.unwrap_or(true), &added, &tmp, &on_share, &cancel)?;
     let kept: u64 = convert::normalize_segments(&keep).iter().map(|(a, b)| b - a).sum();
     let duration = convert::probe_duration_ms(&ffmpeg, &tmp).unwrap_or(kept);
     let saved = library::add_video_variant(&video, &tmp, "edit", duration);
@@ -500,6 +521,43 @@ pub fn cut_video(
     let saved = saved?;
     changed(&app);
     Ok(saved.to_string_lossy().to_string())
+}
+
+/// Starts recording a voice-over from the microphone chosen in Settings; returns its id once listening.
+#[tauri::command(async)]
+pub fn start_voiceover(state: State<'_, AppState>) -> CmdResult<u64> {
+    let microphone = state.settings().microphone_name;
+    lock(&state.sounds).start_voice(microphone)
+}
+
+/// Stops the voice-over `id` and keeps it for the player to play and mix in.
+#[tauri::command(async)]
+pub fn stop_voiceover(state: State<'_, AppState>, id: u64) -> CmdResult<VoiceClip> {
+    let recorder = lock(&state.sounds).take_recording(id).ok_or("This voice-over is not being recorded")?;
+    let (wav, clip) = soundtrack::finish_voice(&convert::locate_ffmpeg()?, id, recorder)?;
+    lock(&state.sounds).add_voice(id, wav);
+    Ok(clip)
+}
+
+/// Asks for a music file; None when the user closed the dialog.
+#[tauri::command(async)]
+pub fn pick_music(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<Music>> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Add music to the recording")
+        .add_filter("Music", &["mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "wma"])
+        .blocking_pick_file();
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let ffmpeg = convert::locate_ffmpeg()?;
+    if !convert::has_audio(&ffmpeg, &path) {
+        return Err(format!("{} has no sound mscreen can read", path.display()));
+    }
+    let duration_ms = convert::probe_duration_ms(&ffmpeg, &path)?;
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let id = lock(&state.sounds).add_music(path);
+    Ok(Some(Music { id, name, duration_ms }))
 }
 
 /// Whether a recording has sound, so the player offers to leave it out of the saved copy.

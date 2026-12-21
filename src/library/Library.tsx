@@ -878,7 +878,7 @@ export function Library() {
   const closeTicketMenu = useCallback(() => setTicketMenu(null), []);
   const confirmCount = tickets.find((t) => t.name === confirmTicket)?.count ?? 0;
 
-  const hotkeyErrors = [hotkeys?.region, hotkeys?.regionCopy, hotkeys?.fullscreen, hotkeys?.record, hotkeys?.recordFullscreen].filter(Boolean) as string[];
+  const hotkeyErrors = [hotkeys?.region, hotkeys?.regionCopy, hotkeys?.fullscreen, hotkeys?.record, hotkeys?.recordFullscreen, hotkeys?.pause].filter(Boolean) as string[];
   const scopeTitle =
     scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
   /** The scope comes first, so a narrow field still says where it looks. */
