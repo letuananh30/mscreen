@@ -164,3 +164,74 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     };
     flow::begin_capture(app, mode, Origin::Hotkey);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::snip_key::is_print_screen;
+
+    #[test]
+    fn hk_1_every_default_hotkey_is_accepted() {
+        for text in ["PrintScreen", "Ctrl+PrintScreen", "Shift+PrintScreen", "Ctrl+Shift+PrintScreen"] {
+            assert!(parse(text).is_ok(), "{text} should parse: {:?}", parse(text));
+        }
+    }
+
+    #[test]
+    fn hk_2_every_combination_the_settings_ui_can_produce_is_accepted() {
+        for text in [
+            "Ctrl+Alt+KeyA",
+            "Ctrl+Shift+F9",
+            "F12",
+            "F1",
+            "F24",
+            "Alt+Digit1",
+            "Ctrl+Space",
+            "Ctrl+Alt+Shift+Super+KeyZ",
+        ] {
+            assert!(parse(text).is_ok(), "{text} should parse: {:?}", parse(text));
+        }
+    }
+
+    #[test]
+    fn hk_3_text_that_is_not_a_key_combination_is_rejected() {
+        for text in ["", "garbage", "nonsense words", "Ctrl", "Ctrl+Shift", "A+B"] {
+            assert!(parse(text).is_err(), "{text:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn hk_4_the_error_quotes_the_text_and_says_it_is_not_a_valid_key_combination() {
+        let err = parse("nonsense").unwrap_err();
+        assert!(err.contains("“nonsense” is not a valid key combination"), "{err}");
+        let err = parse("A+B").unwrap_err();
+        assert!(err.contains("“A+B” is not a valid key combination"), "{err}");
+    }
+
+    #[test]
+    fn hk_5_modifier_order_does_not_matter_and_parsing_is_repeatable() {
+        assert_eq!(parse("Ctrl+Shift+PrintScreen").unwrap(), parse("Shift+Ctrl+PrintScreen").unwrap());
+        assert_eq!(parse("Ctrl+Alt+Shift+KeyA").unwrap(), parse("Shift+Alt+Ctrl+KeyA").unwrap());
+        assert_eq!(parse("Ctrl+Shift+PrintScreen").unwrap(), parse("Ctrl+Shift+PrintScreen").unwrap());
+        // A chord is its set of modifiers plus one key: changing either makes another shortcut.
+        assert_ne!(parse("Ctrl+KeyA").unwrap(), parse("Ctrl+KeyB").unwrap());
+        assert_ne!(parse("Ctrl+KeyA").unwrap(), parse("Alt+KeyA").unwrap());
+    }
+
+    #[test]
+    fn hk_6_letter_case_does_not_change_the_meaning() {
+        assert_eq!(parse("ctrl+printscreen").unwrap(), parse("Ctrl+PrintScreen").unwrap());
+        assert_eq!(parse("CTRL+SHIFT+F9").unwrap(), parse("Ctrl+Shift+F9").unwrap());
+        assert_eq!(parse("ctrl+shift+printscreen").unwrap(), parse("Ctrl+Shift+PrintScreen").unwrap());
+    }
+
+    #[test]
+    fn hk_7_print_screen_is_recognised_with_any_modifiers_and_other_keys_are_not() {
+        for text in ["PrintScreen", "Ctrl+PrintScreen", "Shift+PrintScreen", "Ctrl+Shift+PrintScreen", "Ctrl+Alt+Shift+PrintScreen"] {
+            assert!(is_print_screen(&parse(text).unwrap()), "{text} is PrintScreen");
+        }
+        for text in ["F9", "Ctrl+F9", "Ctrl+KeyA", "Ctrl+Shift+Space"] {
+            assert!(!is_print_screen(&parse(text).unwrap()), "{text} is not PrintScreen");
+        }
+    }
+}

@@ -35,9 +35,12 @@ const max = (xs: number[]) => Math.max(0, ...xs);
 /** Offset that centres `inner` in `outer`, in whole pixels. */
 const centre = (outer: number, inner: number) => Math.floor((outer - inner) / 2);
 
-/** Whole-pixel lengths for `parts` that add up to exactly `total`; the last one takes the rounding. */
+/**
+ * Whole-pixel lengths for `parts` that add up to exactly `total`; the last one takes the rounding.
+ * Rounding down before the last keeps every part at least its whole-pixel floor, so none shrinks.
+ */
 function splitExact(parts: number[], total: number): number[] {
-  const out = parts.map((p) => Math.round(p));
+  const out = parts.map((p) => Math.floor(p));
   out[out.length - 1] = total - sum(out.slice(0, -1));
   return out;
 }
@@ -134,7 +137,8 @@ function composeFit(sizes: Size[], layout: CombineLayout, gap: number): Composit
         const h = max(r.map((s) => s.height));
         return { h, widths: r.map((s) => (s.width * h) / s.height) };
       });
-      const inner = Math.round(max(natural.map((r) => sum(r.widths) + gap * (r.widths.length - 1))));
+      // Rounded up, so the widest row is never squeezed by a fraction of a pixel.
+      const inner = Math.ceil(max(natural.map((r) => sum(r.widths) + gap * (r.widths.length - 1))));
       const placed: Placed[] = [];
       let y = gap;
       for (const r of natural) {
@@ -156,7 +160,8 @@ function composeFit(sizes: Size[], layout: CombineLayout, gap: number): Composit
       const colW = max(rest.map((s) => s.width));
       const heights = rest.map((s) => (s.height * colW) / s.width);
       const gaps = gap * Math.max(0, rest.length - 1);
-      const h = Math.round(Math.max(first.height, sum(heights) + gaps));
+      // Rounded up, so the column is never squeezed by a fraction of a pixel.
+      const h = Math.ceil(Math.max(first.height, sum(heights) + gaps));
       const k = (h - gaps) / sum(heights);
       const firstW = Math.round((first.width * h) / first.height);
       const placed: Placed[] = [{ x: gap, y: gap, width: firstW, height: h }];

@@ -41,7 +41,7 @@ describe("sanitizeStyle, for any stored value", () => {
     );
   });
 
-  it("keeps a style that is already valid exactly as it is", () => {
+  it("changes nothing more when a cleaned style is cleaned again", () => {
     fc.assert(
       fc.property(stored, (v) => {
         const s = sanitizeStyle(v);

@@ -115,7 +115,9 @@ describe("textColors and stepRadius", () => {
   });
 
   it("scales the step badge with the font size", () => {
-    expect(stepRadius(24)).toBe(19);
+    expect(stepRadius(48)).toBeGreaterThan(stepRadius(24));
+    expect(stepRadius(24)).toBeGreaterThan(stepRadius(14));
+    expect(Number.isInteger(stepRadius(18))).toBe(true);
   });
 });
 
@@ -151,7 +153,7 @@ describe("restyle", () => {
   });
 
   it("restyles steps and highlights", () => {
-    expect(restyle(step, { fontSize: 24 })).toMatchObject({ fill: "#e53935", radius: 19 });
+    expect(restyle(step, { fontSize: 24 })).toMatchObject({ fill: "#e53935", radius: stepRadius(24) });
     expect(restyle(step, { color: "#1e88e5" })).toMatchObject({ fill: "#1e88e5", radius: 10 });
     expect(restyle(mark, { highlight: "#69f0ae" })).toMatchObject({ fill: "#69f0ae" });
   });

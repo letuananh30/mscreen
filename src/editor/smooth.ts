@@ -79,10 +79,13 @@ function lerp(a: Pt, b: Pt, ta: number, tb: number, t: number): Pt {
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
 }
 
+const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
+
 /**
  * Densifies the stroke along a centripetal Catmull-Rom spline, roughly every `spacing` px.
  * A curve rather than straight joins: a fast stroke arrives as few, far-apart samples, and joining them
- * straight would leave a polygon. The centripetal form never loops or overshoots between samples.
+ * straight would leave a polygon. The centripetal form never loops, and each stretch is kept between the two
+ * samples it joins, so the curve never overshoots them.
  */
 export function splineResample(points: number[], spacing: number): number[] {
   const pts: Pt[] = [];
@@ -115,7 +118,8 @@ export function splineResample(points: number[], spacing: number): number[] {
       const b1 = lerp(a1, a2, t0, t2, t);
       const b2 = lerp(a2, a3, t1, t3, t);
       const c = lerp(b1, b2, t1, t2, t);
-      out.push(c.x, c.y);
+      // The centripetal form avoids loops but can still bulge past a sample where the stroke levels off.
+      out.push(clamp(c.x, p1.x, p2.x), clamp(c.y, p1.y, p2.y));
     }
   }
   return out;
