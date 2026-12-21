@@ -66,6 +66,8 @@
   gap: 8px;
   padding: 12px;
   overflow-y: auto;
+  /* A tile wrapping to another row slides in from beyond the edge: that must not open a horizontal scroll. */
+  overflow-x: hidden;
   /* Room for the scrollbar is kept, so the tiles do not change size when it appears. */
   scrollbar-gutter: stable;
 }

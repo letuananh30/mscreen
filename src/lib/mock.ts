@@ -193,6 +193,7 @@ export function createMockApi(): Api {
   /** Edited copies saved without sound. */
   const silentVideos = new Set<string>();
   let mockVoiceId = 0;
+  let mockQuickSeq = 1;
   const mockVoiceStarts = new Map<number, number>();
 
   const emit = (event: AppEvent, payload?: unknown) =>
@@ -593,7 +594,15 @@ export function createMockApi(): Api {
       console.info("[mock] drag out:", paths);
       setTimeout(() => emit("drag-ended"), 300);
     },
-    quickState: async () => ({ seq: 1, path: null, saving: false, copied: false, waiting: false, autoHide: false, shown: true }),
+    quickState: async () => {
+      // In the browser, `mockQuickCapture()` in the console makes a capture with the quick panel on screen.
+      (window as unknown as { mockQuickCapture: () => void }).mockQuickCapture = () => {
+        const path = add(settings.activeTicket, drawSample(entries.size + 3, 1280, 720), 1280, 720, newDoc("region", null), new Date());
+        emit("library-changed");
+        emit("quick-changed", { seq: ++mockQuickSeq, path, saving: false, copied: false, waiting: false, autoHide: false, shown: true });
+      };
+      return { seq: mockQuickSeq, path: null, saving: false, copied: false, waiting: false, autoHide: false, shown: true };
+    },
     async quickReady() {},
     async hideQuick() {
       console.info("[mock] hide the quick panel");
