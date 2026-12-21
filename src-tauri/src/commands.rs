@@ -235,7 +235,8 @@ pub fn save_settings(
     let hotkeys_changed = next.hotkey_region != prev.hotkey_region
         || next.hotkey_fullscreen != prev.hotkey_fullscreen
         || next.hotkey_record != prev.hotkey_record
-        || next.hotkey_region_copy != prev.hotkey_region_copy;
+        || next.hotkey_region_copy != prev.hotkey_region_copy
+        || next.hotkey_record_fullscreen != prev.hotkey_record_fullscreen;
     let saved = commit_settings(&app, &state, next)?;
     if hotkeys_changed {
         hotkeys::apply(&app);
@@ -426,6 +427,17 @@ pub fn resume_recording(app: AppHandle) {
     flow::resume_recording(&app);
 }
 
+/// `source` is "microphone" or "system".
+#[tauri::command(async)]
+pub fn set_recording_source(app: AppHandle, source: String, on: bool) -> CmdResult<()> {
+    let source = match source.as_str() {
+        "microphone" => crate::audio::Source::Microphone,
+        "system" => crate::audio::Source::System,
+        other => return Err(format!("Unknown sound source “{other}”")),
+    };
+    flow::set_recording_source(&app, source, on)
+}
+
 /// Where a recording was paused: (where in the video, how long), in ms, from its description tag.
 #[tauri::command(async)]
 pub fn video_pauses(state: State<'_, AppState>, path: String) -> CmdResult<Vec<(u64, u64)>> {
@@ -455,9 +467,16 @@ pub fn list_microphones() -> Vec<String> {
 }
 
 /// Saves the kept parts of a recording, joined, as a new video next to it; the original is kept.
-/// `keep` holds [start, end) pairs in milliseconds. "cut-progress" carries the whole percent done.
+/// `keep` holds [start, end) pairs in milliseconds; `sound` false leaves the sound out of the copy.
+/// "cut-progress" carries the whole percent done.
 #[tauri::command(async)]
-pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep: Vec<(u64, u64)>) -> CmdResult<String> {
+pub fn cut_video(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    keep: Vec<(u64, u64)>,
+    sound: Option<bool>,
+) -> CmdResult<String> {
     let video = checked(&state, &path)?;
     if !library::is_video(&video) {
         return Err("Only recordings can be cut".into());
@@ -473,7 +492,7 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
             let _ = app.emit("cut-progress", percent);
         }
     };
-    convert::keep_segments(&ffmpeg, &video, &keep, &tmp, &on_share, &cancel)?;
+    convert::keep_segments(&ffmpeg, &video, &keep, sound.unwrap_or(true), &tmp, &on_share, &cancel)?;
     let kept: u64 = convert::normalize_segments(&keep).iter().map(|(a, b)| b - a).sum();
     let duration = convert::probe_duration_ms(&ffmpeg, &tmp).unwrap_or(kept);
     let saved = library::add_video_variant(&video, &tmp, "edit", duration);
@@ -481,6 +500,13 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
     let saved = saved?;
     changed(&app);
     Ok(saved.to_string_lossy().to_string())
+}
+
+/// Whether a recording has sound, so the player offers to leave it out of the saved copy.
+#[tauri::command(async)]
+pub fn video_has_sound(state: State<'_, AppState>, path: String) -> CmdResult<bool> {
+    let video = checked(&state, &path)?;
+    Ok(convert::has_audio(&convert::locate_ffmpeg()?, &video))
 }
 
 /// What the overlay draws, read by its page when it loads; later changes come as `overlay-session` events.

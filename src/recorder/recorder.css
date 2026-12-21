@@ -73,17 +73,32 @@
   font-weight: 600;
 }
 
-/* On is a filled chip in the accent colour, off a slashed icon: told apart without colour too. */
+/* On is a filled chip in the accent colour, off a slashed icon: told apart without colour too.
+   A button that turns the source on or off; hover draws an inner ring rather than a fill, so an on
+   chip keeps its colour under the pointer and never looks off. */
 .rec-src {
   display: inline-flex;
   flex: none;
   padding: 3px;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
   color: var(--muted);
+  font: inherit;
 }
 .rec-src.on {
   background: var(--accent-weak);
   color: var(--accent);
+}
+.rec-src:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.rec-src:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.rec-bar .rec-src:disabled {
+  cursor: default;
 }
 .rec-ticket {
   max-width: 120px;

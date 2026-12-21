@@ -11,6 +11,7 @@ const PRESETS = [
   "Ctrl+PrintScreen",
   "Shift+PrintScreen",
   "Ctrl+Shift+PrintScreen",
+  "Ctrl+Alt+PrintScreen",
   "Ctrl+Shift+KeyA",
   "Ctrl+Shift+KeyS",
   "Ctrl+Alt+KeyA",
@@ -153,6 +154,7 @@ const HOTKEYS = [
   { key: "hotkeyRegionCopy", status: "regionCopy", label: "Capture area to clipboard" },
   { key: "hotkeyFullscreen", status: "fullscreen", label: "Capture screen" },
   { key: "hotkeyRecord", status: "record", label: "Record area" },
+  { key: "hotkeyRecordFullscreen", status: "recordFullscreen", label: "Record screen" },
 ] as const;
 
 /** Another action that has the same key in the draft; the backend refuses it too, but only after Save. */
@@ -180,7 +182,7 @@ interface Props {
   onSaved(s: Settings, status: HotkeyStatus): void;
 }
 
-const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record);
+const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record || st?.recordFullscreen);
 
 export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus = null, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState(settings);
@@ -390,7 +392,15 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                       checked={draft.copyAfterCapture}
                       onChange={(e) => set("copyAfterCapture", e.target.checked)}
                     />
-                    Copy it to the clipboard
+                    Copy a screenshot to the clipboard
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.copyRecordingAfterSave}
+                      onChange={(e) => set("copyRecordingAfterSave", e.target.checked)}
+                    />
+                    Copy a recording to the clipboard once it is saved
                   </label>
                   <p className="hint">A recording goes on it as the file: paste it into a chat, a folder or an upload box.</p>
                 </section>

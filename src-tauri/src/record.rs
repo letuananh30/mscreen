@@ -54,6 +54,10 @@ pub struct Segment {
     log: Arc<Mutex<Vec<String>>>,
     microphone: Option<audio::Recorder>,
     system: Option<audio::Recorder>,
+    /// Where the segment's sound files start: a source turned on later is lined up from here.
+    origin: (Instant, SystemTime),
+    work: PathBuf,
+    index: usize,
 }
 
 /// A segment once FFmpeg and the audio have finished it.
@@ -128,13 +132,23 @@ fn tail(log: &Arc<Mutex<Vec<String>>>) -> String {
     lines.iter().rev().find(|l| !l.trim().is_empty()).cloned().unwrap_or_default()
 }
 
-fn start_audio(source: audio::Source, name: Option<String>, path: PathBuf, warnings: &mut Vec<String>) -> Option<audio::Recorder> {
-    let what = match source {
+fn source_name(source: audio::Source) -> &'static str {
+    match source {
         audio::Source::Microphone => "The microphone",
         audio::Source::System => "Computer sound",
-    };
-    audio::Recorder::start(source, name, &path)
-        .map_err(|e| warnings.push(format!("{what} is not being recorded: {e}")))
+    }
+}
+
+fn audio_name(source: audio::Source) -> &'static str {
+    match source {
+        audio::Source::Microphone => "microphone",
+        audio::Source::System => "system",
+    }
+}
+
+fn start_audio(source: audio::Source, name: Option<String>, path: PathBuf, warnings: &mut Vec<String>) -> Option<audio::Recorder> {
+    audio::Recorder::start(source, name, &path, None)
+        .map_err(|e| warnings.push(format!("{} is not being recorded: {e}", source_name(source))))
         .ok()
 }
 
@@ -274,6 +288,7 @@ impl Segment {
     /// Starts the audio first, so it surely covers the first video frame, then FFmpeg with `grabber`;
     /// returns once the first frame has been grabbed, or with FFmpeg's reason for failing.
     fn start(ffmpeg: &Path, options: &Options, grabber: Grabber, work: &Path, index: usize, warnings: &mut Vec<String>) -> Result<Self> {
+        let origin = (Instant::now(), SystemTime::now());
         let system = options
             .system_audio
             .then(|| start_audio(audio::Source::System, None, audio_file(work, "system", index), warnings))
@@ -289,7 +304,18 @@ impl Segment {
         let fps = options.fps.clamp(1, 60);
         let video = segment_video(work, index);
         match spawn_grabber(ffmpeg, &grab_args(grabber, r, fps), fps, &video) {
-            Ok((child, stdin, log, video_start)) => Ok(Self { child, stdin, video, video_start, log, microphone, system }),
+            Ok((child, stdin, log, video_start)) => Ok(Self {
+                child,
+                stdin,
+                video,
+                video_start,
+                log,
+                microphone,
+                system,
+                origin,
+                work: work.to_path_buf(),
+                index,
+            }),
             Err(e) => {
                 for recorder in [system, microphone].into_iter().flatten() {
                     let _ = recorder.stop();
@@ -301,6 +327,26 @@ impl Segment {
 
     fn video_bytes(&self) -> u64 {
         fs::metadata(&self.video).map_or(0, |m| m.len())
+    }
+
+    /// Turns a sound source on or off in this segment. Off closes the device and the file goes on silent;
+    /// a source first turned on now gets a file of its own that starts with silence, so it lines up.
+    fn set_source(&mut self, source: audio::Source, on: bool, mic_name: Option<String>) -> Result<()> {
+        let slot = match source {
+            audio::Source::Microphone => &mut self.microphone,
+            audio::Source::System => &mut self.system,
+        };
+        match slot {
+            Some(recorder) => recorder.listen(on),
+            None if on => {
+                let path = audio_file(&self.work, audio_name(source), self.index);
+                let name = if source == audio::Source::Microphone { mic_name } else { None };
+                *slot = Some(audio::Recorder::start(source, name, &path, Some(self.origin))?);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+        .map_err(|e| format!("{} could not be turned {}: {e}", source_name(source), if on { "on" } else { "off" }))
     }
 
     /// Asks FFmpeg to finish the file (like pressing q), then stops the audio. Takes up to a second or so:
@@ -425,6 +471,19 @@ impl Recording {
             Ok(d) => self.done.push(d),
             Err(e) => self.warnings.push(format!("A part of the recording was lost: {e}")),
         }
+    }
+
+    /// Turns a sound source on or off from now on, and for the segments after a pause. While paused only
+    /// the choice is kept: the device opens when the recording resumes. Opening a device takes a moment.
+    pub fn set_source(&mut self, source: audio::Source, on: bool) -> Result<()> {
+        if let Some(segment) = self.current.as_mut() {
+            segment.set_source(source, on, self.options.microphone_name.clone())?;
+        }
+        match source {
+            audio::Source::Microphone => self.options.microphone = on,
+            audio::Source::System => self.options.system_audio = on,
+        }
+        Ok(())
     }
 
     /// What `resume` needs; None when not paused.

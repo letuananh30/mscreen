@@ -24,7 +24,7 @@ const MENU_FRAME = 10;
 
 /**
  * The quick panel: a window in the corner of the screen with the latest captures in a grid, oldest first and
- * the newest appended last, scrolled into view,
+ * the newest always in the bottom-right corner, scrolled into view,
  * to drag into a chat or a ticket without opening the library. After a capture it hides itself once its
  * seconds have run out, unless the user reaches for it first: the mouse over it or a drag stops the count,
  * and the panel then stays until closed or the next capture.
@@ -319,10 +319,14 @@ export function QuickPanel() {
   const shown = items.slice(0, count);
   if (!onScreen.current) oldest.current = shown[shown.length - 1]?.path ?? null;
   /**
-   * Oldest first: a new capture is appended in the next free cell, and nothing already there moves. Keeping
-   * the newest always in the bottom-right corner would move every tile a cell at each capture.
+   * Oldest first, the newest always in the bottom-right corner: the first row starts a cell or two in, so
+   * the last tile lands in the last column. A new capture moves every tile a cell; the FLIP below glides them.
    */
   const ordered = [...shown].reverse();
+  const cells = ordered.length + (saving ? 1 : 0);
+  const lead = (COLUMNS - (cells % COLUMNS)) % COLUMNS;
+  /** The first tile of the grid starts `lead` cells in; the rest follow it in order. */
+  const firstCell = lead > 0 ? { gridColumnStart: lead + 1 } : undefined;
   useLayoutEffect(() => {
     const g = grid.current;
     if (!g || (!toNewest.current && !saving) || (items.length === 0 && !saving)) return;
@@ -332,19 +336,18 @@ export function QuickPanel() {
     toNewest.current = false;
   }, [items, saving]);
 
-  // A new capture fades in where it is appended. When tiles do move (one deleted before them), each glides
-  // from where it was (FLIP) rather than jumping. Out of sight (`onScreen` false) nothing is animated.
+  // A new capture fades in at the bottom-right corner and every other tile glides a cell from where it was
+  // (FLIP) rather than jumping. Out of sight (`onScreen` false) nothing is animated.
   const tileSpots = useRef<{ width: number; spots: Map<string, [number, number]> } | null>(null);
   useLayoutEffect(() => {
     const g = grid.current;
     if (!g) return;
-    const origin = g.getBoundingClientRect();
     const spots = new Map<string, [number, number]>();
     const tiles = [...g.querySelectorAll<HTMLElement>(".quick-tile[data-path]")];
     for (const el of tiles) {
-      const r = el.getBoundingClientRect();
-      // In the grid's content: scrolling moves nothing.
-      spots.set(el.dataset.path!, [r.left - origin.left, r.top - origin.top + g.scrollTop]);
+      // The cell from layout (the grid is the offset parent), not getBoundingClientRect: that one includes a
+      // glide still running, and a render in its middle would read a spot between two cells and glide again.
+      spots.set(el.dataset.path!, [el.offsetLeft, el.offsetTop]);
     }
     const before = tileSpots.current;
     tileSpots.current = { width: g.clientWidth, spots };
@@ -357,7 +360,13 @@ export function QuickPanel() {
       if (!was) {
         el.animate([{ opacity: 0, transform: "scale(0.9)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "ease-out" });
       } else if (was[0] !== now[0] || was[1] !== now[1]) {
-        el.animate([{ transform: `translate(${was[0] - now[0]}px, ${was[1] - now[1]}px)` }, { transform: "none" }], {
+        // Moved again mid-glide (two captures close together): start from where it is seen, not from its old cell.
+        const running = getComputedStyle(el).transform;
+        const seen = new DOMMatrixReadOnly(running === "none" ? undefined : running);
+        for (const a of el.getAnimations()) a.cancel();
+        const dx = was[0] - now[0] + seen.m41;
+        const dy = was[1] - now[1] + seen.m42;
+        el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], {
           duration: 220,
           easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
         });
@@ -394,6 +403,7 @@ export function QuickPanel() {
         data-path={it.path}
         tabIndex={it.path === rover ? 0 : -1}
         data-fresh={it.path === quick?.path || undefined}
+        style={index === 0 ? firstCell : undefined}
         draggable
         onDragStart={drag(it)}
         onFocus={() => setFocusPath(it.path)}
@@ -487,7 +497,7 @@ export function QuickPanel() {
         )}
         {ordered.map((it, index) => tile(it, index))}
         {saving && (
-          <div className="quick-tile saving" data-fresh>
+          <div className="quick-tile saving" data-fresh style={ordered.length === 0 ? firstCell : undefined}>
             <div className="quick-thumb">
               <span className="quick-spinner" aria-hidden />
             </div>

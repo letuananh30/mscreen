@@ -654,6 +654,25 @@ pub fn pause_recording(app: &AppHandle) {
     });
 }
 
+/// Turns the microphone or computer sound on or off during a recording. Off closes the device, so
+/// Windows no longer shows it in use; the time it was off is silent in the video.
+pub fn set_recording_source(app: &AppHandle, source: crate::audio::Source, on: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if state.recording_busy.swap(true, Ordering::SeqCst) {
+        return Err("The recording is pausing or resuming: try again in a moment".into());
+    }
+    // Opening a device takes a moment; the bar's status waits for it rather than show a state not yet true.
+    let result = match lock(&state.recording).as_mut() {
+        Some(a) => a.recording.set_source(source, on).map(|()| match source {
+            crate::audio::Source::Microphone => a.microphone = on,
+            crate::audio::Source::System => a.system_audio = on,
+        }),
+        None => Ok(()),
+    };
+    state.recording_busy.store(false, Ordering::SeqCst);
+    result
+}
+
 /// Goes on recording after `pause_recording`, into a new segment.
 pub fn resume_recording(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -721,7 +740,7 @@ pub fn stop_recording(app: &AppHandle) {
                 let _ = app.emit("capture-created", path.to_string_lossy());
                 let s = app.state::<AppState>().settings();
                 // Like a screenshot, but as the file: the recording is saved either way, so a failure only says so.
-                let copied = s.copy_after_capture
+                let copied = s.copy_recording_after_save
                     && copy_file_list(&[path.to_string_lossy().to_string()])
                         .map_err(|e| notify(&app, &format!("The recording was saved, but not copied: {e}")))
                         .is_ok();

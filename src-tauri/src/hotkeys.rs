@@ -12,6 +12,7 @@ pub struct Registered {
     pub region_copy: Option<Shortcut>,
     pub fullscreen: Option<Shortcut>,
     pub record: Option<Shortcut>,
+    pub record_fullscreen: Option<Shortcut>,
 }
 
 /// Why a hotkey is not active, per action; shown in the library and in Settings.
@@ -22,6 +23,7 @@ pub struct HotkeyStatus {
     pub region_copy: Option<String>,
     pub fullscreen: Option<String>,
     pub record: Option<String>,
+    pub record_fullscreen: Option<String>,
 }
 
 fn parse(text: &str) -> Result<Shortcut, String> {
@@ -80,6 +82,15 @@ pub fn apply(app: &AppHandle) {
             Err(e) => status.region_copy = Some(e),
         }
     }
+    let record_screen = &settings.hotkey_record_fullscreen;
+    if [&settings.hotkey_region, &settings.hotkey_fullscreen, record, copy].iter().any(|h| record_screen.eq_ignore_ascii_case(h)) {
+        status.record_fullscreen = Some("The Record screen hotkey is the same as another hotkey".into());
+    } else {
+        match register(record_screen, "The Record screen", Mode::RecordFullscreen) {
+            Ok(s) => registered.record_fullscreen = Some(s),
+            Err(e) => status.record_fullscreen = Some(e),
+        }
+    }
     let keys: Vec<(Shortcut, Mode)> = print.iter().map(|(s, mode, ..)| (*s, *mode)).collect();
     if !snip_key::take_print_screen(app, &keys) {
         // No hook: register them as hotkeys, which work while Windows leaves PrtScn alone.
@@ -90,6 +101,7 @@ pub fn apply(app: &AppHandle) {
                     Mode::Region => &mut status.region,
                     Mode::Fullscreen => &mut status.fullscreen,
                     Mode::RecordRegion => &mut status.record,
+                    Mode::RecordFullscreen => &mut status.record_fullscreen,
                     _ => &mut status.region_copy,
                 };
                 *slot = Some(message);
@@ -122,6 +134,8 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
             Mode::RegionCopy
         } else if reg.record.as_ref() == Some(shortcut) {
             Mode::RecordRegion
+        } else if reg.record_fullscreen.as_ref() == Some(shortcut) {
+            Mode::RecordFullscreen
         } else {
             return;
         }

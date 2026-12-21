@@ -27,6 +27,8 @@ pub struct Settings {
     pub hotkey_fullscreen: String,
     pub open_editor_after_capture: bool,
     pub copy_after_capture: bool,
+    /// A recording, once saved, goes on the clipboard as the file. Off: a video replacing what was copied surprises.
+    pub copy_recording_after_save: bool,
     pub launch_at_startup: bool,
     #[serde(deserialize_with = "lenient_theme")]
     pub theme: ThemePref,
@@ -46,6 +48,8 @@ pub struct Settings {
     pub confirm_delete: bool,
     /// Captures an area and puts it on the clipboard, without opening the editor.
     pub hotkey_region_copy: String,
+    /// Records the whole screen the mouse is on, with the countdown; pressed again, it stops.
+    pub hotkey_record_fullscreen: String,
     /// The largest attachment the ticket tracker takes, in MB; larger files are flagged. 0 turns it off.
     pub attachment_limit_mb: u32,
     /// Win+Shift+S opens mscreen's area capture instead of Snipping Tool.
@@ -76,6 +80,7 @@ impl Default for Settings {
             hotkey_fullscreen: "Ctrl+PrintScreen".into(),
             open_editor_after_capture: true,
             copy_after_capture: false,
+            copy_recording_after_save: false,
             launch_at_startup: false,
             theme: ThemePref::Light,
             hotkey_record: "Shift+PrintScreen".into(),
@@ -88,6 +93,7 @@ impl Default for Settings {
             export_quality: 80,
             confirm_delete: true,
             hotkey_region_copy: "Ctrl+Shift+PrintScreen".into(),
+            hotkey_record_fullscreen: "Ctrl+Alt+PrintScreen".into(),
             attachment_limit_mb: 10,
             take_over_win_shift_s: false,
             quick_panel: false,
@@ -187,6 +193,7 @@ mod tests {
         assert_eq!(s.hotkey_region, "F9");
         assert_eq!(s.hotkey_fullscreen, "Ctrl+PrintScreen");
         assert!(s.copy_after_capture && s.open_editor_after_capture);
+        assert!(!s.copy_recording_after_save, "copying screenshots does not copy recordings too");
         assert_eq!(s.theme, ThemePref::Light);
         assert_eq!((s.hotkey_record.as_str(), s.record_system_audio, s.record_microphone), ("Shift+PrintScreen", true, false));
         assert_eq!((s.record_fps, s.export_quality, s.record_countdown), (30, 80, 3));

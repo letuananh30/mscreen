@@ -226,6 +226,8 @@ export interface Settings {
   hotkeyFullscreen: string;
   openEditorAfterCapture: boolean;
   copyAfterCapture: boolean;
+  /** A recording, once saved, goes on the clipboard as the file. */
+  copyRecordingAfterSave: boolean;
   launchAtStartup: boolean;
   theme: ThemePref;
   hotkeyRecord: string;
@@ -244,6 +246,8 @@ export interface Settings {
   confirmDelete: boolean;
   /** Captures an area straight to the clipboard, without the editor. */
   hotkeyRegionCopy: string;
+  /** Records the whole screen the mouse is on; pressed again, it stops. */
+  hotkeyRecordFullscreen: string;
   /** Largest attachment the ticket tracker takes, in MB; 0 turns the warning off. */
   attachmentLimitMb: number;
   /** Win+Shift+S opens mscreen's area capture instead of Snipping Tool. */
@@ -282,6 +286,7 @@ export interface HotkeyStatus {
   regionCopy: string | null;
   fullscreen: string | null;
   record: string | null;
+  recordFullscreen: string | null;
 }
 
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */

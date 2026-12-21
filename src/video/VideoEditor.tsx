@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FolderOpen, Images, Pause, Play, RotateCcw, Save, Scissors, TriangleAlert, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { FolderOpen, Images, Pause, Play, RotateCcw, Save, Scissors, TriangleAlert, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, isTauri, type Renamed } from "../lib/api";
 import { useDialogFocus } from "../lib/dialog";
 import { isOnButton, isTextEntry } from "../lib/dom";
@@ -56,6 +56,66 @@ export function keptRanges(removed: Range[], duration: number): Range[] {
   return kept.filter(([a, b]) => b - a > 0.001);
 }
 
+/** How far the timeline zooms in: at most this many times, and never to less than `MIN_VIEW` seconds across. */
+const MAX_ZOOM = 64;
+const MIN_VIEW = 0.5;
+/** One step of the zoom buttons and keys; a wheel notch is a smaller one. */
+const ZOOM_STEP = 1.5;
+const WHEEL_STEP = 1.2;
+
+/** The part of the recording the timeline shows: `zoom` times closer, from `start` seconds. */
+export interface TimelineView {
+  zoom: number;
+  start: number;
+}
+
+/** The deepest zoom a recording of `duration` seconds allows. */
+export function maxZoom(duration: number): number {
+  return duration > 0 ? Math.max(1, Math.min(MAX_ZOOM, duration / MIN_VIEW)) : 1;
+}
+
+/**
+ * The view at zoom `zoom`, with the time `anchor` staying where it is on screen (under the pointer, or the
+ * playhead), and kept inside the recording.
+ */
+export function zoomView(duration: number, view: TimelineView, zoom: number, anchor: number): TimelineView {
+  const next = Math.min(Math.max(zoom, 1), maxZoom(duration));
+  const before = duration / view.zoom;
+  const after = duration / next;
+  const share = before > 0 ? (anchor - view.start) / before : 0;
+  return { zoom: next, start: Math.min(Math.max(anchor - share * after, 0), duration - after) };
+}
+
+/** Frames a filmstrip holds at most: the backend's limit too. */
+const STRIP_MAX = 200;
+
+/**
+ * Frames in the timeline's filmstrip: one for each cell across the track, times the zoom rounded up to a
+ * power of two, so zooming in brings new frames rather than the same one repeated, and only every doubling
+ * asks for a new strip. Never more than the recording has at 30 frames a second.
+ */
+export function stripFrames(duration: number, across: number, zoom: number): number {
+  if (duration <= 0 || across <= 0) return 0;
+  const bucket = 2 ** Math.ceil(Math.log2(Math.max(zoom, 1)));
+  // In steps of 8 cells, so resizing the window does not ask for a new strip at every pixel.
+  const cells = Math.ceil(across / 8) * 8;
+  return Math.max(2, Math.min(STRIP_MAX, cells * bucket, Math.ceil(duration * 30)));
+}
+
+/** Seconds played before a join, so the user hears and sees what leads into it. */
+const JOIN_LEAD = 2;
+
+/**
+ * Where Play starts after a cut: a little before the join, so it plays across it. `cut` is the cut part as
+ * merged into `removed`. A cut at the start has no part before it: Play starts where the rest begins.
+ */
+export function joinStart(removed: Range[], cut: Range, duration: number): number {
+  const kept = keptRanges(removed, duration);
+  const before = kept.find(([, b]) => Math.abs(b - cut[0]) < 1e-6);
+  if (before) return Math.max(before[0], cut[0] - JOIN_LEAD);
+  return kept.find(([a]) => a >= cut[1] - 1e-6)?.[0] ?? 0;
+}
+
 function megabytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -73,6 +133,8 @@ type Leave = { kind: "library" } | { kind: "open"; path: string } | { kind: "clo
 interface Saved {
   original: string;
   cuts: Range[];
+  /** The copy was saved without sound. */
+  noSound: boolean;
   copy: string;
   size: number | null;
   limitMb: number;
@@ -89,7 +151,16 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const [removed, setRemoved] = useState<Range[]>([]);
   const [history, setHistory] = useState<Range[][]>([]);
   const [sel, setSel] = useState<Range | null>(null);
+  /** The saved copy leaves the sound out; the preview is muted to match. */
+  const [noSound, setNoSound] = useState(false);
+  /** Whether the open recording has sound to leave out; null until known. */
+  const [hasSound, setHasSound] = useState<boolean | null>(null);
   const drag = useRef<Drag | null>(null);
+  /** The part of the recording the track shows; the ruler above always shows all of it. */
+  const [view, setView] = useState<TimelineView>({ zoom: 1, start: 0 });
+  const rulerRef = useRef<HTMLDivElement>(null);
+  /** The track's size in CSS pixels: how many filmstrip frames fit across it. */
+  const [trackSize, setTrackSize] = useState<[number, number]>([0, 0]);
   const [saving, setSaving] = useState(false);
   /** One video pixel per screen pixel instead of fitting the window, so small text stays sharp. */
   const [actualSize, setActualSize] = useState(false);
@@ -110,6 +181,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const [saved, setSaved] = useState<Saved | null>(null);
   /** Cuts to put back on the next video opened: the original's, when going back to it. */
   const restoreCuts = useRef<Range[] | null>(null);
+  const restoreNoSound = useRef(false);
   /** The first frame is decoded: the window can be shown without a blank flash. */
   const [frameReady, setFrameReady] = useState(false);
   useRevealWhen(frameReady || !!error || !path);
@@ -197,8 +269,11 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     setPlaying(false);
     setRemoved(restoreCuts.current ?? []);
     restoreCuts.current = null;
+    setNoSound(restoreNoSound.current);
+    restoreNoSound.current = false;
     setHistory([]);
     setSel(null);
+    setView({ zoom: 1, start: 0 });
     setError(null);
   }, [path]);
 
@@ -217,7 +292,97 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     };
   }, [path]);
 
+  useEffect(() => {
+    setHasSound(null);
+    if (!path) return;
+    let gone = false;
+    api.videoHasSound(path).then(
+      (has) => gone || setHasSound(has),
+      () => gone || setHasSound(false),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [path]);
+
   const kept = keptRanges(removed, duration);
+  /** Something to save: parts cut, or the sound left out. */
+  const edited = removed.length > 0 || noSound;
+  /** Seconds across the track at the current zoom. */
+  const viewLen = duration / view.zoom;
+  // The filmstrip: one frame per cell, each cell as wide as the recording's shape at the track's height.
+  const [trackW, trackH] = trackSize;
+  const cellW = videoSize[0] > 0 && videoSize[1] > 0 ? (trackH * videoSize[0]) / videoSize[1] : 0;
+  const across = cellW >= 4 && trackW > 0 ? Math.ceil(trackW / cellW) : 0;
+  const wantFrames = stripFrames(duration, across, view.zoom);
+  const wantUrl = useMemo(() => (path && wantFrames > 0 ? api.filmstripUrl(path, wantFrames) : null), [path, wantFrames]);
+  /** The strip on screen: a new one replaces it only once loaded, so the track never goes bare. */
+  const [strip, setStrip] = useState<{ url: string; frames: number } | null>(null);
+  useEffect(() => setStrip(null), [path]);
+  useEffect(() => {
+    if (!wantUrl) return;
+    let gone = false;
+    const img = new Image();
+    img.onload = () => gone || setStrip({ url: wantUrl, frames: wantFrames });
+    img.src = wantUrl;
+    return () => {
+      gone = true;
+    };
+  }, [wantUrl, wantFrames]);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const measure = () => setTrackSize([el.clientWidth, el.clientHeight]);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [path]);
+
+  // The playhead stays in view: playing past the edge turns the page; a seek elsewhere centres it.
+  // Not while a selection is dragged, which would move the track under the pointer.
+  useEffect(() => {
+    if (view.zoom <= 1 || duration === 0) return;
+    const dragging = drag.current?.kind;
+    if (dragging === "select" || dragging === "edge") return;
+    if (time >= view.start && time <= view.start + viewLen) return;
+    const start = playing ? time - viewLen * 0.05 : time - viewLen / 2;
+    setView((v) => ({ ...v, start: Math.min(Math.max(start, 0), duration - duration / v.zoom) }));
+  }, [time, playing, view, viewLen, duration]);
+
+  // Ctrl+wheel zooms around the pointer; the wheel alone moves along a zoomed track. Not passive, so the
+  // page itself does not zoom or scroll.
+  const durationNow = useRef(duration);
+  durationNow.current = duration;
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const d = durationNow.current;
+      if (d === 0) return;
+      const r = el.getBoundingClientRect();
+      const share = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP;
+        setView((v) => zoomView(d, v, v.zoom * factor, v.start + share * (d / v.zoom)));
+      } else {
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        setView((v) => {
+          if (v.zoom <= 1) return v;
+          const len = d / v.zoom;
+          return { ...v, start: Math.min(Math.max(v.start + (delta / r.width) * len, 0), d - len) };
+        });
+        e.preventDefault();
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [path]);
+
+  /** Zooms the track around the playhead, which keeps its place on screen. */
+  const zoomBy = (factor: number) => setView((v) => zoomView(duration, v, v.zoom * factor, time));
   const keptLength = kept.reduce((sum, [a, b]) => sum + b - a, 0);
   const removedAt = (t: number) => removed.find(([a, b]) => t >= a && t < b);
   const selIsCut = !!sel && removed.some(([a, b]) => sel[0] >= a - 1e-3 && sel[1] <= b + 1e-3);
@@ -297,6 +462,9 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     if (keptRanges(next, duration).length === 0) return showToast("At least part of the recording has to stay");
     commit(next);
     setSel(null);
+    // The cut as merged with any it touches: Play then starts just before its join, to check how it sounds.
+    const cut = next.find(([a, b]) => sel[0] >= a - 1e-6 && sel[0] <= b);
+    if (cut) seek(joinStart(next, cut, duration));
   };
 
   /** Puts a cut part back: the selection is taken out of every cut range it overlaps. */
@@ -332,21 +500,22 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   };
 
   const save = async () => {
-    if (!path || removed.length === 0 || saving || duration === 0) return;
+    if (!path || !edited || saving || duration === 0) return;
     const source = path;
     const cuts = removed;
+    const silent = noSound;
     setSaving(true);
     setProgress(0);
     setProblem(null);
     videoRef.current?.pause();
     try {
       const keep = kept.map(([a, b]) => [Math.round(a * 1000), Math.round(b * 1000)] as [number, number]);
-      const next = await api.cutVideo(source, keep);
+      const next = await api.cutVideo(source, keep, !silent);
       showToast(`Saved ${fileName(next)}; the original is kept`);
       const then = afterSave.current;
       afterSave.current = null;
       if (then) return void go(then);
-      setSaved({ original: source, cuts, copy: next, size: null, limitMb: 0 });
+      setSaved({ original: source, cuts, noSound: silent, copy: next, size: null, limitMb: 0 });
       setPath(next);
       void Promise.all([api.listLibrary(), api.getSettings()])
         .then(([listing, settings]) => {
@@ -375,7 +544,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
       if (to.kind === "close") showToast("The window closes once the edited copy is saved");
       return true;
     }
-    if (removed.length === 0) {
+    if (!edited) {
       if (to.kind !== "close") void go(to);
       return false;
     }
@@ -397,6 +566,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const backToOriginal = () => {
     if (!saved) return;
     restoreCuts.current = saved.cuts;
+    restoreNoSound.current = saved.noSound;
     setSaved(null);
     setPath(saved.original);
   };
@@ -424,6 +594,8 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         else setSel(null);
       }
       else if (!mod && e.key === "0") setActualSize((a) => !a);
+      else if (!mod && (e.key === "+" || e.key === "=")) zoomBy(ZOOM_STEP);
+      else if (!mod && (e.key === "-" || e.key === "_")) zoomBy(1 / ZOOM_STEP);
       else if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         undo();
@@ -437,12 +609,14 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // Pointer handling: the ruler scrubs; the track selects a part (a plain click seeks, or picks a cut part).
-  const timeAt = (clientX: number) => {
-    const r = trackRef.current?.getBoundingClientRect();
-    if (!r || duration === 0) return 0;
-    return (Math.min(Math.max(clientX - r.left, 0), r.width) / r.width) * duration;
+  // Pointer handling: the ruler scrubs over the whole recording; the track, at its zoom, selects a part
+  // (a plain click seeks, or picks a cut part).
+  const shareOf = (el: HTMLElement | null, clientX: number) => {
+    const r = el?.getBoundingClientRect();
+    return r && r.width > 0 ? Math.min(Math.max(clientX - r.left, 0), r.width) / r.width : 0;
   };
+  const timeAt = (clientX: number) => (duration === 0 ? 0 : view.start + shareOf(trackRef.current, clientX) * viewLen);
+  const rulerTimeAt = (clientX: number) => shareOf(rulerRef.current, clientX) * duration;
   const capture = (e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -456,7 +630,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
   const onRulerDown = (e: React.PointerEvent) => {
     capture(e);
     drag.current = { kind: "scrub" };
-    seek(timeAt(e.clientX));
+    seek(rulerTimeAt(e.clientX));
   };
   const onTrackDown = (e: React.PointerEvent) => {
     capture(e);
@@ -470,7 +644,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     const d = drag.current;
     if (!d) return;
     const t = timeAt(e.clientX);
-    if (d.kind === "scrub") seek(t);
+    if (d.kind === "scrub") seek(rulerTimeAt(e.clientX));
     else if (d.kind === "pending" && Math.abs(e.clientX - d.x) >= DRAG_PX) {
       drag.current = { kind: "select", anchor: d.anchor };
       setSel([Math.min(d.anchor, t), Math.max(d.anchor, t)]);
@@ -496,7 +670,21 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     }
   };
 
+  /** On the ruler: the whole recording. */
   const pct = (t: number) => `${duration ? (t / duration) * 100 : 0}%`;
+  /** On the track: the part in view. */
+  const pctV = (t: number) => `${viewLen ? ((t - view.start) / viewLen) * 100 : 0}%`;
+  /** A length of time as a width on the track. */
+  const widthV = (seconds: number) => `${viewLen ? (seconds / viewLen) * 100 : 0}%`;
+  // Each cell shows the strip's frame nearest the time at its middle.
+  const cells =
+    strip && across > 0 && duration > 0
+      ? Array.from({ length: across }, (_, i) => {
+          const t = view.start + (((i + 0.5) * cellW) / trackW) * viewLen;
+          return { i, k: Math.min(strip.frames - 1, Math.max(0, Math.round((t / duration) * strip.frames))) };
+        })
+      : [];
+  const zoomLabel = view.zoom < 10 ? String(Math.round(view.zoom * 10) / 10) : String(Math.round(view.zoom));
 
   if (!path) return <div className="video-editor empty">No video selected</div>;
 
@@ -530,9 +718,9 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         </button>
         <button
           className="btn primary"
-          disabled={removed.length === 0 || saving || duration === 0}
+          disabled={!edited || saving || duration === 0}
           onClick={() => void save()}
-          title="Save the recording without the cut parts, as a new file (Ctrl+S)"
+          title="Save the recording without the cut parts or the sound you left out, as a new file (Ctrl+S)"
         >
           <Save size={16} />
           <span className="label">{saving ? "Saving" : "Save edited copy"}</span>
@@ -556,6 +744,7 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           onPause={() => setPlaying(false)}
           onError={() => setError("This recording cannot be played here. Use Show in folder to open it.")}
           onClick={toggle}
+          muted={noSound}
           preload="auto"
         />
         {error && <div className="video-error">{error}</div>}
@@ -568,6 +757,31 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           </button>
           <span className="video-time">
             {stamp(time)} / {stamp(duration)}
+          </span>
+          <span className="video-zoom">
+            <button
+              className="icon-btn"
+              onClick={() => zoomBy(1 / ZOOM_STEP)}
+              disabled={!duration || view.zoom <= 1}
+              aria-label="Zoom the timeline out"
+              title="Zoom the timeline out (−)"
+            >
+              <ZoomOut size={16} />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => zoomBy(ZOOM_STEP)}
+              disabled={!duration || view.zoom >= maxZoom(duration)}
+              aria-label="Zoom the timeline in"
+              title="Zoom the timeline in, to cut on the exact frame (+, or Ctrl+wheel on the timeline)"
+            >
+              <ZoomIn size={16} />
+            </button>
+            {view.zoom > 1 && (
+              <span className="video-zoom-level muted" title="The timeline is zoomed in: the wheel moves along it">
+                {zoomLabel}×
+              </span>
+            )}
           </span>
           <div className="spacer" />
           {sel && (
@@ -592,9 +806,22 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
           <button className="icon-btn" onClick={undo} disabled={history.length === 0} title="Undo (Ctrl+Z)">
             <Undo2 size={16} />
           </button>
-          {removed.length > 0 ? (
+          {hasSound && (
+            <button
+              className="btn"
+              aria-pressed={noSound}
+              onClick={() => setNoSound((n) => !n)}
+              title={noSound ? "The saved copy will have no sound: click to keep it" : "Leave the sound out of the saved copy"}
+            >
+              {noSound ? <VolumeX size={14} /> : <Volume2 size={14} />} Remove sound
+            </button>
+          )}
+          {edited ? (
             <span className="video-keep muted">
-              Keeping {stamp(keptLength)} of {stamp(duration)} · {removed.length} {removed.length === 1 ? "cut" : "cuts"}
+              {removed.length > 0
+                ? `Keeping ${stamp(keptLength)} of ${stamp(duration)} · ${removed.length} ${removed.length === 1 ? "cut" : "cuts"}`
+                : `Keeping all ${stamp(duration)}`}
+              {noSound && " · no sound"}
             </span>
           ) : saved?.copy === path ? (
             <>
@@ -616,47 +843,74 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
         </div>
 
         <div className="timeline-wrap" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)}>
-          <div className="ruler" onPointerDown={onRulerDown} title="Click or drag to move the playhead">
+          <div className="ruler" ref={rulerRef} onPointerDown={onRulerDown} title="Click or drag to move the playhead">
             <div className="ruler-fill" style={{ width: pct(time) }} />
+            {view.zoom > 1 && <div className="ruler-view" style={{ left: pct(view.start), width: pct(viewLen) }} />}
           </div>
           <div className="timeline" ref={trackRef} onPointerDown={onTrackDown}>
+            {cells.length > 0 && (
+              <div className="timeline-frames" aria-hidden>
+                {cells.map(({ i, k }) => (
+                  <div
+                    key={i}
+                    className="timeline-frame"
+                    style={{
+                      left: i * cellW,
+                      width: cellW,
+                      backgroundImage: `url("${strip?.url}")`,
+                      backgroundSize: `${(strip?.frames ?? 0) * cellW}px 100%`,
+                      backgroundPosition: `${-k * cellW}px 0`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
             {kept.map(([a, b]) => (
-              <div key={`k${a}`} className="timeline-keep" style={{ left: pct(a), width: pct(b - a) }} />
+              <div key={`k${a}`} className="timeline-keep" style={{ left: pctV(a), width: widthV(b - a) }} />
             ))}
             {removed.map(([a, b]) => (
-              <div key={`c${a}`} className="timeline-cut" style={{ left: pct(a), width: pct(b - a) }} title="Cut: click to select, then Restore" />
+              <div key={`c${a}`} className="timeline-cut" style={{ left: pctV(a), width: widthV(b - a) }} title="Cut: click to select, then Restore" />
             ))}
             {sel && (
-              <div className={`timeline-sel${selIsCut ? " on-cut" : ""}`} style={{ left: pct(sel[0]), width: pct(sel[1] - sel[0]) }}>
+              <div className={`timeline-sel${selIsCut ? " on-cut" : ""}`} style={{ left: pctV(sel[0]), width: widthV(sel[1] - sel[0]) }}>
                 <div className="sel-edge start" onPointerDown={onEdgeDown(0)} />
                 <div className="sel-edge end" onPointerDown={onEdgeDown(1)} />
               </div>
             )}
+            {/* Not before the length is known: every mark would sit at the start. */}
+            {pauses.filter(([at]) => at > 0 && at < duration).map(([at, paused]) => (
+              <div key={`p${at}`} className="timeline-pause" style={{ left: pctV(at) }}>
+                <span
+                  className="timeline-pause-flag"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  title={`Paused here for ${pauseLength(paused)}: the video skips that time`}
+                />
+              </div>
+            ))}
+            <div className="playhead" style={{ left: pctV(time) }} />
           </div>
-          {/* Not before the length is known: every mark would sit at the start. */}
-          {pauses.filter(([at]) => at > 0 && at < duration).map(([at, paused]) => (
-            <div key={`p${at}`} className="timeline-pause" style={{ left: pct(at) }}>
-              <span className="timeline-pause-flag" title={`Paused here for ${pauseLength(paused)}: the video skips that time`} />
-            </div>
-          ))}
-          <div className="playhead" style={{ left: pct(time) }} />
         </div>
       </div>
 
       {asking && (
         <div className="video-dialog-backdrop" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && setAsking(null)}>
           <div className="video-dialog" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-text" ref={askRef}>
-            <h2 id="leave-title">Save the cuts as an edited copy?</h2>
+            <h2 id="leave-title">Save the changes as an edited copy?</h2>
             <p id="leave-text">
-              {removed.length} {removed.length === 1 ? "cut is" : "cuts are"} marked but not saved. The original recording
-              stays as it is either way.
+              {[
+                removed.length > 0 && `${removed.length} ${removed.length === 1 ? "cut is" : "cuts are"} marked`,
+                noSound && `${removed.length > 0 ? "the" : "The"} sound is set to be removed`,
+              ]
+                .filter(Boolean)
+                .join(" and ")}
+              , not saved yet. The original recording stays as it is either way.
             </p>
             <div className="video-dialog-foot">
               <button className="btn" onClick={() => answer("stay")} title="Esc">
                 Keep editing
               </button>
               <button className="btn danger" onClick={() => answer("discard")}>
-                Discard cuts
+                Discard changes
               </button>
               <button className="btn primary" onClick={() => answer("save")}>
                 <Save size={14} /> Save edited copy

@@ -115,14 +115,21 @@ export interface Api {
   /** Stops grabbing until `resumeRecording`; the pause is marked in the saved video. */
   pauseRecording(): Promise<void>;
   resumeRecording(): Promise<void>;
+  /** Turns the microphone or computer sound on or off during a recording; off is silence in the video. */
+  setRecordingSource(source: "microphone" | "system", on: boolean): Promise<void>;
   /** Where a recording was paused: [where in the video, how long], in ms. */
   videoPauses(path: string): Promise<[number, number][]>;
   recordingStatus(): Promise<RecordingStatus>;
   listMicrophones(): Promise<string[]>;
   /** Saves the kept [startMs, endMs) parts, joined, as a new recording next to the original; returns its path. */
-  cutVideo(path: string, keep: [number, number][]): Promise<string>;
+  /** `sound` false leaves the sound out of the saved copy. */
+  cutVideo(path: string, keep: [number, number][], sound?: boolean): Promise<string>;
+  /** Whether a recording has sound to leave out. */
+  videoHasSound(path: string): Promise<boolean>;
   /** A URL the <video> element can seek in. */
   mediaUrl(path: string): string;
+  /** `count` frames of a recording side by side, evenly spaced over it, each 80 px high. */
+  filmstripUrl(path: string, count: number): string;
   showLibrary(): Promise<void>;
   /** Shows the calling editor or player window, which opens hidden until its page has drawn. */
   windowReady(): Promise<void>;
@@ -213,11 +220,14 @@ function createTauriApi(): Api {
     skipCountdown: () => invoke("skip_countdown"),
     pauseRecording: () => invoke("pause_recording"),
     resumeRecording: () => invoke("resume_recording"),
+    setRecordingSource: (source, on) => invoke("set_recording_source", { source, on }),
     videoPauses: (path) => invoke<[number, number][]>("video_pauses", { path }),
     recordingStatus: () => invoke<RecordingStatus>("recording_status"),
     listMicrophones: () => invoke<string[]>("list_microphones"),
-    cutVideo: (path, keep) => invoke<string>("cut_video", { path, keep }),
+    cutVideo: (path, keep, sound = true) => invoke<string>("cut_video", { path, keep, sound }),
+    videoHasSound: (path) => invoke<boolean>("video_has_sound", { path }),
     mediaUrl: (path) => protoUrl("media", { path }),
+    filmstripUrl: (path, count) => protoUrl("filmstrip", { path, n: count }),
     showLibrary: () => invoke("show_library"),
     windowReady: () => invoke("window_ready"),
     overlaySession: () => invoke<OverlaySession | null>("overlay_session"),

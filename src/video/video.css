@@ -60,7 +60,8 @@
   max-width: none;
   max-height: none;
 }
-.video-toolbar .btn[aria-pressed="true"] {
+.video-toolbar .btn[aria-pressed="true"],
+.video-controls .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-weak);
 }
@@ -116,6 +117,17 @@
   background: var(--border-strong);
   opacity: 0.6;
 }
+/* The ruler always spans the whole recording; zoomed in, this box marks the part the track shows. */
+.ruler-view {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 4px;
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent-weak);
+  pointer-events: none;
+}
 .timeline {
   position: relative;
   height: 40px;
@@ -123,6 +135,20 @@
   background: var(--panel-2);
   cursor: crosshair;
   overflow: hidden;
+}
+/* The filmstrip lies under everything else on the track and never takes the mouse: dragging a
+   selection works as on a bare track. Dimmed, so the cut stripes and the selection stay readable. */
+.timeline-frames {
+  position: absolute;
+  inset: 0;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.timeline-frame {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background-repeat: no-repeat;
 }
 .timeline-keep,
 .timeline-cut,
@@ -166,8 +192,8 @@
 .sel-edge.end {
   right: -13px;
 }
-/* Where the recording was paused: a dashed line through the ruler and the track, the time skipped in
-   its flag's tooltip. Only the flag takes the mouse, so the track still drags under the line. */
+/* Where the recording was paused: a dashed line through the track, the time skipped in its flag's
+   tooltip. The flag takes the mouse only for its tooltip, so the track still drags under the line. */
 .timeline-pause {
   position: absolute;
   top: 0;
@@ -189,6 +215,7 @@
   cursor: help;
 }
 
+/* A line of the text colour with a thin ring of the panel colour, so it shows on dark and light frames. */
 .playhead {
   position: absolute;
   top: 0;
@@ -196,7 +223,19 @@
   width: 2px;
   margin-left: -1px;
   background: var(--text);
+  box-shadow: 0 0 0 1px var(--panel);
   pointer-events: none;
+}
+.video-zoom {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.video-zoom-level {
+  min-width: 34px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .video-sel {
   font-size: 12px;

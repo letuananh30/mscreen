@@ -318,6 +318,40 @@ pub fn video_thumbnail(ffmpeg: &Path, input: &Path) -> Result<image::DynamicImag
     image::load_from_memory(&out.stdout).map_err(|e| format!("Unreadable video frame: {e}"))
 }
 
+/// Height of one frame of a filmstrip, in pixels: twice the player's 40 px track, sharp on a HiDPI screen.
+pub const FILMSTRIP_HEIGHT: u32 = 80;
+/// Past this length a filmstrip is read from the keyframes only: decoding every frame of a long
+/// recording would keep the track bare for a long while.
+const FILMSTRIP_KEYFRAMES_FROM_MS: u64 = 120_000;
+
+/// `count` frames of a video, evenly spaced over it, side by side in one JPEG: frame `k` shows the time
+/// around `k / count` of the length. The player's timeline shows each one under the part it stands for.
+pub fn video_filmstrip(ffmpeg: &Path, input: &Path, count: u32, output: &Path) -> Result<()> {
+    let count = count.clamp(1, 200);
+    let length = probe_duration_ms(ffmpeg, input)?.max(1) as f64 / 1000.0;
+    let filter = format!("fps={:.6},scale=-2:{FILMSTRIP_HEIGHT},tile={count}x1", count as f64 / length);
+    let mut cmd = command(ffmpeg);
+    cmd.args(["-loglevel", "error", "-nostdin", "-y"]);
+    if length * 1000.0 > FILMSTRIP_KEYFRAMES_FROM_MS as f64 {
+        cmd.args(["-skip_frame", "nokey"]);
+    }
+    let out = cmd
+        .arg("-i")
+        .arg(input)
+        .args(["-an", "-vf", &filter, "-frames:v", "1", "-q:v", "5"])
+        .arg(output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    if out.status.success() && output.is_file() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(output);
+    Err(format!("FFmpeg could not read {}: {}", input.display(), last_line(&out.stderr)))
+}
+
 fn run_ffmpeg(ffmpeg: &Path, input: &Path, output: &Path, args: &[&str]) -> Result<()> {
     let still = if is_video(input) { &[][..] } else { &["-frames:v", "1"][..] };
     let out = ffmpeg_command(ffmpeg, input)
@@ -712,12 +746,13 @@ pub fn segments_graph(segments: &[(u64, u64)], audio: bool) -> String {
 }
 
 /// Keeps the given parts of a video, in order, and drops the rest. Re-encoded, so every cut lands on
-/// the exact frame rather than the nearest keyframe. `on_share` hears how much of the new video is
-/// written (0.0-1.0).
+/// the exact frame rather than the nearest keyframe. `sound` false leaves the sound out. `on_share` hears
+/// how much of the new video is written (0.0-1.0).
 pub fn keep_segments(
     ffmpeg: &Path,
     input: &Path,
     segments: &[(u64, u64)],
+    sound: bool,
     output: &Path,
     on_share: &dyn Fn(f64),
     cancel: &AtomicBool,
@@ -727,7 +762,7 @@ pub fn keep_segments(
         return Err("Nothing would be left of the video".into());
     }
     let total_ms: u64 = segments.iter().map(|(a, b)| b - a).sum();
-    let audio = has_audio(ffmpeg, input);
+    let audio = sound && has_audio(ffmpeg, input);
     let mut cmd = command(ffmpeg);
     cmd.args(["-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(input)
@@ -914,13 +949,13 @@ mod tests {
         let cut = tmp.path().join("cut.mp4");
         let shares = Mutex::new(Vec::new());
         let on_share = |s: f64| shares.lock().unwrap().push(s);
-        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], &cut, &on_share, &AtomicBool::new(false)).unwrap();
+        keep_segments(&ffmpeg, &video, &[(1500, 3000), (0, 500)], true, &cut, &on_share, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1900..2150).contains(&ms), "cut to {ms} ms");
         assert!(has_audio(&ffmpeg, &cut));
         let shares = shares.into_inner().unwrap();
         assert!(shares.windows(2).all(|w| w[0] <= w[1]) && shares.last() == Some(&1.0), "{shares:?}");
-        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], &cut, &|_| {}, &AtomicBool::new(false)).is_err());
+        assert!(keep_segments(&ffmpeg, &video, &[(2000, 1000)], true, &cut, &|_| {}, &AtomicBool::new(false)).is_err());
 
         // A silent video is cut without an audio branch in the graph.
         let silent = tmp.path().join("silent.mp4");
@@ -931,7 +966,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(ok.success() && !has_audio(&ffmpeg, &silent));
-        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], &cut, &|_| {}, &AtomicBool::new(false)).unwrap();
+        keep_segments(&ffmpeg, &silent, &[(0, 400), (1200, 2000)], true, &cut, &|_| {}, &AtomicBool::new(false)).unwrap();
         let ms = probe_duration_ms(&ffmpeg, &cut).unwrap();
         assert!((1100..1300).contains(&ms), "silent cut to {ms} ms");
     }

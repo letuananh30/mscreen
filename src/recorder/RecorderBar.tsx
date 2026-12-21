@@ -42,6 +42,23 @@ export function RecorderBar() {
     void api.stopRecording();
   };
 
+  /** The source being turned on or off, shown in its new state until the status confirms it. */
+  const [turning, setTurning] = useState<{ source: "microphone" | "system"; on: boolean } | null>(null);
+  /** Why a source could not be turned on or off; cleared by the next try. */
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const turn = (source: "microphone" | "system", on: boolean) => {
+    setTurning({ source, on });
+    setSourceError(null);
+    void api
+      .setRecordingSource(source, on)
+      .catch((e: unknown) => setSourceError(String(e)))
+      .then(() => api.recordingStatus())
+      .then(setStatus)
+      .finally(() => setTurning(null));
+  };
+  const micOn = turning?.source === "microphone" ? turning.on : !!status?.microphone;
+  const systemOn = turning?.source === "system" ? turning.on : !!status?.systemAudio;
+
   const paused = !!status?.paused;
   /** Set on click, so the button answers at once; the next status says whether the pause or resume is done. */
   const [asked, setAsked] = useState<boolean | null>(null);
@@ -58,7 +75,7 @@ export function RecorderBar() {
   const elapsed = status?.active
     ? Math.max(0, (status.pausedSinceMs ?? now) - status.startedMs - (status.pausedTotalMs ?? 0))
     : 0;
-  const warnings = status?.warnings ?? [];
+  const warnings = [...(status?.warnings ?? []), ...(sourceError ? [sourceError] : [])];
   const withSound = !!status && (status.microphone || status.systemAudio);
   // The sound is written apart and joined at stop, so it is estimated from its bitrate.
   const bytes = (status?.bytes ?? 0) + (withSound ? (elapsed / 1000) * SOUND_BYTES_PER_SECOND : 0);
@@ -89,20 +106,26 @@ export function RecorderBar() {
           {nearLimit ? ` / ${limit} MB` : " MB"}
         </span>
       )}
-      <span
-        className={`rec-src${status?.microphone ? " on" : ""}`}
-        title={status?.microphone ? "Recording the microphone" : "Microphone off"}
-        data-tauri-drag-region
+      <button
+        className={`rec-src${micOn ? " on" : ""}`}
+        aria-pressed={micOn}
+        aria-label="Microphone"
+        disabled={!status?.active || stopping || turning !== null || !!status?.busy}
+        onClick={() => turn("microphone", !micOn)}
+        title={micOn ? "Recording the microphone: click to turn it off" : "Microphone off: click to record it"}
       >
-        {status?.microphone ? <Mic size={14} /> : <MicOff size={14} />}
-      </span>
-      <span
-        className={`rec-src${status?.systemAudio ? " on" : ""}`}
-        title={status?.systemAudio ? "Recording computer sound" : "Computer sound off"}
-        data-tauri-drag-region
+        {micOn ? <Mic size={14} /> : <MicOff size={14} />}
+      </button>
+      <button
+        className={`rec-src${systemOn ? " on" : ""}`}
+        aria-pressed={systemOn}
+        aria-label="Computer sound"
+        disabled={!status?.active || stopping || turning !== null || !!status?.busy}
+        onClick={() => turn("system", !systemOn)}
+        title={systemOn ? "Recording computer sound: click to turn it off" : "Computer sound off: click to record it"}
       >
-        {status?.systemAudio ? <Volume2 size={14} /> : <VolumeX size={14} />}
-      </span>
+        {systemOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+      </button>
       {warnings.length > 0 && (
         <span className="rec-warn" title={warnings.join("\n")}>
           <TriangleAlert size={14} />

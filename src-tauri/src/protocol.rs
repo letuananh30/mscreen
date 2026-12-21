@@ -60,6 +60,16 @@ fn route(app: &AppHandle, request: &Request<Vec<u8>>) -> Reply {
             let bytes = fs::read(thumb).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             Ok(image(&bytes, "image/jpeg", "max-age=31536000, immutable"))
         }
+        "/filmstrip" => {
+            let path = library_path(&state, &query)?;
+            let count: u32 = query.get("n").and_then(|v| v.parse().ok()).ok_or(bad_request("missing n"))?;
+            let strip = library::filmstrip_with(&state.thumbs_dir, Path::new(path), count, |out| {
+                convert::video_filmstrip(&convert::locate_ffmpeg()?, Path::new(path), count, out)
+            })
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            let bytes = fs::read(strip).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            Ok(image(&bytes, "image/jpeg", "no-cache"))
+        }
         other => Err((StatusCode::NOT_FOUND, format!("Unknown route {other}"))),
     }
 }

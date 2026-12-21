@@ -882,6 +882,35 @@ pub fn thumbnail_with(
     Ok(out)
 }
 
+/// A video's filmstrip of `count` frames (`convert::video_filmstrip`), cached beside the thumbnails and
+/// made again when the video changes. `make` writes it to the path it is given.
+pub fn filmstrip_with(
+    cache_dir: &Path,
+    video: &Path,
+    count: u32,
+    make: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let meta = fs::metadata(video).map_err(io_err(format!("{} does not exist", video.display())))?;
+    let mut h = DefaultHasher::new();
+    video.hash(&mut h);
+    meta.len().hash(&mut h);
+    meta.modified().map(to_ms).unwrap_or(0).hash(&mut h);
+    count.hash(&mut h);
+    let out = cache_dir.join(format!("strip-{:016x}.jpg", h.finish()));
+    if out.exists() {
+        if let Ok(f) = fs::File::options().write(true).open(&out) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+        return Ok(out);
+    }
+    fs::create_dir_all(cache_dir).map_err(io_err("Could not create the thumbnail cache"))?;
+    // Written aside and moved in, so a strip cut short is never served as a whole one.
+    let part = cache_dir.join(format!("strip-{:016x}.part.jpg", h.finish()));
+    make(&part)?;
+    fs::rename(&part, &out).map_err(io_err("Could not keep the filmstrip"))?;
+    Ok(out)
+}
+
 /// Deletes thumbnails not shown for `max_age`; old versions of edited images end up here too.
 pub fn prune_thumbnails(cache_dir: &Path, max_age: Duration, now: SystemTime) -> usize {
     let Ok(entries) = fs::read_dir(cache_dir) else {
