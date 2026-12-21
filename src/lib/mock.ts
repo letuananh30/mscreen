@@ -527,7 +527,8 @@ export function createMockApi(): Api {
     // No sound to play in the browser: the player still lines the pieces up.
     voiceUrl: () => "",
     musicUrl: () => "",
-    mediaUrl: () => mockVideo(),
+    // A path on the dev server (#/video?path=/clip.mp4) plays that file: real recordings to test the player with.
+    mediaUrl: (path) => (path.startsWith("/") ? path : mockVideo()),
     filmstripUrl: (_path, count) => mockFilmstrip(count),
     async windowReady() {},
     async showLibrary() {

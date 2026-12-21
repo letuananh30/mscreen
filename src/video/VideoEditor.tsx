@@ -120,6 +120,9 @@ export function stripFrames(duration: number, across: number, zoom: number): num
   return Math.max(2, Math.min(STRIP_MAX, cells * bucket, Math.ceil(duration * 30)));
 }
 
+/** How early playback jumps over a cut part: about a frame, so none of the part is shown. */
+const CUT_LEAD = 0.02;
+
 /** Seconds played before a join, so the user hears and sees what leads into it. */
 const JOIN_LEAD = 2;
 
@@ -523,28 +526,61 @@ export function VideoEditor({ initialPath }: { initialPath: string | null }) {
     setTime(v.currentTime);
   };
 
-  // While playing, jump over the parts that are cut, checked every frame rather than every timeupdate.
+  // While playing, jump over the parts that are cut. Not only at drawn frames: a big recording decoding
+  // leaves the page few of them (gaps of most of a second were seen), and playback ran into a cut before
+  // the jump. A timer set for the next cut's start, and every video frame shown, check as well; the jump
+  // comes `CUT_LEAD` early, so no frame of the cut part is shown.
   useEffect(() => {
-    if (!playing) return;
+    const v = videoRef.current;
+    if (!playing || !v) return;
     let frame = 0;
-    const tick = () => {
-      const v = videoRef.current;
-      if (v && !v.paused) {
-        const cut = removed.find(([a, b]) => v.currentTime >= a && v.currentTime < b);
-        if (cut) {
-          if (cut[1] >= duration - 0.01) {
-            v.pause();
-            v.currentTime = cut[0];
-          } else {
-            v.currentTime = cut[1];
-          }
+    let timer = 0;
+    let gone = false;
+    const check = () => {
+      if (gone || v.paused) return;
+      const t = v.currentTime;
+      const cut = removed.find(([a, b]) => t >= a - CUT_LEAD && t < b);
+      if (cut) {
+        if (cut[1] >= duration - 0.01) {
+          v.pause();
+          v.currentTime = cut[0];
+        } else {
+          v.currentTime = cut[1];
         }
-        setTime(v.currentTime);
       }
+      arm();
+    };
+    /** The timer for the next cut ahead; set again after each check, seek or change of speed. */
+    const arm = () => {
+      window.clearTimeout(timer);
+      if (gone || v.paused) return;
+      const t = v.currentTime;
+      const next = removed.find(([a]) => a - CUT_LEAD > t);
+      if (!next) return;
+      const ms = ((next[0] - CUT_LEAD - t) / (v.playbackRate || 1)) * 1000;
+      timer = window.setTimeout(check, Math.max(0, ms - 15));
+    };
+    const onVideoFrame = () => {
+      check();
+      if (!gone) v.requestVideoFrameCallback?.(onVideoFrame);
+    };
+    v.requestVideoFrameCallback?.(onVideoFrame);
+    // The playhead on screen follows at the page's own pace.
+    const tick = () => {
+      if (!v.paused) setTime(v.currentTime);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    v.addEventListener("seeked", arm);
+    v.addEventListener("ratechange", arm);
+    check();
+    return () => {
+      gone = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      v.removeEventListener("seeked", arm);
+      v.removeEventListener("ratechange", arm);
+    };
   }, [playing, removed, duration]);
 
   const seek = (t: number) => {
