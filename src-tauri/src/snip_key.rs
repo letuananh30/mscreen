@@ -36,11 +36,11 @@ mod imp {
     use tauri::AppHandle;
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
-        WM_KEYDOWN, WM_SYSKEYDOWN,
+        CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+        WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
     };
 
     use crate::flow::{self, Mode, Origin};
@@ -212,8 +212,10 @@ mod imp {
     static PRINT_TAKEN: AtomicBool = AtomicBool::new(false);
     static S_TAKEN: AtomicBool = AtomicBool::new(false);
     static ESC_TAKEN: AtomicBool = AtomicBool::new(false);
-    /// Modifiers held, tracked from the events this hook sees. GetAsyncKeyState lags behind injected
-    /// input (a Win+Shift+S sent by keyboard software arrives in one batch), so it cannot be used here.
+    /// Modifiers held, tracked from the events this hook sees: GetAsyncKeyState lags behind injected input
+    /// (a Win+Shift+S sent by keyboard software arrives in one batch). A key typed for real puts it back in
+    /// step with Windows first (`track`): a release this hook never saw, such as Win let go on the lock
+    /// screen after Win+L, otherwise left Win held for good, and typing a capital S started a capture.
     static MODS: AtomicU8 = AtomicU8::new(0);
     /// Lines for the app, written by another thread so that the hook never waits on the pipe.
     static OUT: OnceLock<Mutex<Sender<String>>> = OnceLock::new();
@@ -231,6 +233,37 @@ mod imp {
             0x11 | 0xA2 | 0xA3 => CTRL,
             0x12 | 0xA4 | 0xA5 => ALT,
             _ => 0,
+        }
+    }
+
+    /// The modifiers Windows says are held right now, for a key typed for real.
+    fn held_now() -> u8 {
+        let down = |vk: u16| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
+        let mut mods = 0;
+        if down(0x5B) || down(0x5C) {
+            mods |= WIN;
+        }
+        if down(0x10) {
+            mods |= SHIFT;
+        }
+        if down(0x11) {
+            mods |= CTRL;
+        }
+        if down(0x12) {
+            mods |= ALT;
+        }
+        mods
+    }
+
+    /// The modifiers held once key `vk` goes down or up. `held` is what Windows says was held before it:
+    /// given for a key typed for real, which corrects any release or press this hook missed; None for an
+    /// injected key, where Windows lags and only the events seen here can be trusted.
+    pub(super) fn track(tracked: u8, held: Option<u8>, vk: u32, down: bool) -> u8 {
+        let before = held.unwrap_or(tracked);
+        match modifier(vk) {
+            0 => before,
+            bit if down => before | bit,
+            bit => before & !bit,
         }
     }
 
@@ -258,14 +291,9 @@ mod imp {
             let key = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
             let msg = wparam as u32;
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-            let bit = modifier(key.vkCode);
-            if bit != 0 {
-                if down {
-                    MODS.fetch_or(bit, Ordering::SeqCst);
-                } else {
-                    MODS.fetch_and(!bit, Ordering::SeqCst);
-                }
-            }
+            let injected = key.flags & LLKHF_INJECTED != 0;
+            let held = (!injected).then(held_now);
+            MODS.store(track(MODS.load(Ordering::SeqCst), held, key.vkCode, down), Ordering::SeqCst);
             if key.vkCode == VK_ESCAPE {
                 if down && ESCAPE.load(Ordering::SeqCst) {
                     ESC_TAKEN.store(true, Ordering::SeqCst);
@@ -387,6 +415,34 @@ mod imp {
                     slot.store(code, Ordering::SeqCst);
                 }
             }
+        }
+
+        /// Replays keys through `track`: (vk, down, injected), with what Windows says is held for real keys.
+        fn replay(start: u8, keys: &[(u32, bool, bool, u8)]) -> u8 {
+            keys.iter().fold(start, |mods, &(vk, down, injected, held)| track(mods, (!injected).then_some(held), vk, down))
+        }
+
+        const VK_LWIN: u32 = 0x5B;
+        const VK_LSHIFT: u32 = 0xA0;
+
+        #[test]
+        fn a_capital_s_is_not_win_shift_s_after_a_missed_win_release() {
+            // Win went down here, but its release was never seen (Win+L: it came on the lock screen).
+            let stuck = replay(0, &[(VK_LWIN, true, false, 0)]);
+            assert_eq!(stuck, WIN);
+            // Typing a capital S in a chat: Shift, then S. Windows holds only Shift by the time S comes.
+            let at_s = replay(stuck, &[(VK_LSHIFT, true, false, 0), (VK_S, true, false, SHIFT)]);
+            assert_eq!(at_s, SHIFT, "Shift+S must not read as Win+Shift+S");
+        }
+
+        #[test]
+        fn win_shift_s_from_keyboard_software_is_still_seen() {
+            // Logi Options+ injects the whole combination at once, before Windows counts the keys as held.
+            let at_s = replay(0, &[(VK_LWIN, true, true, 0), (VK_LSHIFT, true, true, 0), (VK_S, true, true, 0)]);
+            assert_eq!(at_s, WIN | SHIFT);
+            // Typed for real it is seen as well.
+            let typed = replay(0, &[(VK_LWIN, true, false, 0), (VK_LSHIFT, true, false, WIN), (VK_S, true, false, WIN | SHIFT)]);
+            assert_eq!(typed, WIN | SHIFT);
         }
 
         #[test]
