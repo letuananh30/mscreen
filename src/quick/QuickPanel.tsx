@@ -137,7 +137,7 @@ export function QuickPanel() {
   );
 
   useEffect(() => {
-    refresh();
+    void refresh();
     api.quickState().then(apply, () => undefined);
     api.getSettings().then(setSettings, () => undefined);
     api.recordingStatus().then((s) => setRecording(s.active), () => undefined);
@@ -215,10 +215,15 @@ export function QuickPanel() {
     setPicked([path]);
     say(`Combined ${count} screenshots: drag or copy the new one`);
     toNewest.current = true;
-    refresh();
+    void refresh();
   };
   /** The captures waiting for the user to confirm their delete, shown in place of the footer. */
   const [confirming, setConfirming] = useState<LibraryItem[] | null>(null);
+  // Focused when the confirm shows, so Enter deletes and the keys stay on the confirm.
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirming) deleteButton.current?.focus();
+  }, [confirming]);
   const toDelete = several ? pickedItems : current ? [current] : [];
   const deleteNow = async (doomed: LibraryItem[]) => {
     setConfirming(null);
@@ -228,7 +233,7 @@ export function QuickPanel() {
     const gone = new Set(doomed.filter((it) => !failed.includes(it)).map((it) => it.path));
     setPicked(pickedNow.current.filter((p) => !gone.has(p)));
     setSelected((s) => (s && gone.has(s) ? null : s));
-    refresh();
+    void refresh();
     if (failed.length) {
       const reason = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason;
       fail("Delete", () => void deleteNow(failed))(reason);
@@ -264,7 +269,7 @@ export function QuickPanel() {
       setSelected((s) => (s === it.path ? next : s));
       setPicked(pickedNow.current.map((p) => (p === it.path ? next : p)));
       say(`Moved to ${ticket ?? "Inbox"}`);
-      refresh();
+      void refresh();
     }, fail("Move", () => void move(it, ticket)));
 
   const openMove = (e: React.MouseEvent<HTMLElement>) => {
@@ -352,7 +357,7 @@ export function QuickPanel() {
     // The first showing, and a resize (the wide Combine layout), are not moves to show.
     if (!before || before.width !== g.clientWidth || !onScreen.current) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const step = (tiles[0]?.offsetWidth ?? 0) + (parseFloat(getComputedStyle(g).columnGap) || 0);
+    const step = (tiles[0]?.offsetWidth ?? 0) + (Number.parseFloat(getComputedStyle(g).columnGap) || 0);
     for (const el of tiles) {
       const now = spots.get(el.dataset.path!)!;
       const was = before.spots.get(el.dataset.path!);
@@ -527,7 +532,7 @@ export function QuickPanel() {
             <button className="btn" onClick={() => setConfirming(null)}>
               Cancel
             </button>
-            <button className="btn danger" autoFocus onClick={() => void deleteNow(confirming)}>
+            <button ref={deleteButton} className="btn danger" onClick={() => void deleteNow(confirming)}>
               <Trash2 size={14} /> Delete
             </button>
           </>

@@ -65,6 +65,13 @@ function hexOr(v: unknown, fallback: string): string {
   return typeof v === "string" && HEX.test(v) ? v : fallback;
 }
 
+/** One of the blur looks, given as its own constant so nothing else from `v` is kept. */
+export function blurOr(v: unknown, fallback: BlurStyle): BlurStyle {
+  if (v === "smooth") return "smooth";
+  if (v === "blocks") return "blocks";
+  return fallback;
+}
+
 function numberOr(v: unknown, min: number, max: number, fallback: number): number {
   return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
 }
@@ -79,7 +86,7 @@ export function sanitizeStyle(v: unknown): StyleState {
     fontSize: numberOr(o.fontSize, FONT_SIZE_MIN, FONT_SIZE_MAX, DEFAULT_STYLE.fontSize),
     textBg: typeof o.textBg === "boolean" ? o.textBg : DEFAULT_STYLE.textBg,
     pixelSize: isPixelSize(o.pixelSize) ? o.pixelSize : DEFAULT_STYLE.pixelSize,
-    blur: o.blur === "smooth" || o.blur === "blocks" ? o.blur : DEFAULT_STYLE.blur,
+    blur: blurOr(o.blur, DEFAULT_STYLE.blur),
     redact: hexOr(o.redact, DEFAULT_STYLE.redact),
   };
 }

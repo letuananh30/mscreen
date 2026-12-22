@@ -21,10 +21,11 @@ import {
   ZoomOut,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
-import type { BlurStyle, ToolId } from "../types";
+import { useEffect, useRef, useState } from "react";
+import type { ToolId } from "../types";
 import { ZOOM_MAX, ZOOM_MIN } from "./EditorStage";
 import {
+  blurOr,
   COLOR_NAMES,
   COLORS,
   FONT_SIZE_MAX,
@@ -104,6 +105,10 @@ function NumberField({
   const [draft, setDraft] = useState<string | null>(null);
   // A ref, not state: Esc sets it and blurs in the same handler, before a re-render.
   const cancelled = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocus) input.current?.focus();
+  }, [autoFocus]);
   const valid = (text: string) => {
     const n = Number(text);
     return text !== "" && Number.isInteger(n) && n >= min && n <= max ? n : null;
@@ -116,7 +121,7 @@ function NumberField({
         max={max}
         step={1}
         aria-label={label}
-        autoFocus={autoFocus}
+        ref={input}
         value={draft ?? String(value)}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => {
@@ -275,7 +280,7 @@ export function Toolbar(p: Props) {
           <div className="tool-group">
             <select
               value={p.style.blur}
-              onChange={(e) => p.onStyle({ blur: e.target.value as BlurStyle })}
+              onChange={(e) => p.onStyle({ blur: blurOr(e.target.value, p.style.blur) })}
               title="Look of the blur"
               aria-label="Look of the blur"
             >
