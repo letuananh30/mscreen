@@ -371,6 +371,7 @@
 }
 
 .grid {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   display: grid;
@@ -392,6 +393,7 @@
 
 /* List and details: one line per item, rules between rows only. */
 .rows {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   display: flex;
@@ -695,6 +697,16 @@
 }
 .hint.error {
   color: var(--danger-text);
+}
+.hint.warn {
+  color: var(--warn-text);
+}
+/* A typing key about to become a hotkey: the warning and its two answers, wrapping under the field. */
+.hotkey-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 /* Settings: a tab list on the left, one short page at a time; the height stays put between tabs. */

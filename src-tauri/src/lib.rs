@@ -1,4 +1,5 @@
 mod audio;
+mod clicks;
 mod autostart;
 mod capture;
 mod clock;
@@ -9,6 +10,7 @@ mod dragout;
 mod flow;
 mod hotkeys;
 mod snip_key;
+mod soundtrack;
 mod stitch;
 mod jobs;
 mod library;
@@ -62,6 +64,7 @@ pub fn run() {
             let cache = thumbs_dir.clone();
             std::thread::spawn(move || {
                 library::prune_thumbnails(&cache, THUMBNAIL_MAX_AGE, std::time::SystemTime::now());
+                soundtrack::remove_stale();
             });
             // Originals used to sit inside the ticket folders, where sharing a folder handed them out.
             let moved = library::migrate_originals(&settings.root());
@@ -186,10 +189,20 @@ pub fn run() {
             commands::export_images,
             commands::list_exports,
             commands::stop_recording,
+            commands::quick_ready,
+            commands::pause_recording,
+            commands::resume_recording,
+            commands::set_recording_source,
+            commands::video_pauses,
             commands::cancel_countdown,
+            commands::skip_countdown,
             commands::recording_status,
             commands::list_microphones,
             commands::cut_video,
+            commands::video_has_sound,
+            commands::start_voiceover,
+            commands::stop_voiceover,
+            commands::pick_music,
             commands::compress_images,
             commands::image_sizes,
             commands::combine_images,

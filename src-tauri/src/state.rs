@@ -33,6 +33,12 @@ pub struct AppState {
     pub capturing: AtomicBool,
     /// Set by Esc on the countdown before a recording.
     pub countdown_cancelled: AtomicBool,
+    /// Set by Start now on the countdown, or the record hotkey pressed during it: recording starts at once.
+    pub countdown_skipped: AtomicBool,
+    /// The countdown is on screen.
+    pub countdown_active: AtomicBool,
+    /// A pause or a resume of the recording is under way; Stop waits for it, so no segment is lost.
+    pub recording_busy: AtomicBool,
     pub next_session: AtomicU64,
     /// Messages for the user that need no answer (a recording saved without sound, one recovered after
     /// a crash). The next visible window shows them as toasts instead of a blocking dialog.
@@ -53,6 +59,8 @@ pub struct AppState {
     /// A scrolling capture is under way, and whether the user asked it to stop (keeping what it has).
     pub scrolling: AtomicBool,
     pub scroll_stop: AtomicBool,
+    /// Voice-overs and music picked in the player, for its edited copies.
+    pub sounds: Mutex<crate::soundtrack::Sounds>,
 }
 
 impl AppState {
@@ -78,6 +86,9 @@ impl AppState {
             recording: Mutex::new(None),
             capturing: AtomicBool::new(false),
             countdown_cancelled: AtomicBool::new(false),
+            countdown_skipped: AtomicBool::new(false),
+            countdown_active: AtomicBool::new(false),
+            recording_busy: AtomicBool::new(false),
             next_session: AtomicU64::new(1),
             notices: Mutex::new(Vec::new()),
             library_after_viewer: AtomicBool::new(false),
@@ -88,6 +99,7 @@ impl AppState {
             overlay_page_ready: AtomicBool::new(false),
             scrolling: AtomicBool::new(false),
             scroll_stop: AtomicBool::new(false),
+            sounds: Mutex::new(crate::soundtrack::Sounds::default()),
         }
     }
 

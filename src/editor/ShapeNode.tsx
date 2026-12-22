@@ -4,6 +4,7 @@ import { Arrow, Circle, Ellipse, Group, Image as KImage, Label, Line, Rect, Tag,
 import type { HighlightShape, PixelateShape, RedactShape, Shape } from "../types";
 import { contrastText, translateShape } from "./geometry";
 import { averageLuma, pixelateRegion } from "./pixelate";
+import { opaqueFill } from "./style";
 
 export const TEXT_FONT = "Segoe UI";
 export const TEXT_WEIGHT = "600";
@@ -179,7 +180,7 @@ export function ShapeNode(props: Props) {
           y={s.y}
           width={s.width}
           height={s.height}
-          fill={s.fill}
+          fill={opaqueFill(s.fill)}
           onDragMove={(e) => snapOnDrag(e)}
           onDragEnd={(e) => onChange({ ...s, x: e.target.x(), y: e.target.y() })}
           onTransformEnd={boxTransformEnd}
@@ -304,8 +305,8 @@ function PixelateNode(props: BoxNodeProps<PixelateShape> & { redacts: RedactShap
   // Blocks are averages: one that straddles a redaction's edge would carry some of what it hides.
   const coversKey = JSON.stringify(redacts.map((r) => [r.x, r.y, r.width, r.height, r.fill]));
   const canvas = useMemo(
-    () => pixelateRegion(image, { x, y, width: s.width, height: s.height }, s.pixelSize, redacts),
-    [image, x, y, s.width, s.height, s.pixelSize, coversKey],
+    () => pixelateRegion(image, { x, y, width: s.width, height: s.height }, s.pixelSize, redacts, s.blur === "smooth"),
+    [image, x, y, s.width, s.height, s.pixelSize, s.blur, coversKey],
   );
   return (
     <KImage

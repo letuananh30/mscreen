@@ -12,6 +12,9 @@ const stored = fc.oneof(
       strokeWidth: fc.oneof(fc.double(), fc.integer({ min: -10, max: 100 }), fc.string()),
       fontSize: fc.oneof(fc.double(), fc.integer({ min: 0, max: 400 }), fc.constant(null)),
       textBg: fc.oneof(fc.boolean(), fc.string()),
+      pixelSize: fc.oneof(fc.double(), fc.integer({ min: -10, max: 100 }), fc.string()),
+      blur: fc.oneof(fc.constantFrom("smooth", "blocks"), fc.string()),
+      redact: fc.oneof(fc.string(), fc.stringMatching(/^#[0-9a-fA-F]{6}$/)),
     },
     { requiredKeys: [] },
   ),
@@ -29,6 +32,11 @@ describe("sanitizeStyle, for any stored value", () => {
         expect(s.fontSize).toBeGreaterThanOrEqual(8);
         expect(s.fontSize).toBeLessThanOrEqual(200);
         expect(typeof s.textBg).toBe("boolean");
+        expect(Number.isInteger(s.pixelSize)).toBe(true);
+        expect(s.pixelSize).toBeGreaterThanOrEqual(4);
+        expect(s.pixelSize).toBeLessThanOrEqual(64);
+        expect(["smooth", "blocks"]).toContain(s.blur);
+        expect(s.redact).toMatch(/^#[0-9a-f]{6}$/i);
       }),
     );
   });

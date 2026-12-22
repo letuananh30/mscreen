@@ -1,5 +1,5 @@
-import { Combine, Copy, FolderInput, LayoutGrid, Monitor, Pencil, Play, Scan, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Combine, Copy, FolderInput, LayoutGrid, Monitor, Pencil, Play, Scan, Square, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type CaptureKind, type CaptureSaved } from "../lib/api";
 import { isOnButton, isTextEntry } from "../lib/dom";
 import { ProblemNotice, useProblem } from "../lib/Problem";
@@ -8,19 +8,23 @@ import { ContextMenu, type MenuEntry } from "../library/ContextMenu";
 import { captureTitle, dayLabel, formatBytes, timeLabel, useEvent } from "../library/Library";
 import { prettyHotkey } from "../library/SettingsPanel";
 import { TicketPicker } from "../library/TicketPicker";
+import { useMarquee } from "../library/useMarquee";
 import { clock } from "../recorder/RecorderBar";
 import type { LibraryItem, QuickState, Settings, TicketInfo } from "../types";
 import "./quick.css";
 
-/** Four columns, four rows in view; the rest of the newest captures scroll, older ones are in the library. */
+/** Three columns, big enough to tell captures apart; the rest of the newest scroll, older ones are in the library. */
 const LIMIT = 60;
-const COLUMNS = 4;
+/** Captures read beyond LIMIT, so ones made while the panel is open can be added without dropping any. */
+const SPARE = 40;
+const COLUMNS = 3;
 /** A row of the library's menu and its frame, in px (library.css): the Move to menu holds what fits above its button. */
 const MENU_ROW = 30;
 const MENU_FRAME = 10;
 
 /**
- * The quick panel: a window in the corner of the screen with the latest captures in a grid, newest first,
+ * The quick panel: a window in the corner of the screen with the latest captures in a grid, oldest first and
+ * the newest appended last, scrolled into view,
  * to drag into a chat or a ticket without opening the library. After a capture it hides itself once its
  * seconds have run out, unless the user reaches for it first: the mouse over it or a drag stops the count,
  * and the panel then stays until closed or the next capture.
@@ -53,8 +57,20 @@ export function QuickPanel() {
   /** The tile the keyboard is on (roving tabindex); Enter or Space selects it. */
   const [focusPath, setFocusPath] = useState<string | null>(null);
   const noteTimer = useRef<number>(undefined);
+  // A drag on the blank between tiles picks every tile its box touches; a drag on a tile still takes it out.
+  const marquee = useMarquee(picked, (paths) => {
+    setPicked(paths);
+    setSelected((s) => (s && paths.includes(s) ? s : (paths[0] ?? null)));
+    setHeld(true);
+  });
   const seq = useRef<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
+  /** Scroll to the newest, at the bottom, once the captures it waits for are drawn. */
+  const toNewest = useRef(true);
+  /** The panel is on screen. Out of sight it changes without showing it: no glide, no fade, no smooth scroll. */
+  const onScreen = useRef(false);
+  /** The oldest capture at the top of the grid when it came on screen: kept there while the panel is open. */
+  const oldest = useRef<string | null>(null);
 
   const say = (text: string) => {
     setNote(text);
@@ -63,37 +79,72 @@ export function QuickPanel() {
   };
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  const refresh = useCallback(() => {
-    api.listLibrary().then((l) => {
-      setItems(l.items.slice(0, LIMIT));
-      setTickets(l.tickets);
-    }, () => undefined);
-  }, []);
+  const refresh = useCallback(
+    (): Promise<void> =>
+      api.listLibrary().then(
+        (l) => {
+          setItems(l.items.slice(0, LIMIT + SPARE));
+          setTickets(l.tickets);
+        },
+        () => undefined,
+      ),
+    [],
+  );
 
-  /** A new seq is a new showing: the new capture selected, nothing left over from the last one. */
-  const apply = useCallback((next: QuickState) => {
-    if (seq.current !== next.seq) {
-      setSelected(next.path);
-      setPicked(next.path ? [next.path] : []);
-      setHeld(false);
-      setNote(null);
-      grid.current?.scrollTo({ top: 0 });
-    }
-    seq.current = next.seq;
-    setQuick(next);
-  }, []);
+  /**
+   * A hidden panel about to show: the list read, the new capture's tile drawn with its picture decoded, the
+   * grid at the newest, all out of sight; then the backend may show it. It shows anyway after a while.
+   */
+  const getReady = useCallback(
+    async (next: QuickState) => {
+      await refresh();
+      const until = performance.now() + 400;
+      const tile = () =>
+        next.path ? grid.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(next.path)}"]`) : grid.current;
+      while (!tile() && performance.now() < until) await new Promise((r) => setTimeout(r, 10));
+      const img = next.path ? tile()?.querySelector("img") : null;
+      if (img) await Promise.race([img.decode().catch(() => undefined), new Promise((r) => setTimeout(r, 250))]);
+      await api.quickReady(next.seq).catch(() => undefined);
+      // What changes from here on is seen as it happens.
+      setTimeout(() => (onScreen.current = true), 50);
+    },
+    [refresh],
+  );
+
+  /**
+   * A new seq is a new showing. After a capture, that capture is selected; opened again from the tray (no
+   * capture), or while a recording is saved, the tiles picked before stay picked.
+   */
+  const apply = useCallback(
+    (next: QuickState) => {
+      const fresh = seq.current !== next.seq;
+      if (fresh) {
+        if (next.path) {
+          setSelected(next.path);
+          setPicked([next.path]);
+        }
+        setHeld(false);
+        setNote(null);
+        toNewest.current = true;
+        onScreen.current = next.shown;
+      }
+      seq.current = next.seq;
+      setQuick(next);
+      if (fresh && !next.shown) void getReady(next);
+      else void refresh();
+    },
+    [getReady, refresh],
+  );
 
   useEffect(() => {
-    refresh();
+    void refresh();
     api.quickState().then(apply, () => undefined);
     api.getSettings().then(setSettings, () => undefined);
     api.recordingStatus().then((s) => setRecording(s.active), () => undefined);
   }, [refresh, apply]);
 
-  useEvent<QuickState>("quick-changed", (next) => {
-    apply(next);
-    refresh();
-  });
+  useEvent<QuickState>("quick-changed", apply);
+  useEvent("quick-hidden", () => (onScreen.current = false));
   useEvent("library-changed", refresh);
   // The panel widens before the Combine dialog opens, so it opens at its full size, and narrows once it has closed.
   const openCombine = (shots: LibraryItem[]) =>
@@ -163,9 +214,40 @@ export function QuickPanel() {
     setSelected(path);
     setPicked([path]);
     say(`Combined ${count} screenshots: drag or copy the new one`);
-    grid.current?.scrollTo({ top: 0 });
-    refresh();
+    toNewest.current = true;
+    void refresh();
   };
+  /** The captures waiting for the user to confirm their delete, shown in place of the footer. */
+  const [confirming, setConfirming] = useState<LibraryItem[] | null>(null);
+  // Focused when the confirm shows, so Enter deletes and the keys stay on the confirm.
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirming) deleteButton.current?.focus();
+  }, [confirming]);
+  const toDelete = several ? pickedItems : current ? [current] : [];
+  const deleteNow = async (doomed: LibraryItem[]) => {
+    setConfirming(null);
+    setHeld(true);
+    const results = await Promise.allSettled(doomed.map((it) => api.deleteItem(it.path)));
+    const failed = doomed.filter((_, i) => results[i].status === "rejected");
+    const gone = new Set(doomed.filter((it) => !failed.includes(it)).map((it) => it.path));
+    setPicked(pickedNow.current.filter((p) => !gone.has(p)));
+    setSelected((s) => (s && gone.has(s) ? null : s));
+    void refresh();
+    if (failed.length) {
+      const reason = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason;
+      fail("Delete", () => void deleteNow(failed))(reason);
+    } else {
+      say(gone.size === 1 ? "Moved to the Recycle Bin" : `Moved ${gone.size} captures to the Recycle Bin`);
+    }
+  };
+  /** Asks first, unless the user turned that off in Settings (as the library does). */
+  const requestDelete = () => {
+    if (toDelete.length === 0) return;
+    if (settings?.confirmDelete === false) void deleteNow(toDelete);
+    else setConfirming(toDelete);
+  };
+
   const openLabel = (it: LibraryItem | null) => (it?.kind === "video" ? "Open in player" : "Open in editor");
   const edit = (it: LibraryItem) => void api.openEditor(it.path).catch(fail(openLabel(it), () => edit(it)));
   const capture = (kind: CaptureKind) => void api.startCapture(kind, "quick").catch(fail("Capture", () => capture(kind)));
@@ -187,7 +269,7 @@ export function QuickPanel() {
       setSelected((s) => (s === it.path ? next : s));
       setPicked(pickedNow.current.map((p) => (p === it.path ? next : p)));
       say(`Moved to ${ticket ?? "Inbox"}`);
-      refresh();
+      void refresh();
     }, fail("Move", () => void move(it, ticket)));
 
   const openMove = (e: React.MouseEvent<HTMLElement>) => {
@@ -212,7 +294,13 @@ export function QuickPanel() {
     const onKey = (e: KeyboardEvent) => {
       // The ticket field and a focused button keep their own keys; the Combine dialog keeps all of them.
       if (e.defaultPrevented || isTextEntry(e.target) || combining) return;
-      if (e.key === "Escape") {
+      if (confirming) {
+        // Enter is the focused Delete button's own; Esc steps back.
+        if (e.key === "Escape") setConfirming(null);
+        return;
+      }
+      if (e.key === "Delete") requestDelete();
+      else if (e.key === "Escape") {
         if (problem) setProblem(null);
         else if (several) pick(selected ?? picked[0], false);
         else close();
@@ -228,7 +316,73 @@ export function QuickPanel() {
   /** Today's captures show their time; older ones their day, since the grid has no day headings. */
   const when = (ms: number) => (dayLabel(ms) === "Today" ? timeLabel(ms) : dayLabel(ms));
 
-  const shown = items.slice(0, saving ? LIMIT - 1 : LIMIT);
+  // At the limit, a new capture would push the oldest out of the top and move every tile a cell. While the
+  // panel is on screen nothing leaves: the list grows from the oldest it showed, and is trimmed out of sight.
+  let count = saving ? LIMIT - 1 : LIMIT;
+  const kept = onScreen.current && oldest.current ? items.findIndex((i) => i.path === oldest.current) : -1;
+  if (kept >= 0) count = Math.max(count, kept + 1);
+  const shown = items.slice(0, count);
+  if (!onScreen.current) oldest.current = shown[shown.length - 1]?.path ?? null;
+  /**
+   * Oldest first: a new capture is appended in the next free cell, and nothing already there moves. Keeping
+   * the newest always in the bottom-right corner would move every tile a cell at each capture.
+   */
+  const ordered = [...shown].reverse();
+  useLayoutEffect(() => {
+    const g = grid.current;
+    if (!g || (!toNewest.current && !saving) || (items.length === 0 && !saving)) return;
+    // A row's worth glides into view; from far up (the panel just opened) it jumps, rather than scroll a long way.
+    const far = g.scrollHeight - g.clientHeight - g.scrollTop > g.clientHeight / 2;
+    g.scrollTo({ top: g.scrollHeight, behavior: far || !onScreen.current ? "auto" : "smooth" });
+    toNewest.current = false;
+  }, [items, saving]);
+
+  // A new capture fades in where it is appended. When tiles do move (one deleted before them), each glides
+  // a cell along its row (FLIP) rather than jumping; one that wraps to the end of the row above comes in from
+  // the right instead of crossing the whole row. Out of sight (`onScreen` false) nothing is animated.
+  const tileSpots = useRef<{ width: number; spots: Map<string, [number, number]> } | null>(null);
+  useLayoutEffect(() => {
+    const g = grid.current;
+    if (!g) return;
+    const spots = new Map<string, [number, number]>();
+    const tiles = [...g.querySelectorAll<HTMLElement>(".quick-tile[data-path]")];
+    for (const el of tiles) {
+      // The cell from layout, in the grid's content (the grid is the offset parent, so scrolling moves
+      // nothing), not getBoundingClientRect: that one includes a glide still running, and a render in its
+      // middle would read a spot between two cells and glide again.
+      spots.set(el.dataset.path!, [el.offsetLeft, el.offsetTop]);
+    }
+    const before = tileSpots.current;
+    tileSpots.current = { width: g.clientWidth, spots };
+    // The first showing, and a resize (the wide Combine layout), are not moves to show.
+    if (!before || before.width !== g.clientWidth || !onScreen.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const step = (tiles[0]?.offsetWidth ?? 0) + (Number.parseFloat(getComputedStyle(g).columnGap) || 0);
+    for (const el of tiles) {
+      const now = spots.get(el.dataset.path!)!;
+      const was = before.spots.get(el.dataset.path!);
+      if (!was) {
+        el.animate([{ opacity: 0, transform: "scale(0.9)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "ease-out" });
+      } else if (was[1] !== now[1]) {
+        // Wrapped to another row: up (moved back) it comes in from the right, down from the left.
+        for (const a of el.getAnimations()) a.cancel();
+        const from = now[1] < was[1] ? step : -step;
+        el.animate([{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }], {
+          duration: 220,
+          easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        });
+      } else if (was[0] !== now[0]) {
+        // Moved again mid-glide (two deletes close together): start from where it is seen, not its old cell.
+        const running = getComputedStyle(el).transform;
+        const seen = new DOMMatrixReadOnly(running === "none" ? undefined : running);
+        for (const a of el.getAnimations()) a.cancel();
+        el.animate([{ transform: `translateX(${was[0] - now[0] + seen.m41}px)` }, { transform: "none" }], {
+          duration: 220,
+          easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        });
+      }
+    }
+  });
   const has = (path: string | null) => !!path && shown.some((i) => i.path === path);
   /** The one tile in the Tab order: the one the keyboard was on, else the selected one, else the newest. */
   const rover = has(focusPath) ? focusPath : has(selected) ? selected : (shown[0]?.path ?? null);
@@ -236,7 +390,7 @@ export function QuickPanel() {
     const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS } as Record<string, number>)[e.key];
     if (step) {
       e.preventDefault();
-      const next = Math.min(Math.max(index + step, 0), shown.length - 1);
+      const next = Math.min(Math.max(index + step, 0), ordered.length - 1);
       grid.current?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus();
     } else if (e.key === " " || (e.key === "Enter" && it.path !== selected)) {
       // Enter on the selected tile goes on to the window: it opens it, as Enter does anywhere in the panel.
@@ -256,6 +410,7 @@ export function QuickPanel() {
         role="option"
         aria-label={captureTitle(it)}
         aria-selected={picked.includes(it.path)}
+        data-path={it.path}
         tabIndex={it.path === rover ? 0 : -1}
         data-fresh={it.path === quick?.path || undefined}
         draggable
@@ -267,7 +422,8 @@ export function QuickPanel() {
         title={`${captureTitle(it)} · ${it.ticket ?? "Inbox"}\nDrag into a chat, a ticket or a folder · Double-click to ${openLabel(it).toLowerCase()} · Ctrl+click to pick several`}
       >
         <div className="quick-thumb">
-          <img src={api.thumbUrl(it)} alt="" loading="lazy" decoding="async" draggable={false} />
+          {/* Not lazy: a hidden panel loads every picture before it shows, so none pops in once seen. */}
+          <img src={api.thumbUrl(it)} alt="" decoding="async" draggable={false} />
           {video && (
             <span className="video-badge">
               <Play size={9} fill="currentColor" />
@@ -341,7 +497,14 @@ export function QuickPanel() {
         </button>
       </header>
 
-      <div className="quick-grid" ref={grid} role="listbox" aria-label="Captures">
+      <div className="quick-grid" ref={grid} role="listbox" aria-label="Captures" onPointerDown={marquee.onPointerDown}>
+        {marquee.box && <div className="marquee" style={marquee.box} />}
+        {items.length > shown.length && (
+          <button className="quick-more" onClick={openLibrary}>
+            Older captures are in the library
+          </button>
+        )}
+        {ordered.map((it, index) => tile(it, index))}
         {saving && (
           <div className="quick-tile saving" data-fresh>
             <div className="quick-thumb">
@@ -352,17 +515,28 @@ export function QuickPanel() {
             </div>
           </div>
         )}
-        {shown.map((it, index) => tile(it, index))}
         {items.length === 0 && !saving && <div className="quick-empty">No captures yet. Capture an area or the screen.</div>}
-        {items.length >= LIMIT && (
-          <button className="quick-more" onClick={openLibrary}>
-            Older captures are in the library
-          </button>
-        )}
       </div>
 
       <footer className="quick-foot">
-        {note ? (
+        {confirming ? (
+          <>
+            <div className="quick-text" role="alert">
+              <div className="quick-title">
+                {confirming.length === 1 ? `Delete ${captureTitle(confirming[0])}?` : `Delete ${confirming.length} captures?`}
+              </div>
+              <div className="quick-sub">
+                {confirming.length === 1 ? "It goes" : "They go"} to the Recycle Bin, with the original and annotations
+              </div>
+            </div>
+            <button className="btn" onClick={() => setConfirming(null)}>
+              Cancel
+            </button>
+            <button ref={deleteButton} className="btn danger" onClick={() => void deleteNow(confirming)}>
+              <Trash2 size={14} /> Delete
+            </button>
+          </>
+        ) : note ? (
           <div className="quick-note" role="status" title={note}>
             {note}
           </div>
@@ -391,7 +565,7 @@ export function QuickPanel() {
         ) : (
           <div className="quick-text quick-sub">Click a capture, or drag it into a chat or a ticket</div>
         )}
-        {several ? (
+        {confirming ? null : several ? (
           <>
             <button className="btn" onClick={() => void copyPicked()} title={`Copy ${pickedItems.length} files (Ctrl+C)`}>
               <Copy size={14} /> Copy
@@ -403,6 +577,9 @@ export function QuickPanel() {
               title={combinable ? "Combine into one image: side by side, top to bottom or in a grid" : "Only screenshots can be combined, not recordings"}
             >
               <Combine size={14} /> Combine
+            </button>
+            <button className="icon-btn" onClick={requestDelete} aria-label={`Delete ${pickedItems.length} captures`} title="Delete (Del)">
+              <Trash2 size={16} />
             </button>
           </>
         ) : (
@@ -426,6 +603,9 @@ export function QuickPanel() {
               title={openLabel(current)}
             >
               <Pencil size={14} /> Edit
+            </button>
+            <button className="icon-btn" disabled={!current} onClick={requestDelete} aria-label="Delete" title="Delete (Del)">
+              <Trash2 size={16} />
             </button>
           </>
         )}

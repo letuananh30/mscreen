@@ -1,19 +1,47 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Shape } from "../types";
-import { COLORS, HIGHLIGHTS, loadStyle, restyle, sanitizeStyle, saveStyle, stepRadius, textColors } from "./style";
+import { COLORS, HIGHLIGHTS, loadStyle, opaqueFill, restyle, sanitizeStyle, saveStyle, stepRadius, textColors } from "./style";
 
 const KEY = "mscreen.editor.style";
-const DEFAULT = { color: COLORS[0], highlight: HIGHLIGHTS[0], strokeWidth: 4, fontSize: 24, textBg: false };
+const DEFAULT = {
+  color: COLORS[0],
+  highlight: HIGHLIGHTS[0],
+  strokeWidth: 4,
+  fontSize: 24,
+  textBg: false,
+  pixelSize: 12,
+  blur: "smooth",
+  redact: "#000000",
+};
 
 describe("sanitizeStyle", () => {
   it("keeps valid values", () => {
-    const s = { color: "#ABCDEF", highlight: "#40c4ff", strokeWidth: 6, fontSize: 18, textBg: true };
+    const s = {
+      color: "#ABCDEF",
+      highlight: "#40c4ff",
+      strokeWidth: 6,
+      fontSize: 18,
+      textBg: true,
+      pixelSize: 20,
+      blur: "blocks",
+      redact: "#ffffff",
+    };
     expect(sanitizeStyle(s)).toEqual(s);
   });
 
   it("replaces each malformed field with its default and drops unknown fields", () => {
     expect(
-      sanitizeStyle({ color: "red", highlight: "#12345", strokeWidth: 1e9, fontSize: Number.NaN, textBg: "yes", extra: 1 }),
+      sanitizeStyle({
+        color: "red",
+        highlight: "#12345",
+        strokeWidth: 1e9,
+        fontSize: Number.NaN,
+        textBg: "yes",
+        pixelSize: 12.5,
+        blur: "soft",
+        redact: "rgba(0,0,0,0.2)",
+        extra: 1,
+      }),
     ).toEqual(DEFAULT);
   });
 
@@ -21,6 +49,10 @@ describe("sanitizeStyle", () => {
     expect(sanitizeStyle({ strokeWidth: 0, fontSize: 7 })).toMatchObject({ strokeWidth: 4, fontSize: 24 });
     expect(sanitizeStyle({ strokeWidth: 50, fontSize: 200 })).toMatchObject({ strokeWidth: 50, fontSize: 200 });
     expect(sanitizeStyle({ strokeWidth: "6" })).toMatchObject({ strokeWidth: 4 });
+    expect(sanitizeStyle({ pixelSize: 3 })).toMatchObject({ pixelSize: 12 });
+    expect(sanitizeStyle({ pixelSize: 65 })).toMatchObject({ pixelSize: 12 });
+    expect(sanitizeStyle({ pixelSize: 4 })).toMatchObject({ pixelSize: 4 });
+    expect(sanitizeStyle({ pixelSize: 64 })).toMatchObject({ pixelSize: 64 });
   });
 
   it.each([null, undefined, 42, "text", []])("falls back to the defaults for %j", (v) => {
@@ -58,7 +90,16 @@ describe("loadStyle and saveStyle", () => {
   });
 
   it("round-trips what it saves, and saves only clean values", () => {
-    const s = { color: "#111111", highlight: "#ff80ab", strokeWidth: 10, fontSize: 48, textBg: true };
+    const s = {
+      color: "#111111",
+      highlight: "#ff80ab",
+      strokeWidth: 10,
+      fontSize: 48,
+      textBg: true,
+      pixelSize: 8,
+      blur: "blocks" as const,
+      redact: "#e53935",
+    };
     saveStyle(s);
     expect(loadStyle()).toEqual(s);
     saveStyle({ ...s, color: "<script>" } as typeof s);
@@ -86,6 +127,8 @@ describe("restyle", () => {
   const step: Shape = { id: "s", type: "step", x: 0, y: 0, n: 1, fill: "#e53935", radius: 10 };
   const mark: Shape = { id: "h", type: "highlight", x: 0, y: 0, width: 5, height: 5, fill: "#ffeb3b" };
   const redact: Shape = { id: "r", type: "redact", x: 0, y: 0, width: 5, height: 5, fill: "#000000" };
+  // Drawn before the blur had a look to choose: no `blur` field.
+  const blur: Shape = { id: "p", type: "pixelate", x: 0, y: 0, width: 5, height: 5, pixelSize: 12 };
 
   it("returns the same shape when nothing applies", () => {
     expect(restyle(line, { fontSize: 32 })).toBe(line);
@@ -93,6 +136,8 @@ describe("restyle", () => {
     expect(restyle(step, { textBg: true })).toBe(step);
     expect(restyle(mark, { color: "#ffffff" })).toBe(mark);
     expect(restyle(redact, { color: "#ffffff" })).toBe(redact);
+    expect(restyle(mark, { redact: "#ffffff" })).toBe(mark);
+    expect(restyle(blur, { color: "#ffffff", strokeWidth: 6 })).toBe(blur);
   });
 
   it("restyles strokes", () => {
@@ -111,5 +156,18 @@ describe("restyle", () => {
     expect(restyle(step, { fontSize: 24 })).toMatchObject({ fill: "#e53935", radius: stepRadius(24) });
     expect(restyle(step, { color: "#1e88e5" })).toMatchObject({ fill: "#1e88e5", radius: 10 });
     expect(restyle(mark, { highlight: "#69f0ae" })).toMatchObject({ fill: "#69f0ae" });
+  });
+
+  it("recolours a redaction, which is always drawn opaque", () => {
+    expect(restyle(redact, { redact: "#ffffff" })).toMatchObject({ fill: "#ffffff" });
+    expect(opaqueFill("#1E88E5")).toBe("#1E88E5");
+    expect(opaqueFill("rgba(0, 0, 0, 0.1)")).toBe("#000000");
+    expect(opaqueFill("#00000080")).toBe("#000000");
+    expect(opaqueFill("transparent")).toBe("#000000");
+  });
+
+  it("restyles a blur, and an old one keeps its blocks until its look is changed", () => {
+    expect(restyle(blur, { pixelSize: 20 })).toMatchObject({ pixelSize: 20, blur: "blocks" });
+    expect(restyle(blur, { blur: "smooth" })).toMatchObject({ pixelSize: 12, blur: "smooth" });
   });
 });

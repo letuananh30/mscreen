@@ -1,4 +1,4 @@
-import type { Shape } from "../types";
+import type { BlurStyle, Shape } from "../types";
 import { contrastText } from "./geometry";
 
 export interface StyleState {
@@ -7,6 +7,11 @@ export interface StyleState {
   strokeWidth: number;
   fontSize: number;
   textBg: boolean;
+  /** Block size of a pixelate box, in image pixels. */
+  pixelSize: number;
+  blur: BlurStyle;
+  /** Colour of a redaction: any, but always fully opaque. */
+  redact: string;
 }
 
 export const COLORS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5", "#8e24aa", "#111111", "#ffffff"];
@@ -26,10 +31,14 @@ export const COLOR_NAMES: Record<string, string> = {
   "#40c4ff": "Blue",
   "#ff80ab": "Pink",
 };
-export const WIDTHS = [2, 4, 6, 10];
-export const FONT_SIZES = [14, 18, 24, 32, 48];
+export const STROKE_MIN = 1;
+export const STROKE_MAX = 50;
+export const FONT_SIZE_MIN = 8;
+export const FONT_SIZE_MAX = 200;
 export const PIXEL_BLOCK = 12;
-/** Redaction is solid black: no colour choice, so it never reads as an ordinary box. */
+export const PIXEL_SIZE_MIN = 4;
+export const PIXEL_SIZE_MAX = 64;
+/** Redaction is solid black unless the user picks another colour; never see-through. */
 export const REDACT_FILL = "#000000";
 
 const DEFAULT_STYLE: StyleState = {
@@ -38,7 +47,15 @@ const DEFAULT_STYLE: StyleState = {
   strokeWidth: 4,
   fontSize: 24,
   textBg: false,
+  pixelSize: PIXEL_BLOCK,
+  blur: "smooth",
+  redact: REDACT_FILL,
 };
+
+/** A whole block size in range; anything else is not one. */
+export function isPixelSize(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= PIXEL_SIZE_MIN && v <= PIXEL_SIZE_MAX;
+}
 
 const KEY = "mscreen.editor.style";
 
@@ -46,6 +63,13 @@ const HEX = /^#[0-9a-f]{6}$/i;
 
 function hexOr(v: unknown, fallback: string): string {
   return typeof v === "string" && HEX.test(v) ? v : fallback;
+}
+
+/** One of the blur looks, given as its own constant so nothing else from `v` is kept. */
+export function blurOr(v: unknown, fallback: BlurStyle): BlurStyle {
+  if (v === "smooth") return "smooth";
+  if (v === "blocks") return "blocks";
+  return fallback;
 }
 
 function numberOr(v: unknown, min: number, max: number, fallback: number): number {
@@ -58,10 +82,21 @@ export function sanitizeStyle(v: unknown): StyleState {
   return {
     color: hexOr(o.color, DEFAULT_STYLE.color),
     highlight: hexOr(o.highlight, DEFAULT_STYLE.highlight),
-    strokeWidth: numberOr(o.strokeWidth, 1, 50, DEFAULT_STYLE.strokeWidth),
-    fontSize: numberOr(o.fontSize, 8, 200, DEFAULT_STYLE.fontSize),
+    strokeWidth: numberOr(o.strokeWidth, STROKE_MIN, STROKE_MAX, DEFAULT_STYLE.strokeWidth),
+    fontSize: numberOr(o.fontSize, FONT_SIZE_MIN, FONT_SIZE_MAX, DEFAULT_STYLE.fontSize),
     textBg: typeof o.textBg === "boolean" ? o.textBg : DEFAULT_STYLE.textBg,
+    pixelSize: isPixelSize(o.pixelSize) ? o.pixelSize : DEFAULT_STYLE.pixelSize,
+    blur: blurOr(o.blur, DEFAULT_STYLE.blur),
+    redact: hexOr(o.redact, DEFAULT_STYLE.redact),
   };
+}
+
+/**
+ * The colour a redaction is drawn in: its own when that is a plain #rrggbb, which has no transparency,
+ * else black. A hand-edited file with a see-through fill must not let what is under it show.
+ */
+export function opaqueFill(fill: string): string {
+  return HEX.test(fill) ? fill : REDACT_FILL;
 }
 
 export function loadStyle(): StyleState {
@@ -113,8 +148,11 @@ export function restyle(s: Shape, changed: Partial<StyleState>): Shape {
     }
     case "highlight":
       return changed.highlight !== undefined ? { ...s, fill: changed.highlight } : s;
-    case "pixelate":
+    case "pixelate": {
+      if (changed.pixelSize === undefined && changed.blur === undefined) return s;
+      return { ...s, pixelSize: changed.pixelSize ?? s.pixelSize, blur: changed.blur ?? s.blur ?? "blocks" };
+    }
     case "redact":
-      return s;
+      return changed.redact !== undefined ? { ...s, fill: changed.redact } : s;
   }
 }

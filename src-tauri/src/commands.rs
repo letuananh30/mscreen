@@ -11,6 +11,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::combine;
+use crate::soundtrack::{self, Music, MusicChoice, VoiceClip, VoicePiece};
 use crate::convert::{self, CompressReport, ExportFormat, ExportReport};
 use crate::flow::{self, Mode, Origin, OverlayResult, RecordingStatus};
 use crate::hotkeys::{self, HotkeyStatus};
@@ -145,17 +146,7 @@ pub fn copy_files(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<(
         .iter()
         .map(|p| checked(&state, p).map(|p| p.to_string_lossy().to_string()))
         .collect::<CmdResult<Vec<_>>>()?;
-    #[cfg(windows)]
-    {
-        use clipboard_win::{options::DoClear, raw, Clipboard};
-        let _open = Clipboard::new_attempts(10).map_err(|e| format!("The clipboard is busy: {e}"))?;
-        raw::set_file_list_with(&files, DoClear).map_err(|e| format!("Could not copy the files: {e}"))
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = files;
-        Err("Copying several files is only supported on Windows".into())
-    }
+    flow::copy_file_list(&files)
 }
 
 #[tauri::command(async)]
@@ -245,7 +236,9 @@ pub fn save_settings(
     let hotkeys_changed = next.hotkey_region != prev.hotkey_region
         || next.hotkey_fullscreen != prev.hotkey_fullscreen
         || next.hotkey_record != prev.hotkey_record
-        || next.hotkey_region_copy != prev.hotkey_region_copy;
+        || next.hotkey_region_copy != prev.hotkey_region_copy
+        || next.hotkey_record_fullscreen != prev.hotkey_record_fullscreen
+        || next.hotkey_pause != prev.hotkey_pause;
     let saved = commit_settings(&app, &state, next)?;
     if hotkeys_changed {
         hotkeys::apply(&app);
@@ -420,9 +413,49 @@ pub fn stop_recording(app: AppHandle) {
     flow::stop_recording(&app);
 }
 
+/// The quick panel's page has drawn showing `seq`; a hidden panel waits for this before it shows.
+#[tauri::command]
+pub fn quick_ready(seq: u64) {
+    crate::quick::ready(seq);
+}
+
+#[tauri::command]
+pub fn pause_recording(app: AppHandle) {
+    flow::pause_recording(&app);
+}
+
+#[tauri::command]
+pub fn resume_recording(app: AppHandle) {
+    flow::resume_recording(&app);
+}
+
+/// `source` is "microphone" or "system".
+#[tauri::command(async)]
+pub fn set_recording_source(app: AppHandle, source: String, on: bool) -> CmdResult<()> {
+    let source = match source.as_str() {
+        "microphone" => crate::audio::Source::Microphone,
+        "system" => crate::audio::Source::System,
+        other => return Err(format!("Unknown sound source “{other}”")),
+    };
+    flow::set_recording_source(&app, source, on)
+}
+
+/// Where a recording was paused: (where in the video, how long), in ms, from its description tag.
+#[tauri::command(async)]
+pub fn video_pauses(state: State<'_, AppState>, path: String) -> CmdResult<Vec<(u64, u64)>> {
+    let video = checked(&state, &path)?;
+    let ffmpeg = convert::locate_ffmpeg()?;
+    Ok(convert::probe_tag(&ffmpeg, &video, "description").map(|d| crate::record::parse_pause_note(&d)).unwrap_or_default())
+}
+
 #[tauri::command]
 pub fn cancel_countdown(state: State<'_, AppState>) {
     state.countdown_cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn skip_countdown(state: State<'_, AppState>) {
+    state.countdown_skipped.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -436,13 +469,39 @@ pub fn list_microphones() -> Vec<String> {
 }
 
 /// Saves the kept parts of a recording, joined, as a new video next to it; the original is kept.
-/// `keep` holds [start, end) pairs in milliseconds. "cut-progress" carries the whole percent done.
+/// `keep` holds [start, end) pairs in milliseconds; `sound` false leaves the sound out of the copy.
+/// "cut-progress" carries the whole percent done.
 #[tauri::command(async)]
-pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep: Vec<(u64, u64)>) -> CmdResult<String> {
+pub fn cut_video(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    keep: Vec<(u64, u64)>,
+    sound: Option<bool>,
+    voices: Option<Vec<VoicePiece>>,
+    music: Option<MusicChoice>,
+) -> CmdResult<String> {
     let video = checked(&state, &path)?;
     if !library::is_video(&video) {
         return Err("Only recordings can be cut".into());
     }
+    // The page names the voice-overs and the music by id; only files registered here are mixed in.
+    let added = {
+        let sounds = lock(&state.sounds);
+        let voices = voices
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| sounds.voice(p.id).map(|f| (f.to_path_buf(), p)).ok_or("A voice-over is no longer there; record it again"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let music = match music {
+            Some(m) => Some((
+                sounds.music(m.id).ok_or("The music file is no longer there; add it again")?.to_path_buf(),
+                m.volume.clamp(0.0, 2.0),
+            )),
+            None => None,
+        };
+        convert::AddedSound { voices, music }
+    };
     let ffmpeg = convert::locate_ffmpeg()?;
     let n = state.next_session.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let tmp = std::env::temp_dir().join(format!("mscreen-trim-{}-{n}.mp4", std::process::id()));
@@ -454,7 +513,7 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
             let _ = app.emit("cut-progress", percent);
         }
     };
-    convert::keep_segments(&ffmpeg, &video, &keep, &tmp, &on_share, &cancel)?;
+    convert::keep_segments(&ffmpeg, &video, &keep, sound.unwrap_or(true), &added, &tmp, &on_share, &cancel)?;
     let kept: u64 = convert::normalize_segments(&keep).iter().map(|(a, b)| b - a).sum();
     let duration = convert::probe_duration_ms(&ffmpeg, &tmp).unwrap_or(kept);
     let saved = library::add_video_variant(&video, &tmp, "edit", duration);
@@ -462,6 +521,50 @@ pub fn cut_video(app: AppHandle, state: State<'_, AppState>, path: String, keep:
     let saved = saved?;
     changed(&app);
     Ok(saved.to_string_lossy().to_string())
+}
+
+/// Starts recording a voice-over from the microphone chosen in Settings; returns its id once listening.
+#[tauri::command(async)]
+pub fn start_voiceover(state: State<'_, AppState>) -> CmdResult<u64> {
+    let microphone = state.settings().microphone_name;
+    lock(&state.sounds).start_voice(microphone)
+}
+
+/// Stops the voice-over `id` and keeps it for the player to play and mix in.
+#[tauri::command(async)]
+pub fn stop_voiceover(state: State<'_, AppState>, id: u64) -> CmdResult<VoiceClip> {
+    let recorder = lock(&state.sounds).take_recording(id).ok_or("This voice-over is not being recorded")?;
+    let (wav, clip) = soundtrack::finish_voice(&convert::locate_ffmpeg()?, id, recorder)?;
+    lock(&state.sounds).add_voice(id, wav);
+    Ok(clip)
+}
+
+/// Asks for a music file; None when the user closed the dialog.
+#[tauri::command(async)]
+pub fn pick_music(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<Music>> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Add music to the recording")
+        .add_filter("Music", &["mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "wma"])
+        .blocking_pick_file();
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let ffmpeg = convert::locate_ffmpeg()?;
+    if !convert::has_audio(&ffmpeg, &path) {
+        return Err(format!("{} has no sound mscreen can read", path.display()));
+    }
+    let duration_ms = convert::probe_duration_ms(&ffmpeg, &path)?;
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let id = lock(&state.sounds).add_music(path);
+    Ok(Some(Music { id, name, duration_ms }))
+}
+
+/// Whether a recording has sound, so the player offers to leave it out of the saved copy.
+#[tauri::command(async)]
+pub fn video_has_sound(state: State<'_, AppState>, path: String) -> CmdResult<bool> {
+    let video = checked(&state, &path)?;
+    Ok(convert::has_audio(&convert::locate_ffmpeg()?, &video))
 }
 
 /// What the overlay draws, read by its page when it loads; later changes come as `overlay-session` events.

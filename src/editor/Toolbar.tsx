@@ -21,8 +21,23 @@ import {
   ZoomOut,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ToolId } from "../types";
-import { COLOR_NAMES, COLORS, FONT_SIZES, HIGHLIGHTS, WIDTHS, type StyleState } from "./style";
+import { ZOOM_MAX, ZOOM_MIN } from "./EditorStage";
+import {
+  blurOr,
+  COLOR_NAMES,
+  COLORS,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  HIGHLIGHTS,
+  isPixelSize,
+  PIXEL_SIZE_MAX,
+  PIXEL_SIZE_MIN,
+  STROKE_MAX,
+  STROKE_MIN,
+  type StyleState,
+} from "./style";
 
 interface ToolDef {
   id: ToolId;
@@ -56,9 +71,122 @@ const TOOL_GROUPS: ToolId[][] = [
 ];
 
 const PIXELATE_HINT = "Pixelate blurs, and blur can be undone: for secrets use Redact";
-const REDACT_HINT = "Redact covers for good: solid black in every saved copy";
+const REDACT_HINT = "Redact covers for good: solid colour in every saved copy";
 
-export type ToolStyleKind = "stroke" | "text" | "step" | "highlight" | "none";
+export type ToolStyleKind = "stroke" | "text" | "step" | "highlight" | "pixelate" | "redact" | "none";
+
+/**
+ * A number typed or stepped. It is taken only when whole and in range: `live` takes it at once, so the
+ * arrows show their effect, else on Enter or on leaving the field. Esc leaves without taking it.
+ */
+function NumberField({
+  value,
+  min,
+  max,
+  label,
+  title,
+  suffix,
+  live,
+  autoFocus,
+  onChange,
+  onDone,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  label: string;
+  title: string;
+  suffix: string;
+  live?: boolean;
+  autoFocus?: boolean;
+  onChange(v: number): void;
+  onDone?(): void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // A ref, not state: Esc sets it and blurs in the same handler, before a re-render.
+  const cancelled = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocus) input.current?.focus();
+  }, [autoFocus]);
+  const valid = (text: string) => {
+    const n = Number(text);
+    return text !== "" && Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+  return (
+    <label className="num-field" title={title}>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={1}
+        aria-label={label}
+        ref={input}
+        value={draft ?? String(value)}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const n = valid(e.target.value);
+          if (live && n !== null) onChange(n);
+        }}
+        onBlur={() => {
+          const n = draft === null ? null : valid(draft);
+          if (!live && !cancelled.current && n !== null && n !== value) onChange(n);
+          setDraft(null);
+          cancelled.current = false;
+          onDone?.();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") cancelled.current = true;
+          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+        }}
+      />
+      <span>{suffix}</span>
+    </label>
+  );
+}
+
+const ZOOM_PCT_MIN = Math.round(ZOOM_MIN * 100);
+const ZOOM_PCT_MAX = Math.round(ZOOM_MAX * 100);
+
+/** The live zoom; a click turns it into a field to type a percent, with Fit beside it. */
+function ZoomField({ pct, onZoomTo, onFit }: { pct: number; onZoomTo(pct: number): void; onFit(): void }) {
+  const [editing, setEditing] = useState(false);
+  if (!editing) {
+    return (
+      <button className="zoom-pct" onClick={() => setEditing(true)} title="Zoom: click to type a percent">
+        {pct}%
+      </button>
+    );
+  }
+  return (
+    <span className="zoom-edit">
+      <NumberField
+        value={pct}
+        min={ZOOM_PCT_MIN}
+        max={ZOOM_PCT_MAX}
+        label="Zoom percent"
+        title={`Zoom, ${ZOOM_PCT_MIN}–${ZOOM_PCT_MAX}%`}
+        suffix="%"
+        autoFocus
+        onChange={onZoomTo}
+        onDone={() => setEditing(false)}
+      />
+      <button
+        className="btn"
+        // Before the field's blur closes the editing, so the click still lands.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          onFit();
+          setEditing(false);
+        }}
+        title="Fit to window (Ctrl+0)"
+      >
+        Fit
+      </button>
+    </span>
+  );
+}
 
 interface Props {
   tool: ToolId;
@@ -75,6 +203,7 @@ interface Props {
   onCopy(): void;
   onLibrary(): void;
   onZoom(kind: "in" | "out" | "fit"): void;
+  onZoomTo(pct: number): void;
   onCropApply(): void;
   onCropCancel(): void;
   onCropReset(): void;
@@ -82,17 +211,18 @@ interface Props {
 
 export function Toolbar(p: Props) {
   const colors = p.styleKind === "highlight" ? HIGHLIGHTS : COLORS;
-  const current = p.styleKind === "highlight" ? p.style.highlight : p.style.color;
-  const setColor = (c: string) => p.onStyle(p.styleKind === "highlight" ? { highlight: c } : { color: c });
+  const current = p.styleKind === "highlight" ? p.style.highlight : p.styleKind === "redact" ? p.style.redact : p.style.color;
+  const setColor = (c: string) =>
+    p.onStyle(p.styleKind === "highlight" ? { highlight: c } : p.styleKind === "redact" ? { redact: c } : { color: c });
   // The empty style area teaches the privacy tools at the moment they are picked up. It takes the
   // spacer's room and cuts the words short, so the toolbar never grows a second row and moves the image.
   const hint =
-    p.tool === "pixelate" ? (
+    p.tool === "pixelate" || p.styleKind === "pixelate" ? (
       <div className="tool-hint warn" title={PIXELATE_HINT}>
         <TriangleAlert size={14} />
         <span>{PIXELATE_HINT}</span>
       </div>
-    ) : p.tool === "redact" ? (
+    ) : p.tool === "redact" || p.styleKind === "redact" ? (
       <div className="tool-hint" title={REDACT_HINT}>
         <span>{REDACT_HINT}</span>
       </div>
@@ -145,6 +275,31 @@ export function Toolbar(p: Props) {
         </div>
       ) : p.styleKind === "none" ? (
         hint
+      ) : p.styleKind === "pixelate" ? (
+        <>
+          <div className="tool-group">
+            <select
+              value={p.style.blur}
+              onChange={(e) => p.onStyle({ blur: blurOr(e.target.value, p.style.blur) })}
+              title="Look of the blur"
+              aria-label="Look of the blur"
+            >
+              <option value="smooth">Smooth</option>
+              <option value="blocks">Blocks</option>
+            </select>
+            <NumberField
+              value={p.style.pixelSize}
+              min={PIXEL_SIZE_MIN}
+              max={PIXEL_SIZE_MAX}
+              label="Blur size in pixels"
+              title={`Blur size, ${PIXEL_SIZE_MIN}–${PIXEL_SIZE_MAX} px: bigger hides more`}
+              suffix="px"
+              live
+              onChange={(v) => isPixelSize(v) && p.onStyle({ pixelSize: v })}
+            />
+          </div>
+          {hint}
+        </>
       ) : (
         (
           <div className="tool-group">
@@ -163,30 +318,28 @@ export function Toolbar(p: Props) {
               <input type="color" aria-label="Custom color" value={current} onChange={(e) => setColor(e.target.value)} />
             </label>
             {p.styleKind === "stroke" && (
-              <select
+              <NumberField
                 value={p.style.strokeWidth}
-                onChange={(e) => p.onStyle({ strokeWidth: Number(e.target.value) })}
-                title="Line width"
-              >
-                {WIDTHS.map((w) => (
-                  <option key={w} value={w}>
-                    {w}px
-                  </option>
-                ))}
-              </select>
+                min={STROKE_MIN}
+                max={STROKE_MAX}
+                label="Line width in pixels"
+                title={`Line width, ${STROKE_MIN}–${STROKE_MAX} px`}
+                suffix="px"
+                live
+                onChange={(v) => p.onStyle({ strokeWidth: v })}
+              />
             )}
             {(p.styleKind === "text" || p.styleKind === "step") && (
-              <select
+              <NumberField
                 value={p.style.fontSize}
-                onChange={(e) => p.onStyle({ fontSize: Number(e.target.value) })}
-                title="Size"
-              >
-                {FONT_SIZES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+                min={FONT_SIZE_MIN}
+                max={FONT_SIZE_MAX}
+                label="Size in pixels"
+                title={`Size, ${FONT_SIZE_MIN}–${FONT_SIZE_MAX} px`}
+                suffix="px"
+                live
+                onChange={(v) => p.onStyle({ fontSize: v })}
+              />
             )}
             {p.styleKind === "text" && (
               <label className="check" title="Put the text on a filled box">
@@ -197,6 +350,7 @@ export function Toolbar(p: Props) {
           </div>
         )
       )}
+      {p.styleKind === "redact" && hint}
 
       {!hint && <div className="spacer" />}
 
@@ -211,9 +365,7 @@ export function Toolbar(p: Props) {
         <button className="icon-btn wide-only" onClick={() => p.onZoom("out")} title="Zoom out (Ctrl+-)">
           <ZoomOut size={18} />
         </button>
-        <button className="zoom-pct" onClick={() => p.onZoom("fit")} title="Fit to window (Ctrl+0)">
-          {p.zoomPct}%
-        </button>
+        <ZoomField pct={p.zoomPct} onZoomTo={p.onZoomTo} onFit={() => p.onZoom("fit")} />
         <button className="icon-btn wide-only" onClick={() => p.onZoom("in")} title="Zoom in (Ctrl+=)">
           <ZoomIn size={18} />
         </button>

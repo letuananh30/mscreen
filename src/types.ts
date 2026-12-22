@@ -67,9 +67,14 @@ export interface HighlightShape extends ShapeBase, Rect {
   fill: string;
 }
 
+/** How a pixelate box looks: soft, or as square blocks. Both keep the same averages of what is under it. */
+export type BlurStyle = "smooth" | "blocks";
+
 export interface PixelateShape extends ShapeBase, Rect {
   type: "pixelate";
   pixelSize: number;
+  /** Missing on boxes drawn before there was a choice: those stay "blocks". */
+  blur?: BlurStyle;
 }
 
 /** An opaque box: what it covers is gone from the saved image for good. */
@@ -167,6 +172,14 @@ export interface RecordingStatus {
   bytes: number;
   /** The tracker's attachment limit from settings; 0 is off. */
   limitMb: number;
+  /** Paused: nothing is being grabbed until it resumes. */
+  paused: boolean;
+  /** When the current pause began, in ms since 1970; the timer stands still from there. */
+  pausedSinceMs: number | null;
+  /** The pauses that have ended, together, in ms: left out of the timer. */
+  pausedTotalMs: number;
+  /** A pause or resume is under way. */
+  busy: boolean;
 }
 
 export interface Failure {
@@ -213,6 +226,8 @@ export interface Settings {
   hotkeyFullscreen: string;
   openEditorAfterCapture: boolean;
   copyAfterCapture: boolean;
+  /** A recording, once saved, goes on the clipboard as the file. */
+  copyRecordingAfterSave: boolean;
   launchAtStartup: boolean;
   theme: ThemePref;
   hotkeyRecord: string;
@@ -223,12 +238,18 @@ export interface Settings {
   recordFps: number;
   /** Seconds counted down before a recording starts; 0 starts at once. */
   recordCountdown: number;
+  /** Rings where the mouse is pressed, recorded with the video. */
+  recordShowClicks: boolean;
   /** Percent kept by lossy exports (JPEG, WebP, AVIF, WebM; MP4, MKV and MOV below 100). */
   exportQuality: number;
   /** Ask before sending captures or exported files to the Recycle Bin. */
   confirmDelete: boolean;
   /** Captures an area straight to the clipboard, without the editor. */
   hotkeyRegionCopy: string;
+  /** Records the whole screen the mouse is on; pressed again, it stops. */
+  hotkeyRecordFullscreen: string;
+  /** Pauses or resumes the recording; held only while one is running. */
+  hotkeyPause: string;
   /** Largest attachment the ticket tracker takes, in MB; 0 turns the warning off. */
   attachmentLimitMb: number;
   /** Win+Shift+S opens mscreen's area capture instead of Snipping Tool. */
@@ -243,7 +264,7 @@ export interface Settings {
   windowTagsStripped: boolean;
 }
 
-export type ThemePref = "system" | "light" | "dark" | "twice";
+export type ThemePref = "system" | "light" | "dark" | "twice" | "pinkdark";
 
 /** What the quick panel shows; it starts over each time `seq` changes. */
 export interface QuickState {
@@ -258,6 +279,8 @@ export interface QuickState {
   waiting: boolean;
   /** Hides itself after the seconds in settings; false when opened from the tray. */
   autoHide: boolean;
+  /** Already on screen: the change shows as it happens. Otherwise the page gets it drawn out of sight first. */
+  shown: boolean;
 }
 
 export interface HotkeyStatus {
@@ -265,6 +288,8 @@ export interface HotkeyStatus {
   regionCopy: string | null;
   fullscreen: string | null;
   record: string | null;
+  recordFullscreen: string | null;
+  pause: string | null;
 }
 
 /** Window bounds relative to the monitor's top-left corner, in physical pixels. */
@@ -326,4 +351,27 @@ export interface OverlayResult {
   kind: CaptureKind;
   windowTitle: string | null;
   appName: string | null;
+}
+
+/** A voice-over just recorded in the player: when its first sample was heard, and how long it is. */
+export interface VoiceClip {
+  id: number;
+  /** Milliseconds since 1970. */
+  startedMs: number;
+  durationMs: number;
+}
+
+/** A piece of a voice-over on the recording's own timeline: `lenMs` of voice `id` from `fromMs`, heard at `atMs`. */
+export interface VoicePiece {
+  id: number;
+  atMs: number;
+  fromMs: number;
+  lenMs: number;
+}
+
+/** A music file picked for the edited copy. */
+export interface Music {
+  id: number;
+  name: string;
+  durationMs: number;
 }

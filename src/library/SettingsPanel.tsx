@@ -2,6 +2,7 @@ import { FileOutput, Keyboard, SlidersHorizontal, Video, X, type LucideIcon } fr
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useDialogFocus } from "../lib/dialog";
+import { takesTypingKey } from "../lib/hotkey";
 import { ProblemNotice, useProblem } from "../lib/Problem";
 import type { HotkeyStatus, Settings, ThemePref } from "../types";
 
@@ -10,10 +11,12 @@ const PRESETS = [
   "Ctrl+PrintScreen",
   "Shift+PrintScreen",
   "Ctrl+Shift+PrintScreen",
+  "Ctrl+Alt+PrintScreen",
   "Ctrl+Shift+KeyA",
   "Ctrl+Shift+KeyS",
   "Ctrl+Alt+KeyA",
   "Ctrl+Alt+KeyS",
+  "Ctrl+Alt+KeyP",
   "F9",
   "F10",
 ];
@@ -26,8 +29,6 @@ export function prettyHotkey(v: string): string {
 }
 
 const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);
-/** Keys no app types with, so they may be a hotkey on their own. */
-const LONE_KEY = /^(F([1-9]|1\d|2[0-4])|PrintScreen)$/;
 
 function HotkeyField({
   label,
@@ -42,18 +43,22 @@ function HotkeyField({
   note?: string | null;
 }) {
   const [recording, setRecordingState] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  /** A typing key just pressed, waiting for the user to say they want it taken from every app. */
+  const [pending, setPending] = useState<string | null>(null);
   const recordingRef = useRef(false);
+  /** Space taken as the hotkey: its key-up must not click "Set key" again. */
+  const swallowSpaceUp = useRef(false);
   const noteId = useId();
   const options = PRESETS.includes(value) ? PRESETS : [value, ...PRESETS];
-  const shown = refused ?? note;
+  const typingKey = takesTypingKey(value);
+  const described = pending || note || typingKey ? noteId : undefined;
 
   // While recording, the app's own hotkeys are released; otherwise pressing PrtScn would start a capture.
   const setRecording = (on: boolean) => {
     if (recordingRef.current === on) return;
     recordingRef.current = on;
     setRecordingState(on);
-    setRefused(null);
+    if (on) setPending(null);
     void api.setHotkeysPaused(on);
   };
   useEffect(
@@ -70,19 +75,18 @@ function HotkeyField({
     e.preventDefault();
     if (e.key === "Escape") return setRecording(false);
     if (MODIFIER_KEYS.has(e.key)) return;
-    // A hotkey is taken from every app: a plain or shifted letter could no longer be typed anywhere.
-    if (!mod && !LONE_KEY.test(e.code)) {
-      const typed = `${e.shiftKey ? "Shift + " : ""}${prettyHotkey(e.code)}`;
-      return setRefused(`“${typed}” would stop working for typing: add Ctrl or Alt`);
-    }
     const parts: string[] = [];
     if (e.ctrlKey) parts.push("Ctrl");
     if (e.altKey) parts.push("Alt");
     if (e.shiftKey) parts.push("Shift");
     if (e.metaKey) parts.push("Super");
     parts.push(e.code);
-    onChange(parts.join("+"));
+    const combo = parts.join("+");
+    swallowSpaceUp.current = e.key === " ";
     setRecording(false);
+    // A hotkey is taken from every app: a plain or shifted letter could no longer be typed anywhere.
+    if (takesTypingKey(combo)) return setPending(combo);
+    onChange(combo);
   };
 
   return (
@@ -90,7 +94,7 @@ function HotkeyField({
       <label className="field">
         <span>{label}</span>
         <span className="hotkey-field">
-          <select value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={shown ? noteId : undefined}>
+          <select value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={described}>
             {options.map((p) => (
               <option key={p} value={p}>
                 {prettyHotkey(p)}
@@ -99,20 +103,48 @@ function HotkeyField({
           </select>
           <button
             className="btn"
-            aria-describedby={shown ? noteId : undefined}
+            aria-describedby={described}
             onClick={() => setRecording(true)}
             onBlur={() => setRecording(false)}
             onKeyDown={recording ? record : undefined}
-            onKeyUp={recording ? (e) => e.code === "PrintScreen" && record(e) : undefined}
+            onKeyUp={(e) => {
+              if (recording && e.code === "PrintScreen") record(e);
+              else if (swallowSpaceUp.current && e.key === " ") {
+                swallowSpaceUp.current = false;
+                e.preventDefault();
+              }
+            }}
           >
             {recording ? "Press the keys" : "Set key"}
           </button>
         </span>
       </label>
-      {shown && (
-        <p className="hint error" id={noteId} role={refused ? "alert" : undefined}>
-          {shown}
+      {pending ? (
+        <div className="hint warn hotkey-confirm" id={noteId} role="alert">
+          <span>“{prettyHotkey(pending)}” will no longer type in any app while mscreen is running.</span>
+          <button
+            className="btn"
+            onClick={() => {
+              onChange(pending);
+              setPending(null);
+            }}
+          >
+            Use it anyway
+          </button>
+          <button className="btn" onClick={() => setPending(null)}>
+            Keep {prettyHotkey(value)}
+          </button>
+        </div>
+      ) : note ? (
+        <p className="hint error" id={noteId}>
+          {note}
         </p>
+      ) : (
+        typingKey && (
+          <p className="hint warn" id={noteId}>
+            “{prettyHotkey(value)}” does not type in other apps while mscreen is running.
+          </p>
+        )
       )}
     </>
   );
@@ -123,6 +155,8 @@ const HOTKEYS = [
   { key: "hotkeyRegionCopy", status: "regionCopy", label: "Capture area to clipboard" },
   { key: "hotkeyFullscreen", status: "fullscreen", label: "Capture screen" },
   { key: "hotkeyRecord", status: "record", label: "Record area" },
+  { key: "hotkeyRecordFullscreen", status: "recordFullscreen", label: "Record screen" },
+  { key: "hotkeyPause", status: "pause", label: "Pause or resume recording" },
 ] as const;
 
 /** Another action that has the same key in the draft; the backend refuses it too, but only after Save. */
@@ -150,7 +184,7 @@ interface Props {
   onSaved(s: Settings, status: HotkeyStatus): void;
 }
 
-const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record);
+const hasErrors = (st: HotkeyStatus | null | undefined) => !!(st?.region || st?.regionCopy || st?.fullscreen || st?.record || st?.recordFullscreen || st?.pause);
 
 export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus = null, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState(settings);
@@ -360,8 +394,17 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                       checked={draft.copyAfterCapture}
                       onChange={(e) => set("copyAfterCapture", e.target.checked)}
                     />
-                    Copy it to the clipboard
+                    Copy a screenshot to the clipboard
                   </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.copyRecordingAfterSave}
+                      onChange={(e) => set("copyRecordingAfterSave", e.target.checked)}
+                    />
+                    Copy a recording to the clipboard once it is saved
+                  </label>
+                  <p className="hint">A recording goes on it as the file: paste it into a chat, a folder or an upload box.</p>
                 </section>
 
                 <section>
@@ -371,7 +414,9 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                       <option value="system">Match Windows</option>
                       <option value="light">Light</option>
                       <option value="dark">Dark</option>
-                      <option value="twice">TWICE pink</option>
+                      {/* "twice" stays the stored name, so settings saved before keep their theme. */}
+                      <option value="twice">Pink, light</option>
+                      <option value="pinkdark">Pink, dark</option>
                     </select>
                   </label>
                   <label className="check">
@@ -406,6 +451,9 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                     />
                     {h.key === "hotkeyRegionCopy" && (
                       <p className="hint">Saves to the library too, but skips the editor: paste it straight into the ticket.</p>
+                    )}
+                    {h.key === "hotkeyPause" && (
+                      <p className="hint">Only while recording: the rest of the time other apps keep this key.</p>
                     )}
                   </Fragment>
                 ))}
@@ -459,6 +507,14 @@ export function SettingsPanel({ settings, initialTab = "general", hotkeyStatus =
                       </option>
                     ))}
                   </select>
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={draft.recordShowClicks}
+                    onChange={(e) => set("recordShowClicks", e.target.checked)}
+                  />
+                  Show clicks in the recording
                 </label>
                 <label className="field">
                   <span>Countdown before recording</span>

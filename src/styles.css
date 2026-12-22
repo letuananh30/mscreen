@@ -73,7 +73,7 @@
   color-scheme: light;
 }
 
-/* TWICE's colours: magenta for the accent, apricot behind images. */
+/* Pink, light: magenta for the accent, apricot behind images. */
 :root[data-theme="twice"] {
   --bg: #fff0f6;
   --panel: #ffffff;
@@ -106,8 +106,52 @@
   color-scheme: light;
 }
 
+/* Pink, dark: near-black surfaces with a pink accent. --accent-fill is darker, for white text on it. */
+:root[data-theme="pinkdark"] {
+  --bg: #121014;
+  --panel: #1b171c;
+  --panel-2: #251e26;
+  --border: #3a2c37;
+  --text: #f4e8ef;
+  --muted: #b496a8;
+  --accent: #ff5fa2;
+  --accent-weak: rgba(255, 95, 162, 0.18);
+  --accent-fill: #d61f74;
+  --danger-fill: #dc2626;
+  --danger: #ef4444;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --border-strong: #5a4255;
+  --on-accent: #fff;
+  --text-strong: #fff;
+  --chip-text: #ffc2dc;
+  --danger-text: #fca5a5;
+  --ok-text: #86efac;
+  --warn-bg: rgba(245, 158, 11, 0.12);
+  --warn-border: rgba(245, 158, 11, 0.35);
+  --warn-text: #fcd34d;
+  --canvas: #0c0a0d;
+  --swatch-ring: rgba(255, 255, 255, 0.18);
+  --toast-bg: #0b090b;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --backdrop: rgba(0, 0, 0, 0.55);
+
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
+}
+
+/* The box a drag on the blank of the library or the quick panel draws (useMarquee), in the scrolling
+   content, so it scrolls with the captures it touches. */
+.marquee {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
 }
 
 /* Windows drawn over the screen; index.html sets the class before the first paint. */

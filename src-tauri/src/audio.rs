@@ -78,6 +78,12 @@ impl<W: Write> PcmWriter<W> {
         Ok(())
     }
 
+    /// Silence up to `now`: what a source turned off, or turned on late, did not hear.
+    pub fn catch_up(&mut self, now: Instant) -> std::io::Result<()> {
+        let behind = self.expected_frames(now).saturating_sub(self.frames_written);
+        self.silence(behind)
+    }
+
     /// Pads to `end` so a silent tail is not lost, then flushes.
     pub fn finish(mut self, end: Instant) -> std::io::Result<W> {
         let behind = self.expected_frames(end).saturating_sub(self.frames_written);
@@ -140,50 +146,77 @@ where
     )
 }
 
+/// What the recording thread is asked to do.
+enum Command {
+    /// Open the device (true) or close it (false); the file goes on, silent while closed.
+    Listen(bool, mpsc::Sender<Result<()>>),
+    Stop,
+}
+
 /// A recording running on its own thread (cpal streams must stay on the thread that made them).
 pub struct Recorder {
-    stop: mpsc::Sender<()>,
+    commands: mpsc::Sender<Command>,
     done: thread::JoinHandle<Result<Track>>,
 }
 
 impl Recorder {
     /// Starts recording into `path`; returns once the device is capturing, or with the reason it cannot.
-    pub fn start(source: Source, mic_name: Option<String>, path: &Path) -> Result<Self> {
+    /// `origin` is where the file's time starts, when that is before now (a source turned on during a
+    /// recording): the file opens with silence up to now, so it lines up like one started at `origin`.
+    pub fn start(source: Source, mic_name: Option<String>, path: &Path, origin: Option<(Instant, SystemTime)>) -> Result<Self> {
         let path = path.to_path_buf();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (commands_tx, commands) = mpsc::channel::<Command>();
         let done = thread::spawn(move || -> Result<Track> {
             let fail = |e: String| {
                 let _ = ready_tx.send(Err(e.clone()));
                 e
             };
             let (device, supported) = device_for(source, mic_name.as_deref()).map_err(fail)?;
-            let config: cpal::StreamConfig = supported.into();
+            let config: cpal::StreamConfig = supported.clone().into();
             let file = File::create(&path).map_err(|e| fail(format!("Could not create {}: {e}", path.display())))?;
             let writer = Arc::new(Mutex::new(None));
-            let stream = match supported.sample_format() {
-                SampleFormat::F32 => build::<f32>(&device, config, writer.clone()),
-                SampleFormat::I16 => build::<i16>(&device, config, writer.clone()),
-                SampleFormat::I24 => build::<cpal::I24>(&device, config, writer.clone()),
-                SampleFormat::I32 => build::<i32>(&device, config, writer.clone()),
-                SampleFormat::U16 => build::<u16>(&device, config, writer.clone()),
-                other => return Err(fail(format!("Unsupported audio format {other}"))),
-            }
-            .map_err(|e| fail(format!("Could not open the audio device: {e}")))?;
-            let started_at = Instant::now();
-            let started = SystemTime::now();
-            *writer.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(PcmWriter::new(
+            let open = || -> Result<cpal::Stream> {
+                let stream = match supported.sample_format() {
+                    SampleFormat::F32 => build::<f32>(&device, config.clone(), writer.clone()),
+                    SampleFormat::I16 => build::<i16>(&device, config.clone(), writer.clone()),
+                    SampleFormat::I24 => build::<cpal::I24>(&device, config.clone(), writer.clone()),
+                    SampleFormat::I32 => build::<i32>(&device, config.clone(), writer.clone()),
+                    SampleFormat::U16 => build::<u16>(&device, config.clone(), writer.clone()),
+                    other => return Err(format!("Unsupported audio format {other}")),
+                }
+                .map_err(|e| format!("Could not open the audio device: {e}"))?;
+                // Whatever was not heard since the file's start, or since the device was closed, is silence.
+                if let Some(w) = writer.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    w.catch_up(Instant::now()).map_err(|e| format!("Could not write the audio file: {e}"))?;
+                }
+                stream.play().map_err(|e| format!("Could not start recording audio: {e}"))?;
+                Ok(stream)
+            };
+            let (started_at, started) = origin.unwrap_or_else(|| (Instant::now(), SystemTime::now()));
+            *writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(PcmWriter::new(
                 BufWriter::new(file),
                 config.sample_rate,
                 config.channels,
                 started_at,
                 source == Source::System,
             ));
-            stream.play().map_err(|e| fail(format!("Could not start recording audio: {e}")))?;
+            let mut stream = Some(open().map_err(fail)?);
             let _ = ready_tx.send(Ok(()));
 
-            let _ = stop_rx.recv();
+            // Stop, or the recording gone without saying so: either way the file is finished.
+            while let Ok(Command::Listen(on, reply)) = commands.recv() {
+                let result = match (on, stream.is_some()) {
+                    (true, false) => open().map(|s| stream = Some(s)),
+                    // Closing the device, not muting it: Windows no longer shows it in use.
+                    (false, true) => {
+                        stream = None;
+                        Ok(())
+                    }
+                    _ => Ok(()),
+                };
+                let _ = reply.send(result);
+            }
             let end = Instant::now();
             drop(stream);
             let w = writer.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -193,14 +226,21 @@ impl Recorder {
             Ok(Track { path, sample_rate: config.sample_rate, channels: config.channels, started })
         });
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self { stop: stop_tx, done }),
+            Ok(Ok(())) => Ok(Self { commands: commands_tx, done }),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(done.join().map_or_else(|_| "The audio thread crashed".into(), |r| r.err().unwrap_or_default())),
         }
     }
 
+    /// Opens or closes the device; returns once it is done, or with the reason it could not open.
+    pub fn listen(&self, on: bool) -> Result<()> {
+        let (reply, answer) = mpsc::channel();
+        self.commands.send(Command::Listen(on, reply)).map_err(|_| "The audio thread has stopped".to_string())?;
+        answer.recv().map_err(|_| "The audio thread has stopped".to_string())?
+    }
+
     pub fn stop(self) -> Result<Track> {
-        let _ = self.stop.send(());
+        let _ = self.commands.send(Command::Stop);
         self.done.join().map_err(|_| "The audio thread crashed".to_string())?
     }
 }
@@ -244,7 +284,7 @@ mod tests {
     fn records_from_the_real_devices() {
         let tmp = tempfile::tempdir().unwrap();
         for (source, name) in [(Source::System, "system.f32"), (Source::Microphone, "mic.f32")] {
-            let rec = match Recorder::start(source, None, &tmp.path().join(name)) {
+            let rec = match Recorder::start(source, None, &tmp.path().join(name), None) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{source:?}: {e}");

@@ -42,6 +42,7 @@ import { prettyHotkey, SettingsPanel, type SettingsTab } from "./SettingsPanel";
 import { CombineDialog, combineTicketFor } from "./CombineDialog";
 import { DialogBackdrop } from "./DialogBackdrop";
 import { TicketPicker } from "./TicketPicker";
+import { useMarquee } from "./useMarquee";
 import "./library.css";
 
 const ALL = "*";
@@ -294,6 +295,7 @@ export function Library() {
   const byDay = sorting.id === "modified";
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<string[]>([]);
+  const marquee = useMarquee(selection, setSelection);
   // The card a Shift+click range starts from.
   const anchor = useRef<string | null>(null);
   /** The open menu of the selection: all of it on a right-click, one part of it under a button of the title row. */
@@ -464,6 +466,18 @@ export function Library() {
     setSelection(path ? [path] : []);
     anchor.current = path;
   };
+
+  // Another folder or ticket is another place, as in Explorer: what was picked in the last one is let go,
+  // so nothing picked out of sight can be deleted or moved along with what is in view.
+  const lastScope = useRef(scope);
+  useEffect(() => {
+    if (lastScope.current === scope) return;
+    lastScope.current = scope;
+    selectOnly(null);
+  }, [scope]);
+
+  // A capture or recording just made is what the user works on next: it alone is picked, as in the quick panel.
+  useEvent<string>("capture-created", (path) => selectOnly(path));
 
   /** Click selects one card, Ctrl+click toggles one, Shift+click selects the range from the last click. */
   const clickCard = (path: string, e: React.MouseEvent) => {
@@ -864,7 +878,7 @@ export function Library() {
   const closeTicketMenu = useCallback(() => setTicketMenu(null), []);
   const confirmCount = tickets.find((t) => t.name === confirmTicket)?.count ?? 0;
 
-  const hotkeyErrors = [hotkeys?.region, hotkeys?.regionCopy, hotkeys?.fullscreen, hotkeys?.record].filter(Boolean) as string[];
+  const hotkeyErrors = [hotkeys?.region, hotkeys?.regionCopy, hotkeys?.fullscreen, hotkeys?.record, hotkeys?.recordFullscreen, hotkeys?.pause].filter(Boolean) as string[];
   const scopeTitle =
     scope === ALL ? "All captures" : scope === INBOX ? "Inbox" : inExports ? "Exports" : scope;
   /** The scope comes first, so a narrow field still says where it looks. */
@@ -1012,13 +1026,17 @@ export function Library() {
   const cellText = (e: Entry, id: Column["id"]) =>
     id === "size" ? formatBytes(e.size) : id === "modified" ? timeLabel(e.modifiedMs) : e.cells[id];
 
-  const deselectOnBlank = (e: React.MouseEvent) => e.target === e.currentTarget && selectOnly(null);
+  const deselectOnBlank = (e: React.MouseEvent) => !marquee.consumeDrag() && e.target === e.currentTarget && selectOnly(null);
+  // What a drag on the blank of a view needs: the press that starts the box, and the box drawn over the cards.
+  const blankProps = { onClick: deselectOnBlank, onPointerDown: marquee.onPointerDown };
+  const marqueeBox = marquee.box && <div className="marquee" style={marquee.box} />;
   /** Files select, open a menu and open on double click; a folder opens on a single click, like its card did. */
   const entryProps = (e: Entry) => {
     const path = e.path;
     if (path === null) return { onClick: e.open, title: e.tooltip };
     return {
       "aria-pressed": selection.includes(path),
+      "data-path": path,
       draggable: e.draggable,
       // The shell takes over the drag, so the drop target gets real files, as from Explorer.
       onDragStart: (ev: React.DragEvent) => {
@@ -1293,7 +1311,8 @@ export function Library() {
               )}
             </div>
           ) : view === "thumbs" || view === "small" ? (
-            <div className={view === "small" ? "grid small" : "grid"} role="presentation" onClick={deselectOnBlank}>
+            <div className={view === "small" ? "grid small" : "grid"} role="presentation" {...blankProps}>
+              {marqueeBox}
               {sections.map((s) => (
                 <Fragment key={s.group}>
                   {s.heading && <div className="day">{s.heading}</div>}
@@ -1308,7 +1327,8 @@ export function Library() {
               ))}
             </div>
           ) : view === "list" ? (
-            <div className="rows list" role="presentation" onClick={deselectOnBlank}>
+            <div className="rows list" role="presentation" {...blankProps}>
+              {marqueeBox}
               {sections.map((s) => (
                 <Fragment key={s.group}>
                   {s.heading && <div className="day">{s.heading}</div>}
@@ -1331,8 +1351,9 @@ export function Library() {
               className="rows details"
               role="presentation"
               style={{ "--cols": ["40px", ...columns.map((c) => c.width)].join(" ") } as CSSProperties}
-              onClick={deselectOnBlank}
+              {...blankProps}
             >
+              {marqueeBox}
               <div className="row head">
                 <span />
                 {columns.map((c) => {

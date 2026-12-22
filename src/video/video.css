@@ -60,7 +60,8 @@
   max-width: none;
   max-height: none;
 }
-.video-toolbar .btn[aria-pressed="true"] {
+.video-toolbar .btn[aria-pressed="true"],
+.video-controls .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-weak);
 }
@@ -116,6 +117,17 @@
   background: var(--border-strong);
   opacity: 0.6;
 }
+/* The ruler always spans the whole recording; zoomed in, this box marks the part the track shows. */
+.ruler-view {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 4px;
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent-weak);
+  pointer-events: none;
+}
 .timeline {
   position: relative;
   height: 40px;
@@ -123,6 +135,20 @@
   background: var(--panel-2);
   cursor: crosshair;
   overflow: hidden;
+}
+/* The filmstrip lies under everything else on the track and never takes the mouse: dragging a
+   selection works as on a bare track. Dimmed, so the cut stripes and the selection stay readable. */
+.timeline-frames {
+  position: absolute;
+  inset: 0;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.timeline-frame {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background-repeat: no-repeat;
 }
 .timeline-keep,
 .timeline-cut,
@@ -144,7 +170,8 @@
   border-radius: 4px;
   background: rgba(79, 140, 255, 0.25);
 }
-:root[data-theme="twice"] .timeline-sel:not(.on-cut) {
+:root[data-theme="twice"] .timeline-sel:not(.on-cut),
+:root[data-theme="pinkdark"] .timeline-sel:not(.on-cut) {
   background: rgba(255, 95, 162, 0.25);
 }
 .timeline-sel.on-cut {
@@ -165,6 +192,30 @@
 .sel-edge.end {
   right: -13px;
 }
+/* Where the recording was paused: a dashed line through the track, the time skipped in its flag's
+   tooltip. The flag takes the mouse only for its tooltip, so the track still drags under the line. */
+.timeline-pause {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed var(--warn);
+  margin-left: -1px;
+  pointer-events: none;
+}
+.timeline-pause-flag {
+  position: absolute;
+  top: 0;
+  left: -6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--warn);
+  pointer-events: auto;
+  cursor: help;
+}
+
+/* A line of the text colour with a thin ring of the panel colour, so it shows on dark and light frames. */
 .playhead {
   position: absolute;
   top: 0;
@@ -172,7 +223,19 @@
   width: 2px;
   margin-left: -1px;
   background: var(--text);
+  box-shadow: 0 0 0 1px var(--panel);
   pointer-events: none;
+}
+.video-zoom {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.video-zoom-level {
+  min-width: 34px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .video-sel {
   font-size: 12px;
@@ -227,4 +290,92 @@
   .video-hint {
     display: none;
   }
+}
+
+/* Sound added to the copy: voice-over, music and the recording's own sound, together under the timeline
+   controls. */
+.video-sound .btn {
+  flex: none;
+}
+/* Recording a voice-over: a red button with a beating dot, read apart from the others without colour too.
+   Its hover keeps the red: the shared .btn:hover (0,3,0) would otherwise turn the border grey. */
+.btn.voice-live,
+.btn.voice-live:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger-text);
+  font-variant-numeric: tabular-nums;
+}
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: voice-beat 1.2s ease-in-out infinite;
+}
+@keyframes voice-beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot {
+    animation: none;
+  }
+}
+.video-music {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-h);
+  padding: 0 2px 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-weak);
+}
+.video-music-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.video-music input[type="range"] {
+  width: 90px;
+  accent-color: var(--accent);
+}
+
+/* The voice-overs, on a lane under the track at the same zoom. Each piece is a button that removes its
+   voice-over; hover brightens it rather than recolour it, so it still reads as a voice-over. */
+.timeline-lane {
+  position: relative;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.timeline-voice {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  cursor: pointer;
+}
+.timeline-voice:hover {
+  filter: brightness(1.2);
+}
+.timeline-voice:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+.timeline-voice.live {
+  background: var(--danger);
+  opacity: 0.8;
+  cursor: default;
+  pointer-events: none;
 }
