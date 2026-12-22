@@ -63,13 +63,13 @@ Every release lists the installer's SHA-256 and carries a build attestation.
 1. **The checksum.** In PowerShell, this prints the SHA-256 shown on the release page:
 
    ```powershell
-   (Get-FileHash .\mscreen_0.1.5_x64-setup.exe -Algorithm SHA256).Hash
+   (Get-FileHash .\mscreen_0.1.6_x64-setup.exe -Algorithm SHA256).Hash
    ```
 
 2. **Where it was built.** With the [GitHub CLI](https://cli.github.com), this confirms that GitHub Actions built this exact file from this repository, and shows the commit:
 
    ```powershell
-   gh attestation verify .\mscreen_0.1.5_x64-setup.exe --repo letuananh30/mscreen
+   gh attestation verify .\mscreen_0.1.6_x64-setup.exe --repo letuananh30/mscreen
    ```
 
 3. **What antivirus engines say.** Every release is sent to [VirusTotal](https://www.virustotal.com), and its release page shows how many engines flag the installer, with a link to the full report. See the [report for 0.1.5](https://www.virustotal.com/gui/file/0c443b2a97e6574d0b4015309c25f9d37f5a1d7851b2f2431bdf49b7690a1543). Two of 66 engines flag it by a machine-learning score (Sophos: "Generic ML PUA", Trapmine: "Suspicious.low.ml.score"), a verdict new installers that are not code-signed often get; VirusTotal's sandbox saw no network connection.
